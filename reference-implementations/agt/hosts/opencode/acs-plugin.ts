@@ -1188,6 +1188,7 @@ type Deployment = {
    * under a fresh id (issue #351). In memory here, for the same reason
    * `store` is. */
   readonly appliedRequests: AppliedRequestStore;
+  readonly hmacSecret?: Buffer;
 };
 
 /**
@@ -1329,6 +1330,7 @@ async function runExchange(
       agentId: deployment.hookmap.host,
       sessionId: toSessionUuid(input.sessionID),
       timeoutMs: DEFAULT_TIMEOUT_MS,
+      hmacSecret: deployment.hmacSecret,
     },
     deployment.store,
   );
@@ -1356,6 +1358,7 @@ async function runExchange(
     // the actual command through. Both of this shim's gates pass through
     // here, so this one line is both of its call sites.
     scopedTool: input.tool,
+    hmacSecret: deployment.hmacSecret,
   });
 
   applyOpenCodeOutput(governed.output, live);
@@ -1401,9 +1404,12 @@ export const AcsPlugin: Plugin = async () => {
   // Built once, here, and handed to `runExchange` on every call -- the four
   // this deployment runs on, in one object so the exchange both gates
   // share can take them as one argument.
+  const hmacSecret = process.env.ACS_HMAC_SECRET
+    ? Buffer.from(process.env.ACS_HMAC_SECRET, "base64")
+    : undefined;
   const deployment: Deployment = {
     hookmap,
-    guardian: createGuardianClient(process.env.ACS_GUARDIAN_URL ?? DEFAULT_GUARDIAN_URL),
+    guardian: createGuardianClient(process.env.ACS_GUARDIAN_URL ?? DEFAULT_GUARDIAN_URL, { hmacSecret }),
     audit: createAuditSink({ path: process.env.ACS_AUDIT_LOG ?? ".acs/audit.jsonl" }),
     // In memory: one plugin object per session, so the negotiated config
     // survives in a variable and the second hook of a session skips the
@@ -1411,6 +1417,7 @@ export const AcsPlugin: Plugin = async () => {
     // adapter never learns which host is running.
     store: createMemorySessionConfigStore(),
     appliedRequests: createMemoryAppliedRequestStore(),
+    hmacSecret,
   };
 
   // Named as a const rather than returned inline, so `Object.keys` below

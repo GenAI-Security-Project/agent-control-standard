@@ -85,6 +85,7 @@ import {
   type AcsRequestEnvelope,
   type Hookmap,
 } from "./build-envelope.ts";
+import { signEnvelope } from "./sign-envelope.ts";
 import type { AuditSink } from "./audit-sink.ts";
 import {
   applyFailurePosture,
@@ -185,6 +186,9 @@ export type GovernStepInput = {
    * two gates run in separate processes.
    */
   appliedRequests?: AppliedRequestStore;
+  /** Base64-encoded IKM for HMAC-SHA256 request signing (§10). When set,
+   *  every envelope is signed with an HKDF-derived per-session key. */
+  hmacSecret?: Buffer;
 };
 
 /**
@@ -459,6 +463,7 @@ export async function governStep({
   audit,
   scopedTool,
   appliedRequests,
+  hmacSecret,
 }: GovernStepInput): Promise<GovernedStep> {
   // Pin the applied request record's first read for this ask, so a request
   // built a second time below, such as PR #229's result request rebuilt after
@@ -691,6 +696,9 @@ export async function governStep({
   let envelope: AcsRequestEnvelope;
   try {
     envelope = buildEnvelope(hookEventName, payload, hookmap, { appliedRequests });
+    if (hmacSecret) {
+      envelope = signEnvelope(envelope, hmacSecret);
+    }
   } catch (failure) {
     return resolveByPosture(failure, "request", undefined);
   }
@@ -801,7 +809,8 @@ export async function governStep({
     ) {
       const remainingMs = timeoutMs - (performance.now() - startedAt);
       if (remainingMs > 0) {
-        envelope = buildEnvelope(hookEventName, payload, hookmap, { pairWithHostCall: false });
+        const retry = buildEnvelope(hookEventName, payload, hookmap, { pairWithHostCall: false });
+        envelope = hmacSecret ? signEnvelope(retry, hmacSecret) : retry;
         answer = await guardian.requestDecision(envelope, { timeoutMs: remainingMs });
         if (derivedRequestId !== undefined) {
           appliedRequests?.set(derivedRequestId, envelope.params.request_id);
