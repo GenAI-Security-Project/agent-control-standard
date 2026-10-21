@@ -89,6 +89,7 @@ import {
   createFileAppliedRequestStore,
   createFileSessionConfigStore,
   createGuardianClient,
+  hmacKeyFromEnv,
   DEFAULT_TIMEOUT_MS,
   governStep,
   loadHookmap,
@@ -551,10 +552,8 @@ async function main(): Promise<void> {
   const audit = createAuditSink({ path: process.env.ACS_AUDIT_LOG ?? ".acs/audit.jsonl" });
 
   const guardianUrl = process.env.ACS_GUARDIAN_URL ?? DEFAULT_GUARDIAN_URL;
-  const hmacSecret = process.env.ACS_HMAC_SECRET
-    ? Buffer.from(process.env.ACS_HMAC_SECRET, "base64")
-    : undefined;
-  const guardian = createGuardianClient(guardianUrl, { hmacSecret });
+  const hmacKey = hmacKeyFromEnv();
+  const guardian = createGuardianClient(guardianUrl, { hmacKey });
 
   // Step 4: this session's negotiated config, and whatever went wrong getting
   // it -- one call, and this shim is told both rather than running the
@@ -580,7 +579,7 @@ async function main(): Promise<void> {
     agentId: hookmap.host,
     sessionId: toSessionUuid(sessionId),
     timeoutMs: DEFAULT_TIMEOUT_MS,
-    hmacSecret,
+    hmacKey,
   };
   const session = await resolveSessionConfig(handshake, store);
   const renegotiate = () => negotiateSessionConfig(handshake, store);
@@ -604,7 +603,7 @@ async function main(): Promise<void> {
     sessionId,
     audit,
     appliedRequests,
-    hmacSecret,
+    hmacKey,
     renegotiate,
   });
 

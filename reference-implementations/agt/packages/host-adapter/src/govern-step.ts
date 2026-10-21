@@ -85,7 +85,7 @@ import {
   type AcsRequestEnvelope,
   type Hookmap,
 } from "./build-envelope.ts";
-import { signEnvelope } from "./sign-envelope.ts";
+import { signEnvelope, type HmacKey } from "./sign-envelope.ts";
 import type { AuditSink } from "./audit-sink.ts";
 import {
   applyFailurePosture,
@@ -187,9 +187,10 @@ export type GovernStepInput = {
    * two gates run in separate processes.
    */
   appliedRequests?: AppliedRequestStore;
-  /** Base64-encoded IKM for HMAC-SHA256 request signing (§10). When set,
-   *  every envelope is signed with an HKDF-derived per-session key. */
-  hmacSecret?: Buffer;
+  /** The deployment's HMAC key for request signing (§10). When set, every
+   *  envelope is signed with an HKDF-derived per-session key and names the
+   *  key's configured `key_id`. */
+  hmacKey?: HmacKey;
   /**
    * Repeats this session's handshake. When the Guardian answers a step with
    * -32003 (no handshake on record, as after a Guardian restart), §17.1's
@@ -474,7 +475,7 @@ export async function governStep({
   audit,
   scopedTool,
   appliedRequests,
-  hmacSecret,
+  hmacKey,
   renegotiate,
 }: GovernStepInput): Promise<GovernedStep> {
   // Pin the applied request record's first read for this ask, so a request
@@ -714,7 +715,7 @@ export async function governStep({
   // rather than letting a `proceed` posture run it.
   const buildRequest = (): AcsRequestEnvelope => buildEnvelope(hookEventName, payload, hookmap, { appliedRequests });
   const signRequest = (built: AcsRequestEnvelope): AcsRequestEnvelope =>
-    hmacSecret ? signEnvelope(built, hmacSecret) : built;
+    hmacKey ? signEnvelope(built, hmacKey) : built;
   let envelope: AcsRequestEnvelope;
   try {
     envelope = buildRequest();
