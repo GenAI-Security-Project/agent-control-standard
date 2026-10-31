@@ -848,18 +848,18 @@ export async function governStep({
     // left of the timeout. Only the request gate derives its own id, so only
     // it can hit this.
     //
-    // Whatever answers the retry -- a decision, or the posture answering its
-    // absence -- is what this host acts on, so the retry's id is the one the
-    // result for this call has to name (`request_id_ref`, PR #738). The
-    // result hook runs on its own, so the record goes into the applied
-    // request store for it to find; recorded after the retry's answer, so a
-    // record always describes a request that was actually sent. Without a
-    // record the result names the derived id, which resolves against the
-    // first ask: a DENY there and an allow here would read as a host that
-    // ignored the deny, and the reverse would hide one (issue #351). An ask
-    // that is not retried leaves no record, since the host acts on the
-    // derived request, or under `proceed` on the posture's answer to it, the
-    // last request it sent for this call.
+    // A decision that answers the retry is what this host acts on, so the
+    // retry's id is the one the result for this call has to name
+    // (`request_id_ref`, PR #738). The result hook runs on its own, so the
+    // record goes into the applied request store for it to find; recorded
+    // after the retry's decision, so a record always describes a request
+    // that was actually sent and decided. Without a record the result names
+    // the derived id, which resolves against the first ask: a DENY there and
+    // an allow here would read as a host that ignored the deny, and the
+    // reverse would hide one (issue #351). An ask that is not retried, or
+    // whose retry brings back no decision, leaves no record, since the host
+    // then acts on the derived request's answer, the REPLAY_DETECTED refusal
+    // included.
     if (
       answer.decisionArrived === false &&
       isReplayDetected(answer.failure) &&
@@ -867,10 +867,17 @@ export async function governStep({
     ) {
       const remainingMs = timeoutMs - (performance.now() - startedAt);
       if (remainingMs > 0) {
-        envelope = signRequest(buildEnvelope(hookEventName, payload, hookmap, { pairWithHostCall: false }));
-        answer = await guardian.requestDecision(envelope, { timeoutMs: remainingMs });
-        if (derivedRequestId !== undefined) {
-          appliedRequests?.set(derivedRequestId, envelope.params.request_id);
+        // Only a decision replaces the refusal, as on the -32003 path above:
+        // a retry that times out or errors leaves the REPLAY_DETECTED
+        // standing, so a stalled retry cannot turn it into a posture allow.
+        const retryEnvelope = signRequest(buildEnvelope(hookEventName, payload, hookmap, { pairWithHostCall: false }));
+        const retried = await guardian.requestDecision(retryEnvelope, { timeoutMs: remainingMs });
+        if (retried.decisionArrived) {
+          envelope = retryEnvelope;
+          answer = retried;
+          if (derivedRequestId !== undefined) {
+            appliedRequests?.set(derivedRequestId, envelope.params.request_id);
+          }
         }
       }
     }
