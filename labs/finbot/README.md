@@ -46,9 +46,9 @@ That deny is the Guardian refusing the outside email before FinBot could send it
 
 `./lab.sh doctor` checks all of these and prints one line for each. A line that starts with DONE is fine. A line that starts with NOT YET says what to fix. Fix it and run `doctor` again before you go on.
 
-At a workshop, run `./lab.sh init` and `./lab.sh up` at home before you arrive. When the first `up` can't download the lab's images, it builds them, which takes a few minutes and a fast connection.
+At a workshop, run `./lab.sh init` and `./lab.sh up` at home before you arrive. When `init` can't download the lab's images, it builds them, which takes a few minutes and a fast connection.
 
-The first `./lab.sh up` downloads or builds the lab's images, so it takes several minutes. Later starts take seconds.
+The first `./lab.sh init` downloads or builds the lab's images, so it takes several minutes. Later starts take seconds.
 
 ## The seven modules
 

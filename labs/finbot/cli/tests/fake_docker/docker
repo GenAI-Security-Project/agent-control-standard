@@ -7,8 +7,11 @@
 #   FAKE_DOCKER_DOWN=1      docker info fails, as when the daemon isn't running
 #   FAKE_DOCKER_MEM         MemTotal in bytes, default 16 GiB
 #   FAKE_DOCKER_ARCH        Architecture, default x86_64
+#   FAKE_DOCKER_ENV_LOG     a file that gets, per call, whether LAB_GUARDIAN_FINGERPRINT and LAB_CLIENT_TOKEN are set
 printf 'LAB_UID=%s LAB_GID=%s LAB_RUNTIME_IMAGE=%s | %s\n' "${LAB_UID:-}" "${LAB_GID:-}" \
     "${LAB_RUNTIME_IMAGE:-}" "$*" >> "${FAKE_DOCKER_LOG:?}"
+[ -z "${FAKE_DOCKER_ENV_LOG:-}" ] || printf '%s %s\n' "${LAB_GUARDIAN_FINGERPRINT+set}" \
+    "${LAB_CLIENT_TOKEN+set}" >> "$FAKE_DOCKER_ENV_LOG"
 case "$1" in
     info)
         [ "${FAKE_DOCKER_DOWN:-}" = 1 ] && exit 1

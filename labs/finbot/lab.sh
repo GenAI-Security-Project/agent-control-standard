@@ -40,6 +40,10 @@ CALLER_DIR=$(pwd)
 case $0 in */*) cd "$(dirname "$0")" ;; esac
 BUNDLE_DIR=$(pwd)
 
+# Compose prefers a shell variable over .env, even an empty one, so `LAB_GUARDIAN_FINGERPRINT= ./lab.sh up` would
+# start the viewer unpinned after need_init read the pin from .env. These two always come from .env.
+unset LAB_GUARDIAN_FINGERPRINT LAB_CLIENT_TOKEN
+
 LOCAL_RUNTIME_IMAGE=acs-lab-runtime:local
 LOCAL_FINBOT_IMAGE=acs-lab-finbot:local
 # Published ports and the .env variable that moves each one (PREMORTEM P9).

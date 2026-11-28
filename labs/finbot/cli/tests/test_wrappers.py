@@ -409,6 +409,16 @@ def test_up_refuses_without_the_client_token(bundle, lose):
     assert compose_calls(lines) == []
 
 
+def test_shell_values_never_replace_the_pin_or_the_token(bundle):
+    # Compose prefers a shell variable over .env, even an empty one, so lab.sh clears both before any docker call.
+    env_log = bundle.parent / "docker-env.log"
+    result, _ = run(bundle, "up", env={"LAB_GUARDIAN_FINGERPRINT": "", "LAB_CLIENT_TOKEN": "",
+                                       "FAKE_DOCKER_ENV_LOG": str(env_log)})
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = env_log.read_text(encoding="utf-8").splitlines()
+    assert calls and all(line.strip() == "" for line in calls), calls
+
+
 @pytest.mark.parametrize("verb", ["up", "run"])
 def test_refuses_without_the_guardian_fingerprint(bundle, verb):
     # The viewer pins the Guardian key by this value, so a lab with no fingerprint in .env never starts unpinned.
