@@ -270,6 +270,12 @@ need_init() {
         say "NOT YET: FinBot's client token is missing from labs/finbot/.env or state/secrets/client.token. Run ./lab.sh init --force to write it again. That replaces the lab's keys and keeps your model key."
         exit 1
     fi
+    # The viewer pins the Guardian key by this value. Empty, it would check rows against whatever key document the
+    # gateway left in state/keys, so refuse here, as lab verify does.
+    if [ -z "$(env_value LAB_GUARDIAN_FINGERPRINT)" ]; then
+        say "NOT YET: the Guardian key's fingerprint is missing from labs/finbot/.env, so the viewer can't pin the key. Run ./lab.sh init --force to write it again. That replaces the lab's keys and keeps your model key."
+        exit 1
+    fi
 }
 
 need_standing_model_key() {

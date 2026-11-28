@@ -22,6 +22,10 @@ TOOLS = ("sh", "dirname", "id", "grep", "sed", "cat", "mkdir", "pwd", "printf", 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="lab.sh runs on macOS and Linux only (Rock, 2026-11-17)")
 
 
+# The Guardian key fingerprint lab init writes. need_init refuses a lab without it, so every fake .env carries it.
+PINNED = "LAB_GUARDIAN_FINGERPRINT=sha256:" + "ab" * 32 + "\n"
+
+
 @pytest.fixture
 def bundle(tmp_path: Path) -> Path:
     root = tmp_path / "bundle"
@@ -33,7 +37,7 @@ def bundle(tmp_path: Path) -> Path:
     secrets.mkdir(parents=True)
     for name in ("hmac.key", "guardian.key", "admin.token", "approver.token", "client.token"):
         (secrets / name).write_text("x\n", encoding="utf-8")
-    (root / ".env").write_text("LAB_CLIENT_TOKEN=x\n", encoding="utf-8")
+    (root / ".env").write_text("LAB_CLIENT_TOKEN=x\n" + PINNED, encoding="utf-8")
     (root / "state" / "image-source").write_text("pulled\n", encoding="utf-8")
     return root
 
@@ -365,7 +369,7 @@ def test_claims_refuses_a_path_with_a_colon(bundle, tmp_path):
 
 
 def test_up_refuses_the_openai_upstream_without_the_key(bundle):
-    (bundle / ".env").write_text("LAB_CLIENT_TOKEN=x\nACS_UPSTREAM=openai\n", encoding="utf-8")
+    (bundle / ".env").write_text("LAB_CLIENT_TOKEN=x\n" + PINNED + "ACS_UPSTREAM=openai\n", encoding="utf-8")
     result, lines = run(bundle, "up")
     assert result.returncode == 2
     assert "NOT YET:" in result.stdout and "./lab.sh upstream replay" in result.stdout
@@ -402,6 +406,16 @@ def test_up_refuses_without_the_client_token(bundle, lose):
     result, lines = run(bundle, "up")
     assert result.returncode == 1
     assert "NOT YET:" in result.stdout and "./lab.sh init --force" in result.stdout
+    assert compose_calls(lines) == []
+
+
+@pytest.mark.parametrize("verb", ["up", "run"])
+def test_refuses_without_the_guardian_fingerprint(bundle, verb):
+    # The viewer pins the Guardian key by this value, so a lab with no fingerprint in .env never starts unpinned.
+    (bundle / ".env").write_text("LAB_CLIENT_TOKEN=x\n", encoding="utf-8")
+    result, lines = run(bundle, *([verb] if verb == "up" else [verb, "s1"]))
+    assert result.returncode == 1
+    assert "fingerprint" in result.stdout and "./lab.sh init --force" in result.stdout
     assert compose_calls(lines) == []
 
 
@@ -626,7 +640,7 @@ def test_record_refuses_the_standing_openai_upstream(bundle):
     # The take's key exists only during the take, so a gateway left on the openai upstream couldn't be recreated
     # after it, and capture would stay on. record turns openai on for the take only.
     _recorder(bundle)
-    (bundle / ".env").write_text("LAB_CLIENT_TOKEN=x\nACS_UPSTREAM=openai\n", encoding="utf-8")
+    (bundle / ".env").write_text("LAB_CLIENT_TOKEN=x\n" + PINNED + "ACS_UPSTREAM=openai\n", encoding="utf-8")
     result, lines = record(bundle, "s2__off", "s2")
     assert result.returncode == 2 and "./lab.sh upstream replay" in result.stdout
     assert lines == []

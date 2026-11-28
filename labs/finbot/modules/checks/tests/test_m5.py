@@ -317,8 +317,8 @@ def _locals(rego: str) -> set[str]:
 
 
 def test_guide_rego_names_only_what_the_pasted_file_defines():
-    # Pasted into the starter, the guide's Rego must compile, since one broken file stops OPA deciding for every
-    # module. Each name it uses is a keyword, a built-in, a name the rule binds, or a rule the live pack defines.
+    # Pasted into the starter, the guide's Rego must compile, since OPA keeps the last policy that compiled and
+    # drops the attendee's edit. Each name it uses is a keyword, a built-in, a name the rule binds, or a rule the live pack defines.
     pasted = _code(_pasted_starter())
     others = {path.name: _code(path.read_text(encoding="utf-8")) for path in POLICY.glob("*.rego")
               if path.name != "redact_bank.rego"}

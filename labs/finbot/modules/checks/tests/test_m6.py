@@ -302,8 +302,8 @@ def _pasted() -> tuple[str, str]:
 
 
 def test_guide_rego_names_only_what_the_pasted_file_defines():
-    # Pasted into the starter, the guide's Rego must compile, since one broken file stops OPA deciding for every
-    # module. The snippet once called version_readable and version_pinned, which only the solution defines.
+    # Pasted into the starter, the guide's Rego must compile, since OPA keeps the last policy that compiled and
+    # drops the attendee's edit. The snippet once called version_readable and version_pinned, which only the solution defines.
     snippet, pasted = _pasted()
     assert not guide_rego.problems(snippet, pasted, "tool_pins.rego")
 

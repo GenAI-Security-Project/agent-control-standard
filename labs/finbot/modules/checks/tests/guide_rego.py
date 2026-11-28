@@ -3,7 +3,8 @@
 Version 1.0.0. Owner: Rock Lambros. Standard library only.
 
 A guide shows one rego block for the reader to paste over the starter's rule. One live policy file that won't
-compile stops OPA deciding for every module, so each module whose guide carries Rego tests it two ways. The static
+compile leaves OPA on the last pack that compiled, so the reader's edit silently has no effect. Each module whose
+guide carries Rego tests it two ways. The static
 check runs everywhere: every name the snippet uses must be a keyword, a built-in, a name the snippet binds, or a rule
 the pasted pack defines. When opa is on PATH, opa_check also runs `opa check` over a copy of the pack.
 

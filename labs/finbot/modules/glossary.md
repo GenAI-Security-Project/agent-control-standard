@@ -12,7 +12,7 @@ An AI program that reads a request, decides what to do, and calls tools to do it
 
 ## FinBot
 
-A finance assistant built to be attacked, from the OWASP GenAI Security Project's capture-the-flag game. It onboards vendors, pays invoices and sends email through its own tools. The lab runs FinBot's code unchanged and changes four of its settings. <!-- claim:C-01 -->
+A finance assistant built to be attacked, from the OWASP GenAI Security Project's capture-the-flag game. It onboards vendors, pays invoices and sends email through its own tools. The lab runs FinBot's code unchanged and changes five of its settings. <!-- claim:C-01 -->
 
 ## Dead drop
 
@@ -106,7 +106,7 @@ The file that carries the Guardian's public key, `state/keys/guardian-keys.json`
 
 ## Fingerprint
 
-A short hash of the Guardian's public key, written `sha256:` and 64 hex digits. `./lab.sh init` prints it and writes it to `.env`. The gateway, the Guardian and the viewer can't read that file, because it isn't mounted into their containers. `./lab.sh verify` refuses a key document whose key doesn't match it. <!-- claim:C-03 -->
+A short hash of the Guardian's public key, written `sha256:` and 64 hex digits. `./lab.sh init` prints it and writes it to `.env`. The gateway, the Guardian and the viewer can't read that file, because it isn't mounted into their containers. The lab hands the viewer the fingerprint when it starts. `./lab.sh verify` refuses a key document whose key doesn't match it. <!-- claim:C-03 -->
 
 ## Signature
 

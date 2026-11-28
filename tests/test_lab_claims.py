@@ -487,7 +487,8 @@ def test_ledger_truth_rows():
     assert "4 of the 7" in _section("Not claimed") and "sessionEnd" in rows["C-06"][1] + rows["C-06"][2]
     assert "enforce" in rows["C-09"][1] and "shadow" in (rows["C-09"][1] + rows["C-09"][3]).lower()
     assert "enforce" in rows["C-14"][1]
-    # The pin is lab verify's, from .env, and the compose file sets none, so the gateway and the viewer run unpinned.
+    # The pin comes from .env. lab verify reads it there, and compose hands it to the viewer, so only the gateway runs
+    # unpinned.
     assert "can pin" in rows["C-03"][1] and "unconfirmed" not in rows["C-03"][2].lower()
     assert "`labs/finbot/modules/checks/evidence.py:231-251`" in rows["C-03"][2] and "passes `LAB_GUARDIAN_FINGERPRINT` to the viewer" in rows["C-03"][2]
     assert "_response_signing.py" in rows["C-02"][2]
