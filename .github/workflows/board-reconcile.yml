@@ -66,6 +66,11 @@ permissions: {}
 
 jobs:
   reconcile:
+    # Forks have neither the App nor the board, and the reconciler targets the upstream
+    # board by name, so a fork must not run it. Gated on the repository rather than on
+    # the App variable being set: upstream, a missing variable should fail loudly, not
+    # skip, since a skipped run leaves a stale board that looks current.
+    if: github.repository == 'GenAI-Security-Project/agent-control-standard'
     runs-on: ubuntu-latest
     # The reconciler makes one API call per drifted item and the board carries roughly
     # a hundred. A normal night is a handful of calls; a backfill after an outage is
