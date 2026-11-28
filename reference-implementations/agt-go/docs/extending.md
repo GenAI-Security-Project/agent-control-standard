@@ -18,16 +18,20 @@ Declared in [`policy_engine.go`](../guardian/policy_engine.go).
   - the SessionContext after this step's ContextEntry was appended, as its own copy, which
     the engine must not change;
   - `SessionContext.MCPCalls`: the tool of each open wrapped `tools/call`, by canonical
-    MCP id. An MCP response names only the id, so the engine finds the tool here. The
-    Guardian opens a call when its final decision lets the request through. It closes the
-    call when `Conclude` of the response's step succeeds, whatever the decision on the
-    response. A response whose step does not reach `Conclude`, or whose `Conclude` fails,
-    leaves the call open: one the MCP reader refuses as malformed, or one the store does
-    not record.
+    MCP id. An MCP response names only the id, so the engine finds the tool here.
+    - The Guardian opens a call when its final decision lets the request through.
+    - A response closes its call when `Conclude` of its step succeeds and the final
+      decision is ALLOW, MODIFY or DENY.
+    - An ASK or a DEFER leaves the call open, so the Observed Agent can send the
+      response again. If it never does, the call stays open until the session ends,
+      and a `tools/call` under its MCP id is DENY `mcp_call_pending`.
+    - A response whose step does not reach `Conclude`, or whose `Conclude` fails,
+      leaves the call open: one the MCP reader refuses as malformed, or one the store
+      does not record.
 - **The Guardian answers before `Decide`**
   - DENY `mcp_call_pending` to a `tools/call` under an MCP id whose call is still open;
   - DENY `mcp_call_not_open` to an MCP response whose id has no open call. An ASK or a DEFER on
-    a wrapped `tools/call` opens no call, so the response to a call an approver later lets
+    a wrapped `tools/call` request opens no call, so the response to a call an approver later lets
     through is DENY `mcp_call_not_open`;
   - DENY `policy_state_too_large` to a `tools/call` that grows the record past
     `MaxPolicyStateBytes`.

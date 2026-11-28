@@ -231,7 +231,7 @@ func (g *Guardian) step(ctx context.Context, in *call, req acs.Request) (r reply
 			d := denial(disposition.ReasonMCPCallNotOpen, "no tools/call with this MCP id is open, so this result belongs to no call the Guardian let through")
 			pre = &d
 		case !mcpCall.Response && open:
-			d := denial(disposition.ReasonMCPCallPending, "another tools/call with this MCP id is still awaiting its response, so their results could not be told apart")
+			d := denial(disposition.ReasonMCPCallPending, "another tools/call with this MCP id is still awaiting the final decision on its response, so their results could not be told apart")
 			pre = &d
 		case !mcpCall.Response && mcpCallsBytes(sess.MCPCalls)+len(mcpCall.ID)+len(mcpCall.Tool) > g.cfg.MaxPolicyStateBytes:
 			d := denial(disposition.ReasonPolicyStateTooLarge, "the session's open MCP calls outgrew what this Guardian keeps")
@@ -714,8 +714,8 @@ func (g *Guardian) conclude(ctx context.Context, in *call, req acs.Request, pd P
 		}
 		switch {
 		case mcpCall.Response:
-			// A response ends its call whatever the decision on it.
-			if _, open := calls[mcpCall.ID]; open {
+			// After an ASK or a DEFER the Observed Agent may send the response again.
+			if _, open := calls[mcpCall.ID]; open && d.Disposition != acs.Ask && d.Disposition != acs.Defer {
 				delete(calls, mcpCall.ID)
 				c.MCPCalls = calls
 			}

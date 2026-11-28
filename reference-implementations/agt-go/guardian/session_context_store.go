@@ -101,8 +101,8 @@ type Session struct {
 	Lineage map[string][]string
 	// MCPCalls maps the canonical MCP id of each open wrapped tools/call to
 	// its tool. A call is open from the final decision that lets it through
-	// until its response. An MCP response names only the id, so its tool is
-	// found here. Nil or empty while no call is open.
+	// until its response ends it. An MCP response names only the id, so its tool
+	// is found here. Nil or empty while no call is open.
 	MCPCalls map[string]string
 	// PolicyState is what the policy engine keeps across the session's
 	// steps, nil until the engine keeps anything.

@@ -48,14 +48,18 @@ func openCalls(h *harness, c *observedagent.Client) map[string]string {
 	return h.engine.last().Session.MCPCalls
 }
 
+var (
+	ask      = acs.Decision{Disposition: acs.Ask, Reasoning: "approve", AskDetails: &acs.AskDetails{Approver: acs.Approver{Type: acs.ApproverHuman, ID: "r"}, Question: "q", TimeoutSeconds: 30}}
+	deferral = acs.Decision{Disposition: acs.Defer, Reasoning: "wait", DeferDetails: &acs.DeferDetails{Reason: acs.DeferPendingDependency, ResolutionMethod: acs.ResolveTimeout, ResolutionTimeoutMS: 1000, TimeoutDecision: acs.Deny}}
+)
+
 // The Guardian records a wrapped tools/call from its final decision. A
-// request it lets through stays open until its response. A response ends its
-// call whatever the decision on it. TestPolicyStateFollowsTheAnswer covers
-// the engine's state.
+// request it lets through stays open until its response. A response closes its
+// call unless the decision on it is ASK or DEFER. TestPolicyStateFollowsTheAnswer
+// covers the engine's state.
 func TestMCPCallsFollowTheFinalAnswer(t *testing.T) {
 	override := acs.Decision{Disposition: acs.Modify, Reasoning: "rewrite", Modifications: &acs.Modifications{ParameterOverrides: map[string]json.RawMessage{"path": json.RawMessage(`"b"`)}}}
 	redact := acs.Decision{Disposition: acs.Modify, Reasoning: "redact", Modifications: &acs.Modifications{Redactions: []acs.Redaction{{Path: "/result/content/0/text"}}}}
-	ask := acs.Decision{Disposition: acs.Ask, Reasoning: "approve", AskDetails: &acs.AskDetails{Approver: acs.Approver{Type: acs.ApproverHuman, ID: "r"}, Question: "q", TimeoutSeconds: 30}}
 	redactAt := func(path string) acs.Decision {
 		return acs.Decision{Disposition: acs.Modify, Reasoning: "redact", Modifications: &acs.Modifications{Redactions: []acs.Redaction{{Path: path}}}}
 	}
@@ -64,7 +68,6 @@ func TestMCPCallsFollowTheFinalAnswer(t *testing.T) {
 	sameCall := `{"jsonrpc":"2.0","id":3.0,"method":"tools/call","params":{"name":"Read","arguments":{"path":"b"}}}`
 	replaceArguments := acs.Decision{Disposition: acs.Modify, Reasoning: "replace", Modifications: &acs.Modifications{ModifiedContent: &sameCall}}
 	noID := json.RawMessage(`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"Read","arguments":{}}}`)
-	deferral := acs.Decision{Disposition: acs.Defer, Reasoning: "wait", DeferDetails: &acs.DeferDetails{Reason: acs.DeferPendingDependency, ResolutionMethod: acs.ResolveTimeout, ResolutionTimeoutMS: 1000, TimeoutDecision: acs.Deny}}
 	cannotModify := guardian.ClientCapability{CannotApplyModify: true}
 	open := map[string]string{"3": "Read"}
 	for name, tt := range map[string]struct {
@@ -106,6 +109,10 @@ func TestMCPCallsFollowTheFinalAnswer(t *testing.T) {
 		"response_guardian_denies":   {opened: true, payload: mcpResponse(3), answer: redact, client: cannotModify, want: acs.Deny, reason: disposition.ReasonModifyUnsupported, calls: nil},
 		"response_engine_fails":      {opened: true, payload: mcpResponse(3), fails: true, want: acs.Deny, reason: disposition.ReasonEvaluationFailed, calls: nil},
 		"response_stale_chain":       {opened: true, payload: mcpResponse(3), answer: acs.Decision{Disposition: acs.Allow}, stale: true, want: acs.Deny, reason: disposition.ReasonChainMismatch, calls: nil},
+		"response_asked":             {opened: true, payload: mcpResponse(3), answer: ask, want: acs.Ask, calls: open},
+		"response_deferred":          {opened: true, payload: mcpResponse(3), answer: deferral, want: acs.Defer, calls: open},
+		"response_ask_made_deny":     {opened: true, payload: mcpResponse(3), answer: ask, client: guardian.ClientCapability{CannotResolveAsk: true, AskSubstitute: acs.Deny}, want: acs.Deny, reason: disposition.ReasonApproverUnavailable, calls: nil},
+		"response_ask_made_defer":    {opened: true, payload: mcpResponse(3), answer: ask, client: guardian.ClientCapability{CannotResolveAsk: true, AskSubstitute: acs.Defer}, want: acs.Defer, reason: disposition.ReasonApproverUnavailable, calls: open},
 		"response_to_no_call":        {payload: mcpResponse(3), answer: acs.Decision{Disposition: acs.Allow}, want: acs.Deny, reason: disposition.ReasonMCPCallNotOpen, calls: nil},
 		"response_equivalent_id":     {opened: true, payload: json.RawMessage(`{"jsonrpc":"2.0","id":3.0,"result":{"content":[]}}`), answer: acs.Decision{Disposition: acs.Allow}, want: acs.Allow, calls: nil},
 	} {
@@ -143,6 +150,68 @@ func TestMCPCallsFollowTheFinalAnswer(t *testing.T) {
 			}
 			if got := openCalls(h, c); !maps.Equal(got, tt.calls) {
 				t.Fatalf("open calls %v, want %v", got, tt.calls)
+			}
+		})
+	}
+}
+
+// An ASK or a DEFER on a response leaves its call open, so the engine decides
+// a response that the Observed Agent sends again.
+func TestMCPResponseSentAgain(t *testing.T) {
+	allow := acs.Decision{Disposition: acs.Allow}
+	for name, tt := range map[string]struct {
+		config func(*guardian.Config)
+		// answers are the engine's answers to the response, sent once each.
+		answers []acs.Decision
+		// want is the final answer to each; reason, when set, is in the last one's reason codes.
+		want   []acs.Disposition
+		reason string
+	}{
+		"ask_then_allow":   {answers: []acs.Decision{ask, allow}, want: []acs.Disposition{acs.Ask, acs.Allow}},
+		"defer_then_allow": {answers: []acs.Decision{deferral, allow}, want: []acs.Disposition{acs.Defer, acs.Allow}},
+		"defer_past_the_bound": {
+			config:  func(c *guardian.Config) { c.MaxDeferrals = 1 },
+			answers: []acs.Decision{deferral, deferral},
+			want:    []acs.Disposition{acs.Defer, acs.Deny}, reason: disposition.ReasonDeferralBoundExceeded,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var opts []option
+			if tt.config != nil {
+				opts = append(opts, tt.config)
+			}
+			h := newHarness(t, opts...)
+			c := mcpSession(h)
+			h.engine.set(nil)
+			h.decision(c, wrappedCall, mcpRequest(3, "Read"))
+			for i, answer := range tt.answers {
+				h.engine.set(func(context.Context, guardian.PolicyInput) (guardian.PolicyDecision, error) {
+					return guardian.PolicyDecision{Decision: answer}, nil
+				})
+				calls := h.engine.callCount()
+				r := h.decision(c, wrappedCall, mcpResponse(3))
+				last := i == len(tt.answers)-1
+				if r.Disposition != tt.want[i] || slices.Contains(r.ReasonCodes, disposition.ReasonMCPCallNotOpen) || (last && tt.reason != "" && !slices.Contains(r.ReasonCodes, tt.reason)) {
+					t.Fatalf("response %d got %s %v, want %s", i+1, r.Disposition, r.ReasonCodes, tt.want[i])
+				}
+				if h.engine.callCount() != calls+1 {
+					t.Fatalf("the engine did not decide response %d", i+1)
+				}
+				open := r.Disposition == acs.Ask || r.Disposition == acs.Defer
+				want := map[string]string(nil)
+				if open {
+					want = map[string]string{"3": "Read"}
+				}
+				if got := openCalls(h, c); !maps.Equal(got, want) {
+					t.Fatalf("after response %d (%s) the open calls are %v, want %v", i+1, r.Disposition, got, want)
+				}
+				h.engine.set(nil)
+				if open {
+					// The id stays taken while the call is open.
+					if r := h.decision(c, wrappedCall, mcpRequest(3, "Write")); !slices.Contains(r.ReasonCodes, disposition.ReasonMCPCallPending) {
+						t.Fatalf("a request under the id of an open call got %s %v", r.Disposition, r.ReasonCodes)
+					}
+				}
 			}
 		})
 	}
