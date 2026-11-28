@@ -87,7 +87,7 @@ The TypeScript and Go Guardians run **AGT's Rego** policies, pinned to one upstr
 
 A Guardian can crash, hang, or answer with something the agent can't verify. Every component in 0.1.5 except the TypeScript AGT Guardian fails closed by default: a step with no usable decision is blocked.
 
-The specification text still makes `proceed` the default ([§6.4](../spec/instrument/specification.md#64-honoring-decisions-normative), [§4.1](../spec/instrument/specification.md#41-handshake-failure-normative)). The project leads have since decided on deny ([D-036](../decisions/index.md#d-036-default-the-failure-posture-to-deny)), and only the agent's own configuration may opt back into `proceed` ([D-045](../decisions/index.md#d-045-only-the-observed-agents-own-configuration-can-opt-into-proceed)). The specification text does not reflect either decision yet. The shipped code follows the decisions, except where the table says otherwise.
+The specification makes deny the default ([§6.4](../spec/instrument/specification.md#64-honoring-decisions-normative), [§4.1](../spec/instrument/specification.md#41-handshake-failure-normative)), and only the agent's own configuration may opt into `proceed`. The shipped code follows it, except where the table says otherwise.
 
 | Component | When no usable decision arrives |
 |---|---|

@@ -246,15 +246,13 @@ Every decision failure and every refusal MUST be recorded as an audit event, und
 Under `deny` the record shows why the step was blocked, and under `proceed` it makes the bypass visible rather than silent. When the Observed Agent blocks a step that got no decision, it SHOULD tell the user and the agent that ACS blocked it and why, in text it composes from the class and cause rather than copying from the response. A deployment that opts into `proceed` trades enforcement for availability: an adversary who can disrupt the channel converts control into audit.
 
 !!! note "In release 0.1.5"
-    The leads decided to change these rules, and the text above has not changed yet. Deny becomes the default ([D-036](../../decisions/index.md#d-036-default-the-failure-posture-to-deny)), only the Observed Agent's own configuration can opt into `proceed` ([D-045](../../decisions/index.md#d-045-only-the-observed-agents-own-configuration-can-opt-into-proceed)), and a refusal, an integrity failure or an HTTP 429 blocks the step whatever the posture says ([D-040](../../decisions/index.md#d-040-split-decision-failures-from-refusals), [D-046](../../decisions/index.md#d-046-treat-http-429-as-a-refusal)).
-
-    The reference implementations differ in what they ship today:
+    The reference implementations in release 0.1.5 predate parts of this section:
 
     - The adapters deny a step that gets no usable decision unless the adapter's own configuration opts into `proceed`: `ACS_DEFAULT_DENY=0` in the hook environment for Claude Code and Cursor, or `default_deny: false` in NAT's `workflow.yml`. A ServerHello that declares `deny` overrides that opt-in, so the Guardian can only tighten the posture.
     - The adapters treat an HTTP 429 with no JSON-RPC body as a decision failure, so it follows the posture. The gateway denies it.
     - The gateway in enforce mode always denies, and no ServerHello can loosen it.
     - The example Guardian and the Go Guardian declare `on_decision_failure: deny` by default.
-    - The TypeScript Guardian (AGT) declares `proceed`, the default this text sets.
+    - The TypeScript Guardian (AGT) declares `proceed`.
 
     [What runs in release 0.1.5](./README.md#what-runs-in-release-015) links each implementation's README.
 
