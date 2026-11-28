@@ -153,13 +153,15 @@ def read_token(path: Path) -> str:
 def watch(approver: Approver, *, stop: threading.Event, choice: str | None = None, poll_s: float = POLL_S,
           on_poll: Callable[[list[Waiting]], None] | None = None,
           on_poll_start: Callable[[], None] | None = None,
-          on_poll_end: Callable[[], None] | None = None) -> Outcome:
+          on_poll_end: Callable[[], None] | None = None,
+          deliver: Callable[[Waiting, str], int] | None = None) -> Outcome:
     """Polls the page until stop is set. With a choice, posts it once for each call held, one at a time.
 
     on_poll gets every poll's waiting calls, so the driver can hold its quiet timer while a person decides. A failed
     poll is recorded, since a held call could have gone unseen during it, and the watch polls again. It stops after
     MAX_FAILED_POLLS failures in a row (review I1). on_poll_start and on_poll_end bracket each poll, so the driver
-    can count a poll still in flight as busy (re-review I-R1).
+    can count a poll still in flight as busy (re-review I-R1). deliver, when given, answers in place of a post and
+    returns the status the post would have, as the recorded videos' browser answer does (LAB_ANSWER_IN_BROWSER).
     """
     outcome = Outcome(choice=choice)
     failed = 0
@@ -193,7 +195,7 @@ def watch(approver: Approver, *, stop: threading.Event, choice: str | None = Non
             if len(items) == 1:
                 posted.add(items[0].ask_id)
                 try:
-                    outcome.status = approver.post(items[0], choice)
+                    outcome.status = (deliver or approver.post)(items[0], choice)
                 except ApproverError as e:
                     outcome.error = str(e)
                     outcome.answered = False

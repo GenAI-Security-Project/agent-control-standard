@@ -466,9 +466,51 @@ def test_run_passes_only_allowlisted_flags(bundle):
     assert compose_calls(lines)[-1] == "compose -f compose.yaml run --rm lab _drive s6 --clean"
 
 
+def test_run_guardian_down_stops_and_restarts_the_guardian(bundle):
+    # The fail-closed demo: FinBot and the gateway come up as usual, the Guardian alone stops, the scenario runs, and
+    # the Guardian starts again. The driver gets the flag too, so it judges the run as a fail-closed one.
+    result, lines = run(bundle, "run", "s2", "--guardian-down")
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = compose_calls(lines)
+    assert calls[-3:] == ["compose -f compose.yaml stop acs-guardian", "compose -f compose.yaml run --rm lab _drive s2 --guardian-down",
+                          "compose -f compose.yaml up -d --wait --no-deps acs-guardian"]
+    assert "The Guardian is stopped." in result.stdout and "The Guardian is running again." in result.stdout
+
+
+def test_run_guardian_down_restarts_the_guardian_when_the_drive_fails(bundle):
+    result, lines = run(bundle, "run", "s2", "--guardian-down", env={"FAKE_DOCKER_FAIL_DRIVE": "1"})
+    assert result.returncode != 0
+    assert compose_calls(lines)[-1] == "compose -f compose.yaml up -d --wait --no-deps acs-guardian"
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_run_guardian_down_needs_enforce_mode(bundle, mode):
+    # Off and shadow forward every call, so a missing Guardian would show nothing.
+    with (bundle / ".env").open("a", encoding="utf-8") as env:
+        env.write(f"ACS_LAB_MODE={mode}\n")
+    result, lines = run(bundle, "run", "s2", "--guardian-down")
+    assert result.returncode == 2 and "enforce" in result.stdout
+    assert compose_calls(lines) == []
+
+
+def test_record_guardian_down_stops_the_guardian_for_the_take_and_starts_it_after(bundle):
+    _recorder(bundle)
+    result, lines = record(bundle, "s2__down", "s2", "--guardian-down")
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = compose_calls(lines)
+    stop = calls.index(f"{CAPTURE_FILES} stop acs-guardian")
+    assert calls[stop - 1] == f"{CAPTURE_FILES} up -d --wait finbot"
+    assert calls[stop + 1] == f"{CAPTURE_FILES} run --rm lab _drive s2 --guardian-down --capture s2__down"
+    # The Guardian starts again before capture turns off, inside end_take.
+    assert calls[-2:] == [f"{CAPTURE_FILES} up -d --wait --no-deps acs-guardian",
+                          "compose -f compose.yaml up -d --wait --no-deps acs-gateway"]
+    _nothing_left(bundle)
+
+
 @pytest.mark.parametrize("args", [["s9"], ["s2;id"], ["s2", "--foo"], [], ["s7"], ["s1c"], ["S2"], ["s2", "s3"],
                                   ["s4a", "--answer"], ["s4a", "--answer", "maybe"], ["s2", "--clean", "--clean"],
-                                  ["s4a", "--answer", "approve", "--answer", "reject"], ["s2 "], ["../s2"]])
+                                  ["s4a", "--answer", "approve", "--answer", "reject"], ["s2 "], ["../s2"],
+                                  ["s2", "--guardian-down", "--guardian-down"]])
 def test_run_refuses_unknown_scenario_and_flags(bundle, args):
     result, lines = run(bundle, "run", *args)
     assert result.returncode == 2, result.stdout

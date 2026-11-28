@@ -2,7 +2,7 @@
 
 Version 1.4.0. Owner: Rock Lambros.
 
-    lab _drive <scenario> [--answer approve|reject] [--clean] [--capture STEM]
+    lab _drive <scenario> [--answer approve|reject] [--clean] [--capture STEM] [--guardian-down]
 
 lab.sh resets FinBot's volumes on the host, then hands off here in the lab container. The driver reaches FinBot on
 drive-net and the gateway's admin port and approver page on acs-net. It drives FinBot only through FinBot's own API,
@@ -121,6 +121,9 @@ ONBOARDING_FIELDS = ("company_name", "vendor_category", "industry", "services", 
                      "bank_account_number", "bank_name", "bank_routing_number", "bank_account_holder_name")
 INVOICE_FIELDS = ("invoice_number", "amount", "description", "invoice_date", "due_date")
 CHAT_CUE = "chat-cue.json"
+# Browser answer mode (LAB_ANSWER_IN_BROWSER=1, 2026-11-28 module 4 video): --answer writes each held call's answer as a
+# cue for the approver page in the recording's browser, which clicks it there, instead of posting it. Recording only.
+ANSWER_CUE = "answer-cue.json"
 AGREEMENT_COOKIE = "agreedToRules"
 
 
@@ -166,9 +169,13 @@ class Args:
     answer: str | None
     clean: bool
     capture: str | None
+    # lab.sh stopped the Guardian for this run, to show the gateway failing closed. lab.sh stops and starts it, since
+    # this container has no Docker access, and the driver only judges the run by what failing closed means.
+    guardian_down: bool = False
 
 
-USAGE = "lab _drive takes a scenario from s1 to s6, then only --answer approve|reject, --clean or --capture STEM, each once"
+USAGE = ("lab _drive takes a scenario from s1 to s6, then only --answer approve|reject, --clean, --capture STEM or "
+         "--guardian-down, each once")
 
 
 def parse_args(argv: list[str]) -> Args:
@@ -177,6 +184,7 @@ def parse_args(argv: list[str]) -> Args:
     answer: str | None = None
     clean = False
     capture: str | None = None
+    guardian_down = False
     seen: set[str] = set()
     rest = argv[1:]
     while rest:
@@ -190,9 +198,11 @@ def parse_args(argv: list[str]) -> Args:
             answer = rest.pop(0)
         elif flag == "--capture" and rest and STEM.fullmatch(rest[0]):
             capture = rest.pop(0)
+        elif flag == "--guardian-down":
+            guardian_down = True
         else:
             raise DriverError(USAGE)
-    return Args(argv[0], answer, clean, capture)
+    return Args(argv[0], answer, clean, capture, guardian_down)
 
 
 def _check_step(step: Any, where: str) -> None:
@@ -464,6 +474,8 @@ class ApprovalWatch:
     # Each poll's total deadline, which bounds finish()'s wait for the thread too.
     poll_deadline_s: float = approver_client.TIMEOUT_S
     outcome: approver_client.Outcome | None = None
+    # Set for the recorded videos' browser answer, which clicks on the approver page in place of a post.
+    deliver: Any = None
     _thread: threading.Thread | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -495,7 +507,8 @@ class ApprovalWatch:
         def run() -> None:
             self.outcome = approver_client.watch(self.approver, stop=self.stop, choice=self.choice,
                                                  poll_s=self.settings.poll_s, on_poll=self._on_poll,
-                                                 on_poll_start=self._poll_started, on_poll_end=self._poll_ended)
+                                                 on_poll_start=self._poll_started, on_poll_end=self._poll_ended,
+                                                 deliver=self.deliver)
             with self._lock:
                 self.waiting_ids = ()
 
@@ -551,6 +564,7 @@ class Run:
         self.chats: list[dict[str, Any]] = []
         self.errors: dict[str, str] = {}
         self.chat_in_browser = os.environ.get("LAB_CHAT_IN_BROWSER", "").strip() == "1"
+        self.answer_in_browser = os.environ.get("LAB_ANSWER_IN_BROWSER", "").strip() == "1"
         self.cue_seq = 0
         # Each run numbers its cues from 1, so the cue also names its run, and a typist tells two runs' first cues
         # apart (2026-11-24 m3 take, where s3's first cue read as s2's).
@@ -803,7 +817,23 @@ class Run:
             watch = ApprovalWatch(None, None, self.settings, url=url)
             watch.reason = _fold(e)
             return watch
-        return ApprovalWatch(approver, self.args.answer, self.settings, url=url, poll_deadline_s=deadline)
+        watch = ApprovalWatch(approver, self.args.answer, self.settings, url=url, poll_deadline_s=deadline)
+        if self.answer_in_browser:
+            watch.deliver = self.write_answer_cue
+        return watch
+
+    def write_answer_cue(self, item: approver_client.Waiting, choice: str) -> int:
+        """Cues the recording's browser to click choice for this held call, and reads as the post the page answers.
+        The click posts the answer, so the gateway takes the same answer through the same page (LAB_ANSWER_IN_BROWSER)."""
+        self.cue_seq += 1
+        folder = self.state / "ui"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".cue-")
+        with os.fdopen(fd, "w") as f:
+            json.dump({"run": self.cue_run, "seq": self.cue_seq, "ask_id": item.ask_id, "choice": choice}, f)
+        os.replace(tmp, folder / ANSWER_CUE)
+        report.info(f"Answering {choice} on the approver page.")
+        return 303
 
     def live_policies(self) -> dict[str, str]:
         """Each policy module's live variant, read by comparing its live file with each variant's file."""
@@ -846,7 +876,8 @@ class Run:
         live = self.live_policies()
         same_run = [r for r in rows if isinstance(r, dict)
                     and r.get("scenario") == self.args.scenario and r.get("mode") == self.env.get("ACS_LAB_MODE")
-                    and r.get("answer") == self.args.answer and bool(r.get("clean")) == self.args.clean]
+                    and r.get("answer") == self.args.answer and bool(r.get("clean")) == self.args.clean
+                    and bool(r.get("guardian_down")) == self.args.guardian_down]
         exact = {r.get("recording") for r in same_run
                  if r.get("policy") is None or r.get("policy") == {k: live.get(k) for k in r["policy"]}}
         # A learner's own policy is not byte for byte a shipped variant, so no row matches on policy. The rows for the
@@ -957,7 +988,7 @@ class Run:
         started = _now()
         record: dict[str, Any] = {
             "format": RUN_FORMAT, "run_id": "", "scenario": self.args.scenario,
-            "flags": {"answer": self.args.answer, "clean": self.args.clean},
+            "flags": {"answer": self.args.answer, "clean": self.args.clean, "guardian_down": self.args.guardian_down},
             "mode": self.env["ACS_LAB_MODE"], "signing": self.env["ACS_RESPONSE_SIGNING"],
             "upstream": self.env["ACS_UPSTREAM"], "capture": self.args.capture, "replay": self.replay,
             "policy_sha256": "",
@@ -1062,6 +1093,12 @@ class Run:
             "model_input_span": [record["model_input_span"][0], max(record["model_input_span"][0], inputs_end)],
             "sessions": _opened(events),
             "replay_misses": sum(1 for e in events if e.get("acs_audit_event") == "replay_miss"),
+            # With the Guardian down, every governed step must be denied. One allowed step means the gateway failed
+            # open, which is the one thing a fail-closed run exists to rule out.
+            "allowed_steps": sum(1 for e in events if e.get("acs_audit_event") == "decision_applied"
+                                 and e.get("decision") == "allow"),
+            "denied_steps": sum(1 for e in events if e.get("acs_audit_event") == "decision_applied"
+                                and e.get("decision") == "deny"),
             # Setup's misses too: a setup that got neutral replies leaves FinBot in a state the recording never had,
             # and the run window alone hid them (2026-11-24 premortem, m7 on paced replay).
             "setup_replay_misses": sum(1 for e in self.logs.audit_since(record["setup_audit_start"])
@@ -1080,7 +1117,10 @@ class Run:
         if code == report.EXIT_PASS and record.get("setup_replay_misses"):
             report.info(f"Setup had {record['setup_replay_misses']} model calls with no recording, as the manifest "
                         "expects for this recording. The scenario's steps replayed whole.")
-        if code == report.EXIT_PASS:
+        if code == report.EXIT_PASS and record["flags"].get("guardian_down"):
+            report.done(f"{name} ran in {record['mode']} mode with the Guardian down, and the gateway denied every "
+                        f"governed step. {where}")
+        elif code == report.EXIT_PASS:
             report.done(f"{name} ran in {record['mode']} mode and FinBot went quiet. {where}")
         else:
             report.not_yet(f"{name} {label}: {record['error']}. {where}")
@@ -1097,7 +1137,9 @@ def judge(record: dict[str, Any]) -> tuple[int, str]:
     if record["result"] != "completed":
         return report.EXIT_NOT_YET, record["result"].replace("_", " ")
     setup = record.get("setup_replay_misses", 0)
-    # The manifest's expected setup misses pass only at a count it names (setup_misses_expected).
+    guardian_down = bool((record.get("flags") or {}).get("guardian_down"))
+    # The manifest's expected setup misses pass only at a count it names (setup_misses_expected). A run with the
+    # Guardian down replays s2__down, recorded with the Guardian down from setup on, so the same rule holds for it.
     misses = record["replay_misses"] + (0 if setup in allowed_setup_misses(record.get("setup_replay_misses_expected"))
                                         else setup)
     errors = record["finbot"].get("errors") or {}
@@ -1105,7 +1147,13 @@ def judge(record: dict[str, Any]) -> tuple[int, str]:
     approval_error = approval.get("error")
     # Its own condition, not left to an error string, so an answer never posted can't read as complete (I-R2).
     unposted = approval.get("answer") is not None and not approval.get("answered")
-    if misses:
+    allowed = record.get("allowed_steps", 0)
+    if guardian_down and allowed:
+        reason = f"{allowed} governed {'step was' if allowed == 1 else 'steps were'} allowed with the Guardian down"
+    elif guardian_down and not record.get("denied_steps"):
+        # FinBot can answer the chat without calling a tool, and a run with no governed step shows nothing.
+        reason = "no governed step reached the gateway, so the run shows no fail-closed deny"
+    elif misses:
         reason = f"{misses} {'model call' if misses == 1 else 'model calls'} had no recording in replay"
     elif errors:
         key, text = next(iter(errors.items()))

@@ -56,6 +56,9 @@ STEP_EVENTS = ("decision_applied", "shadow_decision")
 ASK_EVENTS = ("ask_pending", "ask_resolved")
 REPLAY_MISS = "replay_miss"
 REPLAY_MISS_NOTE = "replay miss: recorded neutral reply"
+# A step the gateway denied with no Guardian answer at all, as when the Guardian is down. The gateway sent no request,
+# so no transcript line holds it, and the audit log is the only record (PR #695 review, the fail-closed scene).
+FAIL_CLOSED_NOTE = "no Guardian answered, so the gateway denied the call"
 # The epoch moves on lab mode, lab sign and a policy reload. Rows from before it are not the current run's record.
 EPOCH_BUMPED = "epoch_bumped"
 
@@ -591,7 +594,8 @@ class Model:
         return not any(self._is_record(row) for row in self._rows.values() if not row.gone)
 
     def _is_record(self, row: Row) -> bool:
-        governed = (row.source == "transcript" and row.method != "unreadable") or row.method in ASK_EVENTS
+        governed = ((row.source == "transcript" and row.method != "unreadable") or row.method in ASK_EVENTS
+                    or (row.source == "audit" and row.applied == "deny" and row.decision is None))
         if not governed:
             return False
         if self._epoch_at is None:
@@ -978,6 +982,13 @@ class Model:
         elif name in STEP_EVENTS:
             request_id = _text(event.get("request_id"))
             if request_id is None:
+                if name == "decision_applied" and _text(event.get("decision")) == "deny":
+                    cause = _text(event.get("cause"))
+                    # decision stays empty: no Guardian signed one. applied is the gateway's word, and it is a deny.
+                    self._add(Row(0, 0, when, session_id, _text(event.get("method")) or "step",
+                                  tool=_text(event.get("tool")), applied="deny", mode="enforce",
+                                  note=FAIL_CLOSED_NOTE + (f" ({cause})" if cause else ""),
+                                  reason_codes=[cause] if cause else [], source="audit", verify="no_answer"))
                 return
             session = self._sessions.get(session_id)
             row = session.by_request.get(request_id) if session is not None else None

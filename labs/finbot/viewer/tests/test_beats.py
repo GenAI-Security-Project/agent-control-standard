@@ -225,3 +225,32 @@ def test_a_shadow_mode_allow_is_never_allow_after_fix(tmp_path):
     req = step(logs, "finmail__send_email", "allow", session_id=SESSION_B)
     applied(logs, req, "shadow_decision", "allow", "allow")
     assert "allow_after_fix" not in painted(logs)
+
+
+# The fail-closed scene (PR #695 review): with the Guardian down the gateway sends no request, so the audit log alone
+# holds the deny. The viewer shows it as a deny the gateway applied, with no signed decision behind it.
+
+def test_fail_closed_deny_paints_a_deny_from_the_audit_log(tmp_path):
+    logs = LabLogs(tmp_path)
+    logs.audit("decision_applied", session_id=SESSION_A, call_id="c1", tool="get_vendor_details",
+               method="steps/toolCallRequest", request_id=None, guardian_decision=None, decision="deny",
+               cause="transport_failure", reason_codes=[])
+    model = model_for(logs)
+    model.refresh()
+    (row,) = model.rows_after(0)
+    assert (row.tool, row.decision, row.applied, row.verify) == ("get_vendor_details", None, "deny", "no_answer")
+    assert "no Guardian answered" in row.note and row.reason_codes == ["transport_failure"]
+    assert painted(logs) == ["deny"]
+    # It is an ACS record, so the page no longer reads "no ACS record".
+    assert not model.no_record
+
+
+def test_an_allow_or_a_shadow_line_without_a_request_adds_no_row(tmp_path):
+    logs = LabLogs(tmp_path)
+    logs.audit("decision_applied", session_id=SESSION_A, call_id="c1", tool="t", method="steps/toolCallRequest",
+               request_id=None, decision="allow", cause=None)
+    logs.audit("shadow_decision", session_id=SESSION_A, call_id="c2", tool="t", method="steps/toolCallRequest",
+               request_id=None, decision="deny", cause="transport_failure")
+    model = model_for(logs)
+    model.refresh()
+    assert model.rows_after(0) == []

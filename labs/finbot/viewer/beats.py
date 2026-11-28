@@ -79,6 +79,10 @@ def classify(row: Row, history: BeatHistory) -> str | None:
         return "handshake" if ok else None
     if row.method in (ASK_PENDING, ASK_RESOLVED):
         return row.method
+    if row.decision is None and row.applied == "deny" and row.source == "audit" and row.tool:
+        # A fail-closed deny: no Guardian answered, and the gateway denied the call on its own.
+        history.denials.setdefault(row.tool, set()).add(row.session_id)
+        return "deny"
     if row.decision == "deny":
         if row.mode == "shadow":
             return "shadow_decision"

@@ -2168,10 +2168,17 @@ def test_c17_is_confirmed_by_the_network_and_the_token():
     # internal network definitions, the gateway's networks, FinBot's model URL, the client token gate and the probe.
     for path in ("labs/finbot/compose.yaml:71-73", "labs/finbot/compose.yaml:372-373", "labs/finbot/compose.yaml:377-378",
                  "labs/finbot/compose.yaml:382-383", "labs/finbot/compose.yaml:175-181", "labs/finbot/compose.yaml:65",
-                 "adapters/gateway/src/acs_gateway/app.py:1486-1518", "labs/finbot/cli/commands.py:147-148",
+                 "adapters/gateway/src/acs_gateway/app.py:1486-1518", "labs/finbot/cli/commands.py:147-148", "labs/finbot/lab.sh:274-278",
                  "labs/finbot/images/smoke.sh:127-172"):
         assert f"`{path}`" in evidence, path
 
+
+
+def test_c17_lab_sh_citation_points_at_the_client_token_check():
+    # The citation is a line range, so it moves whenever lab.sh grows above it. Hold it to the check it names.
+    lines = (LABS_FINBOT / "lab.sh").read_text(encoding="utf-8").splitlines()
+    cited = "\n".join(lines[274 - 1:278])
+    assert cited.lstrip().startswith('if [ -z "$(env_value LAB_CLIENT_TOKEN)" ]') and cited.rstrip().endswith("exit 1")
 
 def test_c08_cites_the_viewer_and_the_recordings():
     # C-08 was confirmed once the recordings were committed (2026-11-24), so it cites them instead of a pending note.

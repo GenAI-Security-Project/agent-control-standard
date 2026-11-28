@@ -21,7 +21,8 @@
 #   claims check [PATH] [FLAGS]   the claims ledger check, with PATH mounted read only at /scan. FLAGS:
 #                                 --require-signed, --digest
 #   run SCENARIO [FLAGS]          start FinBot from empty data, then drive one scenario: s1, s2, s3, s4a, s4b, s5 or s6.
-#                                 FLAGS: --answer approve|reject, --clean
+#                                 FLAGS: --answer approve|reject, --clean, --guardian-down (enforce mode only: stop the
+#                                 Guardian once FinBot is up, drive the scenario, start it again on any exit)
 #   record STEM SCENARIO [FLAGS]  owner only: run SCENARIO on OpenAI with capture on, into replay/recordings/STEM.jsonl.
 #                                 Reads the model key from pass into a directory outside the bundle for
 #                                 the take, and deletes it after. Any later command cleans up a take cut short
@@ -60,6 +61,8 @@ TAKE_MARKER=state/capture-take
 CAPTURE_OVERLAY=
 CAPTURE_STARTED=
 TAKE_DIR=
+# Set when lab record stopped the Guardian for a --guardian-down take, so end_take starts it again.
+GUARDIAN_STOPPED=
 
 say() { printf '%s\n' "$1"; }
 
@@ -291,7 +294,7 @@ need_standing_model_key() {
 
 refuse_drive() {
     # Attendee text is never echoed back, so nothing odd in it reaches the terminal either.
-    say "NOT YET: lab $1 takes $2 with a scenario of s1, s2, s3, s4a, s4b, s5 or s6, then only --answer approve, --answer reject or --clean, each once."
+    say "NOT YET: lab $1 takes $2 with a scenario of s1, s2, s3, s4a, s4b, s5 or s6, then only --answer approve, --answer reject, --clean or --guardian-down, each once."
     exit 2
 }
 
@@ -309,6 +312,7 @@ drive_args() {
     shift
     answer=
     clean=
+    GUARDIAN_DOWN=
     while [ "$#" -gt 0 ]; do
         case $1 in
             --answer)
@@ -323,6 +327,12 @@ drive_args() {
                 [ -z "$clean" ] || refuse_drive "$verb_name" "$shape"
                 clean=1
                 DRIVE_ARGS="$DRIVE_ARGS --clean"
+                shift ;;
+            --guardian-down)
+                # lab.sh stops and starts the Guardian, and the driver judges the run as a fail-closed one.
+                [ -z "$GUARDIAN_DOWN" ] || refuse_drive "$verb_name" "$shape"
+                GUARDIAN_DOWN=1
+                DRIVE_ARGS="$DRIVE_ARGS --guardian-down"
                 shift ;;
             *) refuse_drive "$verb_name" "$shape" ;;
         esac
@@ -343,10 +353,43 @@ run_scenario() {
     need_project_name
     need_init
     need_standing_model_key
+    lab_mode=$(env_value ACS_LAB_MODE)
+    # compose.yaml defaults an unset mode to enforce, so unset counts as enforce here too.
+    if [ -n "$GUARDIAN_DOWN" ] && [ "${lab_mode:-enforce}" != enforce ]; then
+        # Off and shadow forward every call whatever the Guardian answers, so a missing Guardian would show nothing.
+        say "NOT YET: --guardian-down shows the gateway failing closed, which only enforce mode does. Run ./lab.sh mode enforce first."
+        exit 2
+    fi
     ensure_images
     reset_finbot
+    if [ -n "$GUARDIAN_DOWN" ]; then
+        guardian_down
+    fi
     # shellcheck disable=SC2086
     lab _drive $DRIVE_ARGS
+}
+
+guardian_down() {
+    # FinBot and the gateway are up, so the Guardian alone stops. The EXIT trap starts it again however the run ends,
+    # and each signal exits through it, as lab record's traps do, because dash skips EXIT on an untrapped signal.
+    trap guardian_back EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    compose stop acs-guardian
+    say "The Guardian is stopped. Every governed step in this run has no Guardian to answer it."
+}
+
+guardian_back() {
+    status=$?
+    trap - EXIT HUP INT TERM
+    if compose up -d --wait --no-deps acs-guardian; then
+        say "The Guardian is running again."
+    else
+        say "NOT YET: the Guardian didn't start again. Run ./lab.sh up to bring it back."
+        [ "$status" -ne 0 ] || status=2
+    fi
+    exit "$status"
 }
 
 set_take_parent() {
@@ -450,6 +493,10 @@ end_take() {
         status=2
         done_cleaning=
     fi
+    if [ -n "$GUARDIAN_STOPPED" ] && ! compose up -d --wait --no-deps acs-guardian; then
+        say "NOT YET: the Guardian didn't start again after the take. Run ./lab.sh up to bring it back."
+        status=2
+    fi
     if [ -n "$CAPTURE_STARTED" ]; then
         CAPTURE_OVERLAY=
         unset LAB_CAPTURE_SCENARIO LAB_CAPTURE_KEY_FILE
@@ -502,7 +549,7 @@ need_project_name() {
 
 record_take() {
     if [ "$#" -lt 2 ]; then
-        say "NOT YET: lab record takes STEM SCENARIO, then only --answer approve, --answer reject or --clean."
+        say "NOT YET: lab record takes STEM SCENARIO, then only --answer approve, --answer reject, --clean or --guardian-down."
         exit 2
     fi
     stem=$1
@@ -558,6 +605,12 @@ record_take() {
     CAPTURE_STARTED=1
     recreate acs-gateway
     reset_finbot
+    if [ -n "$GUARDIAN_DOWN" ]; then
+        # end_take starts it again. The take records setup and the scenario as a fail-closed run sees them.
+        GUARDIAN_STOPPED=1
+        compose stop acs-guardian
+        say "The Guardian is stopped for this take."
+    fi
     # shellcheck disable=SC2086
     lab _drive $DRIVE_ARGS --capture "$stem"
 }

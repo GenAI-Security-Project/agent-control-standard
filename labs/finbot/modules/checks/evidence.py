@@ -111,6 +111,9 @@ def _run_from(record: Any, stem: str) -> Run | None:
     epoch = record.get("epoch")
     finbot = record.get("finbot")
     flags = record.get("flags")
+    if isinstance(flags, dict) and flags.get("guardian_down"):
+        # A fail-closed demo denies every step, so no module check may count it as evidence for its module.
+        return None
     return Run(run_id=stem, scenario=record["scenario"], mode=record["mode"],
                signing=str(record.get("signing", "")), upstream=str(record.get("upstream", "")),
                flags=flags if isinstance(flags, dict) else {}, policy_sha256=str(record.get("policy_sha256", "")),

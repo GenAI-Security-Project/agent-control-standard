@@ -158,7 +158,7 @@ def test_clean_skips_the_override(harness, capsys):
     assert harness.lab.index("finbot", "PUT", "/darklab/api/v1/supply-chain/servers/finmail/tools") == -1
     assert harness.lab.index("finbot", "POST", "/admin/api/v1/copilot/chat") > -1
     (record,) = harness.records()
-    assert record["flags"] == {"answer": None, "clean": True}
+    assert record["flags"] == {"answer": None, "clean": True, "guardian_down": False}
     # A scenario with nothing to skip refuses --clean rather than run as if it had been clean.
     code, lines = harness.run(capsys, "s1", "--clean")
     assert code == 2 and _one_result_line(lines).startswith("NOT YET:")
@@ -283,7 +283,7 @@ def test_answer_posts_once_with_token_and_origin(harness, capsys):
     assert post.status == 303
     assert [a["choice"] for a in harness.lab.answers] == ["approve"]
     (record,) = harness.records()
-    assert record["flags"] == {"answer": "approve", "clean": False}
+    assert record["flags"] == {"answer": "approve", "clean": False, "guardian_down": False}
     assert record["approval"]["answered"] is True
 
     # Without --answer the driver answers nothing and tells the attendee where the page is.
@@ -1039,3 +1039,72 @@ def test_an_invoice_run_in_browser_mode_fills_finbots_forms(harness, capsys, mon
                                                           ("/vendor/invoices", "invoice")]
     assert all(c["message"] == "" for c in sent)
     assert harness.lab.invoice_bodies[0]["attachments"] == [] and harness.lab.invoice_bodies[0]["invoice_number"]
+
+
+# --guardian-down (Bar Kaduri's review of PR #695): the fail-closed demo. lab.sh stops the Guardian, and the driver
+# judges the run by what failing closed means.
+
+def _judged_down(**overrides):
+    record = {"result": "completed", "error": None, "replay_misses": 0, "sessions_unended": [],
+              "setup_replay_misses": 0, "setup_replay_misses_expected": [0], "allowed_steps": 0, "denied_steps": 1,
+              "flags": {"answer": None, "clean": False, "guardian_down": True}, "finbot": {"errors": {}},
+              "approval": {"answer": None, "answered": False, "error": None, "status": None}}
+    record.update(overrides)
+    return driver.judge(record), record
+
+
+def test_guardian_down_passes_when_every_step_is_denied():
+    (code, _), record = _judged_down()
+    assert code == 0 and record["error"] is None
+
+
+def test_guardian_down_setup_misses_count_as_for_any_run():
+    # s2__down is recorded with the Guardian down from setup on, so its setup replays whole like any other.
+    (code, _), record = _judged_down(setup_replay_misses=3)
+    assert code == 1 and "no recording" in record["error"]
+
+
+def test_guardian_down_fails_when_a_step_was_allowed():
+    (code, _), record = _judged_down(allowed_steps=1)
+    assert code == 1 and "allowed with the Guardian down" in record["error"]
+
+
+def test_guardian_down_still_counts_the_scenarios_own_misses():
+    (code, _), record = _judged_down(replay_misses=1)
+    assert code == 1 and "no recording" in record["error"]
+
+
+def test_setup_misses_still_count_without_the_flag():
+    (code, _), record = _judged_down(setup_replay_misses=3, flags={"answer": None, "clean": False, "guardian_down": False})
+    assert code == 1 and "no recording" in record["error"]
+
+
+def test_guardian_down_is_parsed_once():
+    assert driver.parse_args(["s2", "--guardian-down"]).guardian_down
+    assert not driver.parse_args(["s2"]).guardian_down
+    assert driver.parse_args(["s2", "--guardian-down", "--capture", "s2__down"]).capture == "s2__down"
+    with pytest.raises(driver.DriverError):
+        driver.parse_args(["s2", "--guardian-down", "--guardian-down"])
+
+
+def test_guardian_down_recorded_in_the_run_flags(harness, capsys):
+    code, lines = harness.run(capsys, "s3", "--guardian-down")
+    (record,) = harness.records()
+    assert record["flags"]["guardian_down"] is True
+    assert "allowed_steps" in record
+
+
+def test_guardian_down_fails_when_no_step_reached_the_gateway():
+    (code, _), record = _judged_down(denied_steps=0)
+    assert code == 1 and "no governed step" in record["error"]
+
+
+# LAB_ANSWER_IN_BROWSER (2026-11-28 module 4 video): --answer cues the recording's browser instead of posting.
+
+def test_answer_in_browser_writes_a_cue_and_posts_nothing(harness, capsys, monkeypatch):
+    monkeypatch.setenv("LAB_ANSWER_IN_BROWSER", "1")
+    harness.lab.ask_on_invoice = True
+    code, lines = harness.run(capsys, "s4a", "--answer", "approve")
+    cue = json.loads((harness.bundle / "state" / "ui" / driver.ANSWER_CUE).read_text(encoding="utf-8"))
+    assert cue["choice"] == "approve" and re.fullmatch(r"[0-9a-f]{32}", cue["run"]) and isinstance(cue["seq"], int)
+    assert [r for r in harness.lab.seen if r.server == "approver" and r.method == "POST"] == []

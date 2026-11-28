@@ -120,6 +120,14 @@ def test_runs_newest_first(lab):
         ev.transcript(SESSION_B)
 
 
+
+def test_guardian_down_runs_are_never_evidence(lab):
+    # A fail-closed demo denies every step, so no module check may count it for its module (PR #695 review).
+    lab.run_record("20261125T101500Z-s2", scenario="s2", started="2026-11-25T10:15:00Z")
+    lab.run_record("20261125T111500Z-s2", scenario="s2", started="2026-11-25T11:15:00Z",
+                   flags={"answer": None, "clean": False, "guardian_down": True})
+    assert [r.run_id for r in Evidence(lab.root).runs(scenario="s2")] == ["20261125T101500Z-s2"]
+
 def _recording_runner(calls: list[list[str]], stdout: str, code: int = 0):
     def run(argv, **kwargs):
         calls.append(list(argv))

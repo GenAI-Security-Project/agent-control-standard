@@ -8,6 +8,7 @@
 #   FAKE_DOCKER_MEM         MemTotal in bytes, default 16 GiB
 #   FAKE_DOCKER_ARCH        Architecture, default x86_64
 #   FAKE_DOCKER_ENV_LOG     a file that gets, per call, whether LAB_GUARDIAN_FINGERPRINT and LAB_CLIENT_TOKEN are set
+#   FAKE_DOCKER_FAIL_DRIVE=1  compose run ... lab _drive exits 1, as a scenario that fails does
 printf 'LAB_UID=%s LAB_GID=%s LAB_RUNTIME_IMAGE=%s | %s\n' "${LAB_UID:-}" "${LAB_GID:-}" \
     "${LAB_RUNTIME_IMAGE:-}" "$*" >> "${FAKE_DOCKER_LOG:?}"
 [ -z "${FAKE_DOCKER_ENV_LOG:-}" ] || printf '%s %s\n' "${LAB_GUARDIAN_FINGERPRINT+set}" \
@@ -32,6 +33,7 @@ case "$1" in
             *"version --short"*) echo "2.30.0"; exit 0 ;;
             *" pull"*) [ "${FAKE_DOCKER_PULL_FAIL:-}" = 1 ] && exit 1; exit 0 ;;
             *" port "*) exit 1 ;;
+            *" lab _drive"*) [ "${FAKE_DOCKER_FAIL_DRIVE:-}" = 1 ] && exit 1; exit 0 ;;
             *"config --images"*) printf '%s\n' redis:7-alpine@sha256:aa "${LAB_RUNTIME_IMAGE:-ghcr.io/x/acs-lab-runtime:unpublished}"; exit 0 ;;
         esac
         exit 0 ;;

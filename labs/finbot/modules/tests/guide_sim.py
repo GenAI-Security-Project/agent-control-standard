@@ -139,13 +139,18 @@ class Run:
     command: str
     path: Path
     line: int
+    # Only module 7's fail-closed run sets it. The manifest names the key only on that row.
+    guardian_down: bool = False
 
     MANIFEST_KEYS: ClassVar[tuple[str, ...]] = ("module", "scenario", "mode", "signing", "policy", "answer", "clean",
                                                 "command")
 
     def as_manifest(self) -> dict[str, Any]:
-        return {"module": self.module, "scenario": self.scenario, "mode": self.mode, "signing": self.signing,
-                "policy": dict(self.policy), "answer": self.answer, "clean": self.clean, "command": self.command}
+        row = {"module": self.module, "scenario": self.scenario, "mode": self.mode, "signing": self.signing,
+               "policy": dict(self.policy), "answer": self.answer, "clean": self.clean, "command": self.command}
+        if self.guardian_down:
+            row["guardian_down"] = True
+        return row
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -296,15 +301,17 @@ def _run(args: list[str], module: int) -> str | None:
     scenarios = scenario_ids()
     if not args or args[0] not in scenarios:
         return f"run takes a scenario from {', '.join(sorted(scenarios))}"
-    rest, answer, clean = args[1:], None, False
+    rest, answer, clean, down = args[1:], None, False, False
     while rest:
         flag = rest.pop(0)
         if flag == "--answer" and answer is None and rest and rest[0] in ANSWERS:
             answer = rest.pop(0)
         elif flag == "--clean" and not clean:
             clean = True
+        elif flag == "--guardian-down" and not down:
+            down = True
         else:
-            return "run takes only --answer approve, --answer reject or --clean, each once"
+            return "run takes only --answer approve, --answer reject, --clean or --guardian-down, each once"
     return None
 
 
@@ -579,7 +586,7 @@ def _record_run(where: str, c: Command, args: list[str], state: State, module: i
     answer = args[args.index("--answer") + 1] if "--answer" in args else None
     policy = tuple((k, v) for k, v in state.policy.items() if v is not None)
     return Run(module, args[0], str(state.mode), str(state.signing), policy, answer, "--clean" in args,
-               " ".join(["run", *args]), c.path, c.line)
+               " ".join(["run", *args]), c.path, c.line, "--guardian-down" in args)
 
 
 def simulate(guide_dir: Path = MODULES_DIR, modules: Iterable[int] = MODULES, focus: int | None = None) -> list[Run]:

@@ -53,7 +53,7 @@ MANIFEST_KEYS = {"run", "module", "scenario", "mode", "signing", "policy", "answ
 RECORDING_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")  # the gateway's rule for a recording name
 # The plan's guide-run table held fifteen. The 2026-11-24 owner sitting split s2 three ways, since module 3's solution
 # and module 7's full set change decisions FinBot sees, so a take recorded under the starter can't replay them.
-RECORDING_COUNT = 17
+RECORDING_COUNT = 18
 
 
 def guide(n: int) -> Path:
@@ -283,7 +283,8 @@ def test_guide_runs_match_the_manifest(n):
         pytest.fail(str(e))
     found = [r.as_manifest() for r in runs if r.module == n]
     keys = sim.Run.MANIFEST_KEYS
-    expected = [{k: e[k] for k in keys} for e in manifest_runs() if e["module"] == n]
+    expected = [{**{k: e[k] for k in keys}, **({"guardian_down": True} if e.get("guardian_down") else {})}
+                for e in manifest_runs() if e["module"] == n]
     assert found == expected, (f"modules/{n}.md's runs don't match scenarios/manifest.json for module {n}.\n"
                                f"guide:    {found}\nmanifest: {expected}")
 
@@ -328,7 +329,7 @@ def test_manifest_is_well_formed():
     signings = set(sim.signing_values().values())
     scenarios = sim.scenario_ids()
     for r in runs:
-        extra = set(r) - MANIFEST_KEYS - {"shared_proof"}
+        extra = set(r) - MANIFEST_KEYS - {"shared_proof", "guardian_down"}
         assert MANIFEST_KEYS <= set(r) and not extra, f"{r['run']} has keys {sorted(r)}"
         assert r["module"] is None or r["module"] in MODULES, r
         assert r["scenario"] in scenarios, r
@@ -517,7 +518,7 @@ REFERENCE_COMMANDS = {
     5: ["mode off", "run s5", "model-log", "mode enforce", "policy 5 solution", "run s5", "model-log", "check 5"],
     6: ["mode off", "run s6", "mode enforce", "policy 6 solution", "run s6", "check 6"],
     7: ["sign hmac", "run s2", "forge", "sign mldsa", "run s2", "forge", "verify --keys-only", "downgrade",
-        "logs acs-guardian", "check 7"],
+        "logs acs-guardian", "run s2 --guardian-down", "check 7"],
 }
 
 
@@ -526,7 +527,9 @@ def test_manifest_is_reachable_by_guides(tmp_path):
              for n, cmds in REFERENCE_COMMANDS.items()}
     runs = sim.simulate(write(tmp_path, files))
     keys = sim.Run.MANIFEST_KEYS
-    assert [r.as_manifest() for r in runs] == [{k: e[k] for k in keys} for e in manifest_runs() if e["module"]]
+    assert [r.as_manifest() for r in runs] == [{**{k: e[k] for k in keys},
+                                                **({"guardian_down": True} if e.get("guardian_down") else {})}
+                                               for e in manifest_runs() if e["module"]]
     verbs = sim.known_verbs()
     assert all(c.split()[0] in verbs for cmds in REFERENCE_COMMANDS.values() for c in cmds)
 
