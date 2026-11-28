@@ -89,7 +89,7 @@ REPAIR = {
     "host": (
         "`{url}` is not a reviewed pane link. Every pane URL comes from `mkdocs.yml`, is `https`, "
         "carries no port, userinfo, or backslash, and leaves the site only for github.com or "
-        "owasp.slack.com. The hero's links in `landing/index.html` go only where the pane goes."
+        "the owasp.org Slack invite. The hero's links in `landing/index.html` go only where the pane goes."
     ),
     "section_rules": (
         "The theme stylesheet lost a rule the External resources section in "
@@ -185,7 +185,7 @@ def test_repo_url_and_the_three_resources_are_the_literals():
     assert urls == {
         "GitHub": REPO_URL,
         "Roadmap": REPO_URL + "/milestones",
-        "Slack": "https://owasp.slack.com",
+        "Slack": "https://owasp.org/slack/invite",
     }
 
 
@@ -262,11 +262,11 @@ def test_landing_sections_anchors_match_the_landing_sections_in_order():
     sections = acs_nav()["landing_sections"]
     assert [s["anchor"] for s in sections] == [
         "problem", "solution", "architecture", "why-now",
-        "built-with", "status", "workstreams", "contribute",
+        "built-with", "status", "contribute",
     ]
     assert [s["title"] for s in sections] == [
         "The problem", "The solution", "How it works", "Why now",
-        "Built with the community", "Spec status", "Workstreams", "Contribute",
+        "Built with the community", "Spec status", "Contribute",
     ]
     ids = re.findall(r'<section[^>]*\bid="([^"]+)"', LANDING.read_text())
     assert [a for a in ids if a in {s["anchor"] for s in sections}] == [s["anchor"] for s in sections]
@@ -274,7 +274,7 @@ def test_landing_sections_anchors_match_the_landing_sections_in_order():
 
 def test_out_of_nav_prefixes_are_declared_and_end_with_a_slash():
     prefixes = acs_nav()["out_of_nav_prefixes"]
-    assert prefixes == ["spec/instrument/a2a/hooks/"]
+    assert prefixes == ["spec/instrument/a2a/hooks/", "spec/inspect/agbom-viewer/"]
     assert all(p.endswith("/") for p in prefixes)
 
 
@@ -292,7 +292,9 @@ def test_mkdocs_build_surface_is_pinned():
     assert "hooks" not in cfg, message
     assert cfg["plugins"] == ["search"], message
     assert cfg["extra_javascript"] == [
-        "assets/javascripts/mermaid.min.js", "assets/javascripts/mermaid-init.js",
+        "assets/javascripts/mermaid.min.js",
+        "assets/javascripts/mermaid-init.js",
+        "assets/javascripts/a11y.js",
     ], message
     assert cfg["extra_css"] == ["stylesheets/extra.css"], message
     assert cfg["theme"]["name"] == "material", message
@@ -307,7 +309,7 @@ FAQ = REPO / "docs" / "topics" / "faq.md"
 FAQ_BANNER = "This section is non-normative."
 RFC2119 = re.compile(r"\b(MUST|MUST NOT|REQUIRED|SHALL|SHALL NOT|SHOULD|SHOULD NOT|RECOMMENDED|MAY|OPTIONAL)\b")
 FENCE = re.compile(r"^\s*(```|~~~)")
-REVIEWED_HOSTS = frozenset({"github.com", "owasp.slack.com"})
+REVIEWED_HOSTS = frozenset({"github.com", "owasp.org"})
 WIDE = "@media screen and (min-width:76.25em)"
 CANONICAL = re.compile(r'<link rel="canonical" href="([^"]+)"')
 CONFIG = re.compile(r'<script id="__config" type="application/json">(.*?)</script>', re.S)
@@ -347,8 +349,12 @@ def samples(built_docs, landing_rows) -> dict[str, Path]:
         assert row is not None, REPAIR["sample_state"].format(state=state)
         chosen[state], rows[state] = _built_path(built_docs, row[2]), row
     chosen["not_found"] = rows["not_found"] = built_docs / "404.html"
+    mkdocs_pages = _built_mkdocs_pages(built_docs)
     for index, prefix in enumerate(acs_nav()["out_of_nav_prefixes"]):
-        found = sorted((built_docs / prefix).rglob("index.html"))
+        if prefix == "spec/inspect/agbom-viewer/":
+            continue  # The standalone viewer uses its own header.
+        found = [path for path in mkdocs_pages if path.name == "index.html"
+                 and path.is_relative_to(built_docs / prefix)]
         assert found, REPAIR["prefix_matches_nothing"].format(prefix=prefix)
         chosen[f"out_of_nav_{index}"] = rows[f"out_of_nav_{index}"] = found[0]
     for state, path in chosen.items():
@@ -486,6 +492,131 @@ class _Tags(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         self.tags.append((tag, dict(attrs)))
+
+
+class _Elements(HTMLParser):
+    """Every element with its classes, attributes, and text, in document order."""
+
+    VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
+                      "source", "track", "wbr"})
+
+    def __init__(self, markup: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.elements: list[dict] = []
+        self._open: list[dict] = []
+        self.feed(markup)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        element = {"tag": tag, "attrs": attributes, "text": [],
+                   "classes": frozenset((attributes.get("class") or "").split())}
+        self.elements.append(element)
+        if tag not in self.VOID:
+            self._open.append(element)
+
+    def handle_endtag(self, tag):
+        for index in range(len(self._open) - 1, -1, -1):
+            if self._open[index]["tag"] == tag:
+                del self._open[index:]
+                return
+
+    def handle_data(self, data):
+        for element in self._open:
+            element["text"].append(data)
+
+    def having(self, *classes: str) -> list[dict]:
+        return [e for e in self.elements if e["classes"].issuperset(classes)]
+
+
+def _text(element: dict) -> str:
+    return " ".join("".join(element["text"]).split())
+
+
+def _header(markup: str) -> str:
+    """The header element alone, so a link elsewhere on the page cannot satisfy a test."""
+    return markup[markup.index("<header"):markup.index("</header>")]
+
+
+def _built_mkdocs_pages(built_docs: Path) -> list[Path]:
+    """Find built pages expected to use the MkDocs header and navigation."""
+    viewer = built_docs / "spec/inspect/agbom-viewer/index.html"
+    pages = sorted(path for path in built_docs.rglob("*.html") if path != viewer)
+    assert built_docs / "404.html" in pages
+    return pages
+
+
+def test_landing_wordmark_and_pane_title_equal_site_name(page):
+    """The two titles are placeholders. A literal is how the wordmark came to say ACS
+    while the docs said the project's name."""
+    site_name = load_mkdocs()["site_name"]
+    elements = _Elements(page)
+    wordmarks, panes = elements.having("wordmark"), elements.having("pane-title")
+    assert [_text(e) for e in wordmarks] == [site_name], wordmarks
+    assert [_text(e) for e in panes] == [site_name], panes
+
+
+def test_landing_header_carries_the_docs_header_items(samples, page):
+    """The rows were shared and the chrome was not, which is how the surfaces came to
+    differ with every test green. This compares the header each reader sees."""
+    cfg = load_mkdocs()
+    landing = _Elements(_header(page))
+    landing_title = _text(landing.having("wordmark")[0])
+    landing_repo = landing.having("site-source")[0]
+    assert len(landing.having("site-source")) == 1
+    for _state, markup, _base_, _rows in _docs_pages(samples):
+        docs = _Elements(_header(markup))
+        assert _text(docs.having("md-header__topic")[0]) == landing_title == cfg["site_name"]
+        source = docs.having("md-source")[0]
+        assert source["attrs"]["href"] == landing_repo["attrs"]["href"] == cfg["repo_url"]
+        assert source["attrs"]["title"] == landing_repo["attrs"]["title"] == cfg["repo_name"]
+        assert (_text(source) == _text(landing_repo) == cfg["repo_name"])
+    # The docs control is a field. This page has no index, so it is a link to that field,
+    # and a field here would accept a query and do nothing with it.
+    assert [e["attrs"]["href"] for e in landing.having("site-search")] == ["docs/?q="]
+    assert not [e for e in landing.elements if e["tag"] in ("input", "form")]
+    assert [e for e in landing.elements if e["attrs"].get("id") == "theme-toggle"]
+
+
+def test_icon_and_title_link_home_on_every_built_page(built_docs):
+    """Check the home links on every page that uses the MkDocs theme."""
+    pages = _built_mkdocs_pages(built_docs)
+    for path in pages:
+        markup = path.read_text(encoding="utf-8")
+        base = _base(path, markup)
+        header = _Elements(_header(markup))
+        whole = _Elements(markup)
+        controls = {
+            "header icon": header.having("md-header__button", "md-logo"),
+            "header title": [e for e in header.having("md-header__ellipsis") if e["tag"] == "a"],
+            "pane icon": whole.having("md-nav__button", "md-logo"),
+        }
+        for name, found in controls.items():
+            assert len(found) == 1, f"{path}: expected one {name} link, found {len(found)}"
+            target = urljoin(base, found[0]["attrs"]["href"])
+            assert target == LANDING_ROOT, f"{path}: the {name} links to {target}, not {LANDING_ROOT}"
+
+
+def test_icon_and_title_link_home_on_the_landing_page(page):
+    elements = _Elements(page)
+    header = _Elements(_header(page))
+    controls = {
+        "header icon": header.having("site-logo"),
+        "header title": header.having("wordmark"),
+        "pane icon": elements.having("pane-logo"),
+    }
+    for name, found in controls.items():
+        assert len(found) == 1, f"expected one {name} link, found {len(found)}"
+        assert found[0]["tag"] == "a", name
+        target = urljoin(LANDING_ROOT, found[0]["attrs"]["href"])
+        assert target == LANDING_ROOT, f"the {name} links to {target}, not {LANDING_ROOT}"
+
+
+def test_docs_title_link_keeps_a_block_box():
+    """Material sets no display on the element this link replaced, and its title sizes
+    from it, so without this rule the header title renders at zero width with no error."""
+    css = (REPO / "docs" / "stylesheets" / "extra.css").read_text(encoding="utf-8")
+    assert "a.md-header__ellipsis { display: block; }" in css
 
 
 def test_every_pane_host_is_reviewed(samples, page, landing_rows):

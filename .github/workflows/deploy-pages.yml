@@ -52,6 +52,18 @@ jobs:
       - name: Run the guards
         run: uv run pytest -v
 
+      - name: Install Node.js for the AgBOM Viewer checks
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Check AgBOM Viewer data freshness
+        run: node tools/agbom-viewer/build.mjs --check
+
+      - name: Run AgBOM Viewer evidence and server tests
+        run: node --test tests/agbom_viewer/evidence.test.mjs tests/agbom_viewer/server.test.mjs
+
   build:
     needs: test
     runs-on: ubuntu-latest
@@ -129,7 +141,7 @@ jobs:
           # mkdocs.yml reads site_url from this, and MkDocs builds into _site/docs/, so
           # the value must name the docs subpath. Passing the site root makes every
           # canonical URL and every sitemap entry omit /docs/ and resolve to a 404.
-          GITHUB_PAGES_URL: ${{ steps.pages.outputs.base_url && format('{0}/docs/', steps.pages.outputs.base_url) || 'https://genai-security-project.github.io/agent-control-standard/docs/' }}
+          GITHUB_PAGES_URL: ${{ steps.pages.outputs.base_url && format('{0}/docs/', steps.pages.outputs.base_url) || 'https://owaspacs.org/docs/' }}
         run: uv run --no-dev mkdocs build --strict -d _site/docs
 
       - name: Copy the 404 page to the site root
@@ -139,6 +151,18 @@ jobs:
 
       - name: Render the landing page
         run: uv run --no-dev python tools/render_landing.py landing _site
+
+      - name: Check the landing page names the release
+        # At build time rather than after publishing. The Pages CDN and the Cloudflare proxy
+        # in front of it can both serve the previous page for minutes after a good deploy.
+        # The match includes the link, because a spec version equal to the release would
+        # satisfy a search for the number alone.
+        run: |
+          VERSION="$(tr -d '[:space:]' < version.txt)"
+          grep -qF "/releases/tag/v${VERSION}\"><code>v${VERSION}</code>" _site/index.html || {
+            echo "::error file=landing/index.html::The landing page does not show release v${VERSION}"
+            exit 1
+          }
 
       - name: Publish the schemas
         # Fails when any $id is unsafe or duplicated, or any $ref does not resolve.
@@ -152,7 +176,7 @@ jobs:
           RENDER_ENABLED: ${{ vars.ROADMAP_RENDER_ENABLED }}
           COMMIT: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
-          PAGES_BASE: ${{ steps.pages.outputs.base_url || 'https://genai-security-project.github.io/agent-control-standard' }}
+          PAGES_BASE: ${{ steps.pages.outputs.base_url || 'https://owaspacs.org' }}
         run: >-
           python3 tools/build_roadmap_data.py
           --data "$RUNNER_TEMP/roadmap-data.json"
@@ -164,6 +188,13 @@ jobs:
           --commit "$COMMIT" --run "$RUN_ID"
           --published-url "${PAGES_BASE%/}/roadmap/roadmap.json"
           --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Name the custom domain in the artifact
+        # GitHub ignores this file when Actions publishes the site. The repository's
+        # Pages setting is what binds the domain, so this records the intended name in
+        # the artifact and changes nothing on its own. It goes in here, not landing/,
+        # because the landing render copies only what it knows about.
+        run: printf 'owaspacs.org\n' > _site/CNAME
 
       - name: Upload the artifact
         # Gated on the same branch check the deploy job enforces, rather than on
@@ -207,9 +238,11 @@ jobs:
         # hour during a real outage. The cap sits on this step rather than the job so
         # it cannot cancel the deploy action above it, which has already published.
         timeout-minutes: 20
-        # Through env, never interpolated into the shell. sync_version.yml documents why.
+        # The $id URIs, never the deployment's page_url. The verifier requires each
+        # schema to serve the URL it was asked for, and on the custom domain page_url
+        # names a host no $id declares. These URIs 301 to the domain and urllib follows.
         env:
-          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+          PAGE_URL: https://genai-security-project.github.io/agent-control-standard/
         run: |
           python3 tools/verify_published.py "${PAGE_URL%/}/schema" --from specification
 

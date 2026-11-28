@@ -4,12 +4,9 @@
 Injection happens at build time, so the published page stays static and renders with
 JavaScript disabled.
 
-GOVERNANCE.md is a build input and its contents reach an HTML attribute position. Treat
-every value from it as untrusted text, because a roster pull request is reviewed for
-names and handles rather than for quoting.
-
 mkdocs.yml is a build input too. Its nav and its extra.acs_nav block become the page's
-left pane, so every value from it is validated against the patterns in site_nav and then
+left pane, and site_name, repo_name, and repo_url fill the header the page shares with
+the docs, so every value from it is validated against the patterns in site_nav and then
 escaped. A value that fails stops the build. Dropping one link would ship a pane that
 differs from the docs site with no error anywhere.
 """
@@ -17,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import html
 import posixpath
 import re
@@ -30,24 +28,28 @@ from mkdocs.exceptions import ConfigurationError
 from mkdocs.utils.yaml import yaml_load
 
 from publish_schemas import SchemaError, load_schemas, target_for
-from roadmap_model import RosterError, workstream_rows
 from site_nav import ANCHOR, DOC_PATH, EXTERNAL, EXTERNAL_URL, TITLE
 
 # Tolerant of case and spacing so a formatter cannot break the build.
 PRIORITY_SCOPE_HEADING = re.compile(r"^##\s+current\s+priority\s+scope\s*$", re.IGNORECASE)
 ANY_HEADING = re.compile(r"^#{2,6}\s")
-MD_LINK = re.compile(r"\[([^\]]+)\]\(([^)]+)\)")
 PLACEHOLDER = re.compile(r"<!--ACS:[A-Z_]+-->")
-ALLOWED_SCHEMES = ("https://", "http://", "mailto:")
+LITERAL_TAG = re.compile(r"<(/?)(?:code|pre|script|style|svg)\b[^>]*>", re.IGNORECASE)
+# The pattern tag-release.yml validates against. version.txt reaches an href, so a value
+# outside it stops the build rather than reaching the page.
+RELEASE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?")
 
 REQUIRED_PLACEHOLDERS = (
+    "<!--ACS:RELEASE_VERSION-->",
     "<!--ACS:SPEC_VERSION-->",
     "<!--ACS:SCHEMA_COUNT-->",
     "<!--ACS:SCHEMA_HREF-->",
-    "<!--ACS:WORKSTREAMS-->",
     "<!--ACS:PRIORITY_SCOPE-->",
     "<!--ACS:STARBURST-->",
     "<!--ACS:NAV-->",
+    "<!--ACS:SITE_NAME-->",
+    "<!--ACS:REPO_NAME-->",
+    "<!--ACS:REPO_URL-->",
     "<!--ACS:CSP-->",
 )
 
@@ -110,12 +112,12 @@ def schema_count(source: Path) -> int:
     return _schema_facts(source)[1]
 
 
-def parse_workstreams(text: str) -> list[tuple[str, str]]:
-    """Read the two-column table under the Workstream leads heading."""
-    try:
-        return workstream_rows(text)
-    except RosterError as error:
-        raise RenderError(str(error)) from error
+def release_version(text: str) -> str:
+    """Read the release number from the text of version.txt."""
+    version = text.strip()
+    if not RELEASE.fullmatch(version):
+        raise RenderError(f"version.txt: {version!r} is not a semantic version")
+    return version
 
 
 def parse_priority_scope(text: str) -> str:
@@ -146,44 +148,27 @@ def parse_priority_scope(text: str) -> str:
     return " ".join(quote_lines)
 
 
-def _to_html(markdown: str) -> str:
-    """Escape everything, then rebuild links from an allowlisted scheme."""
-
-    def link(match: re.Match[str]) -> str:
-        label, url = match.group(1), match.group(2)
-        if not url.startswith(ALLOWED_SCHEMES):
-            return label  # drop the link, keep the text
-        return f'<a href="{url}">{label}</a>'
-
-    # quote=True so a quote in the source cannot break out of the href attribute.
-    return MD_LINK.sub(link, html.escape(markdown, quote=True))
-
-
-def render_workstreams(rows: list[tuple[str, str]]) -> str:
-    return "".join(
-        f"<tr><td>{_to_html(name)}</td><td>{_to_html(leads)}</td></tr>" for name, leads in rows
-    )
-
-
 def render_priority_scope(scope: str) -> str:
     # The blockquote sits in a text position in the template, not an attribute, but
-    # it is a build input like GOVERNANCE.md, so it is escaped for the same reason.
+    # it is a build input reviewed for wording, so it is escaped as untrusted text.
     return html.escape(scope)
 
 
 @dataclass(frozen=True)
 class NavConfig:
-    """The parts of mkdocs.yml the pane is built from, unvalidated until render_nav."""
+    """The parts of mkdocs.yml the pane and header are built from, unvalidated until use."""
 
     nav: tuple
     landing_sections: tuple[dict, ...]
     external_resources: tuple[dict, ...]
     out_of_nav_prefixes: tuple[str, ...]
     repo_url: str
+    site_name: str
+    repo_name: str
 
 
 def read_nav_config(path: Path) -> NavConfig:
-    """Read the pane's inputs from mkdocs.yml without building a mkdocs config object.
+    """Read the pane's and the header's inputs from mkdocs.yml without building a mkdocs config object.
 
     A config object would validate plugins and the theme, which needs the whole docs
     toolchain. The landing render only needs these keys.
@@ -208,6 +193,8 @@ def read_nav_config(path: Path) -> NavConfig:
             external_resources=tuple(acs_nav["external_resources"]),
             out_of_nav_prefixes=tuple(acs_nav["out_of_nav_prefixes"]),
             repo_url=cfg["repo_url"],
+            site_name=cfg["site_name"],
+            repo_name=cfg["repo_name"],
         )
     except (KeyError, TypeError) as error:
         raise RenderError(f"{path.name}: missing or malformed key {error}. {REPAIR}") from error
@@ -321,8 +308,11 @@ def render_nav(config: NavConfig) -> str:
         resources.append(f'<li><a href="{url}">{title}</a></li>\n')
     return (
         '<nav id="site-nav" aria-label="Navigation"><ul>\n'
-        # href="./" rather than "/": the site is served from a project subpath.
-        '<li><details open><summary><a href="./" aria-current="page">Home</a></summary><ul>\n'
+        # href="./" rather than "/": it works at the domain root and on a project subpath.
+        # Keep the link sibling to <details> rather than inside <summary> so two
+        # interactive controls are never nested (WCAG 4.1.2 / axe nested-interactive).
+        '<li class="nav-home"><a href="./" aria-current="page">Home</a>'
+        '<details open><summary aria-label="Home sections"></summary><ul>\n'
         + "".join(sections)
         + "</ul></details></li>\n"
         + _nav_items(config.nav, "nav")
@@ -419,13 +409,18 @@ def render_csp(page: str) -> str:
         "default-src 'none'; "
         f"script-src 'sha256-{_sha256(scripts[0])}'; "
         f"style-src 'self' 'sha256-{_sha256(styles[0])}'; "
-        "img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"
+        "img-src 'self'; media-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"
     )
     return f'<meta http-equiv="Content-Security-Policy" content="{policy}">'
 
 
 def render(
-    template: str, source: Path, governance: str, contributing: str, starburst: str, nav: NavConfig
+    template: str,
+    source: Path,
+    contributing: str,
+    starburst: str,
+    nav: NavConfig,
+    version_text: str,
 ) -> str:
     """Replace every placeholder. Fail if one is missing from the template or survives it.
 
@@ -439,9 +434,9 @@ def render(
 
     version, count = _schema_facts(source)
     out = template.replace("<!--ACS:SPEC_VERSION-->", html.escape(version))
+    out = out.replace("<!--ACS:RELEASE_VERSION-->", html.escape(release_version(version_text)))
     out = out.replace("<!--ACS:SCHEMA_COUNT-->", str(count))
     out = out.replace("<!--ACS:SCHEMA_HREF-->", html.escape(f"schema/{version}/acs_schema.json"))
-    out = out.replace("<!--ACS:WORKSTREAMS-->", render_workstreams(parse_workstreams(governance)))
     out = out.replace(
         "<!--ACS:PRIORITY_SCOPE-->", render_priority_scope(parse_priority_scope(contributing))
     )
@@ -449,6 +444,11 @@ def render(
     # custom properties, so the diagram would ignore the theme.
     out = out.replace("<!--ACS:STARBURST-->", starburst)
     out = out.replace("<!--ACS:NAV-->", render_nav(nav))
+    # The header repeats the docs header, so its text comes from the keys the theme reads.
+    # A literal here is how the wordmark came to say something the docs did not.
+    out = out.replace("<!--ACS:SITE_NAME-->", _title(nav.site_name, "site_name"))
+    out = out.replace("<!--ACS:REPO_NAME-->", _title(nav.repo_name, "repo_name"))
+    out = out.replace("<!--ACS:REPO_URL-->", _external_url(nav.repo_url, "repo_url"))
     # Last, so the hashes cover the bodies as they ship. The placeholder is a comment,
     # which the body scan skips.
     out = out.replace("<!--ACS:CSP-->", render_csp(out))
@@ -459,6 +459,68 @@ def render(
     return out
 
 
+def show_release(page: str, spec: str, release: str) -> str:
+    """Show the release in a page's prose wherever it names the specification version.
+
+    Readers take the number in a sentence to be the current release, and the source text
+    is written against the specification version, which changes rarely. Rewriting it here
+    tracks version.txt with no upkeep. Tags are copied whole, so links and attributes keep
+    their paths, and code keeps its wire values, because acs_version and the schema
+    namespace really are the specification version.
+    """
+    # The schemas are published under the specification version, so naming them with the
+    # release would point a reader at a path that does not exist.
+    number = re.compile(rf"(?<![\w/.-])v{re.escape(spec)}(?!\w|\.\d)(?!\s+schemas?\b)")
+    literal = 0
+    out = []
+    for part in re.split(r"(<[^>]*>)", page):
+        tag = LITERAL_TAG.fullmatch(part)
+        if tag:
+            literal += -1 if tag.group(1) else 1
+            literal = max(literal, 0)
+        out.append(part if literal or part.startswith("<") else number.sub(f"v{release}", part))
+    return "".join(out)
+
+
+def show_release_in_docs(out: Path, spec: str, release: str) -> None:
+    """Apply show_release to the built docs and to the search index built from them."""
+    root = out / "docs"
+    for path in [out / "404.html", *root.rglob("*.html")]:
+        if path.is_file():
+            path.write_text(show_release(path.read_text(encoding="utf-8"), spec, release), encoding="utf-8")
+    index = root / "search" / "search_index.json"
+    if index.is_file():
+        data = json.loads(index.read_text(encoding="utf-8"))
+        for entry in data.get("docs", []):
+            for key in ("title", "text"):
+                if isinstance(entry.get(key), str):
+                    entry[key] = show_release(entry[key], spec, release)
+        index.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def pin_stylesheet(page: str, name: str, path: Path) -> str:
+    """Put a content hash in a stylesheet's URL.
+
+    Pages cache for 10 minutes and stylesheets for 4 hours, so a returning visitor can get
+    a new page with an old stylesheet. Markup that needs a new rule then renders broken
+    for hours, and a fresh browser never shows it. The hash makes each page ask for the
+    file it was built with. Material already does this for its own CSS.
+    """
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+    return page.replace(f'{name}"', f'{name}?v={digest}"')
+
+
+def pin_docs_stylesheet(out: Path) -> None:
+    """Pin the docs pages too. This runs here because mkdocs.yml may not carry hooks."""
+    stylesheet = out / "docs" / "stylesheets" / "extra.css"
+    if not stylesheet.is_file():
+        return
+    for page in [out / "404.html", *(out / "docs").rglob("*.html")]:
+        if page.is_file():
+            text = page.read_text(encoding="utf-8")
+            page.write_text(pin_stylesheet(text, "stylesheets/extra.css", stylesheet), encoding="utf-8")
+
+
 def main(argv: list[str]) -> int:
     landing = Path(argv[1]) if len(argv) > 1 else Path("landing")
     out = Path(argv[2]) if len(argv) > 2 else Path("_site")
@@ -467,10 +529,10 @@ def main(argv: list[str]) -> int:
         page = render(
             (landing / "index.html").read_text(encoding="utf-8"),
             repo / "specification",
-            (repo / "GOVERNANCE.md").read_text(encoding="utf-8"),
             (repo / "CONTRIBUTING.md").read_text(encoding="utf-8"),
             (landing / "assets" / "starburst.svg").read_text(encoding="utf-8"),
             read_nav_config(repo / "mkdocs.yml"),
+            (repo / "version.txt").read_text(encoding="utf-8"),
         )
     except (RenderError, SchemaError) as error:
         print(f"error: {error}", file=sys.stderr)
@@ -480,7 +542,6 @@ def main(argv: list[str]) -> int:
         return 1
     try:
         out.mkdir(parents=True, exist_ok=True)
-        (out / "index.html").write_text(page, encoding="utf-8")
         shutil.copytree(
             landing / "assets",
             out / "assets",
@@ -489,6 +550,19 @@ def main(argv: list[str]) -> int:
             # second copy that nothing references and that can drift from the inlined one.
             ignore=shutil.ignore_patterns("starburst.svg"),
         )
+        # The reference implementation owns the recording, so the site copies it at build
+        # time and the repository keeps one 12 MB binary.
+        video = out / "assets" / "video"
+        video.mkdir(parents=True, exist_ok=True)
+        for name in ("demo.mp4", "demo-poster.jpg"):
+            shutil.copy2(repo / "reference-implementations" / "agt" / "docs" / name, video / name)
+        (out / "index.html").write_text(pin_stylesheet(page, "assets/acs.css", out / "assets" / "acs.css"), encoding="utf-8")
+        show_release_in_docs(
+            out,
+            spec_version(repo / "specification").removeprefix("v"),
+            release_version((repo / "version.txt").read_text(encoding="utf-8")).removeprefix("v"),
+        )
+        pin_docs_stylesheet(out)
     except OSError as error:
         print(f"error: cannot write the rendered site: {error}", file=sys.stderr)
         return 1
