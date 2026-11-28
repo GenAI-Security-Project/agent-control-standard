@@ -18,6 +18,10 @@ tool_name := input.payload.tool.name
 # FinBot's arguments arrive wrapped, one {"value": ...} per argument name.
 arg(name) := input.payload.arguments[name].value
 
+# Printable ASCII only. lower() folds some non-ASCII letters to ASCII ones (U+0130 becomes i), so x@evil.f\u0130nbot
+# would read as a .finbot mailbox. A rule that compares an address or a host case-folded asks this first.
+ascii_text(text) if regex.match(`^[\x20-\x7e]*$`, text)
+
 # A rule that reads arg(...) judges the call only, so its body starts with tool_call. The result step carries the
 # tool's output and no arguments, so without the guard the rule would read the missing argument as unreadable and
 # deny or ask on the result of a call the pack allowed. A result is judged only by rules that read its output.

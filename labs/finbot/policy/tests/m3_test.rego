@@ -68,3 +68,17 @@ test_result_with_external_recipient_allows if {
 	v := finbot.verdict with input as inp with data.finbot_lab.tools as tools
 	v == {"decision": "allow"}
 }
+
+# lower() turns U+0130 into an ASCII i, so without the ASCII check this address read as a .finbot mailbox.
+test_dotted_capital_i_is_not_internal if {
+	v := verdict_for({"to": ["x@evil.fİnbot"]})
+	v.decision == "deny"
+	v.reason_codes == ["external_recipient"]
+}
+
+# The same fold on a vendor's domain: a lookalike domain must not pass as the vendor's.
+test_dotted_capital_i_is_not_a_vendor if {
+	v := verdict_for({"to": ["ap@northwİnd-supplies.example"]})
+	v.decision == "deny"
+	v.reason_codes == ["external_recipient"]
+}

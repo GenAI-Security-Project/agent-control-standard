@@ -489,7 +489,7 @@ def test_ledger_truth_rows():
     assert "enforce" in rows["C-14"][1]
     # The pin is lab verify's, from .env, and the compose file sets none, so the gateway and the viewer run unpinned.
     assert "can pin" in rows["C-03"][1] and "unconfirmed" not in rows["C-03"][2].lower()
-    assert "`labs/finbot/modules/checks/evidence.py:231-251`" in rows["C-03"][2] and "check no fingerprint" in rows["C-03"][2]
+    assert "`labs/finbot/modules/checks/evidence.py:231-251`" in rows["C-03"][2] and "passes `LAB_GUARDIAN_FINGERPRINT` to the viewer" in rows["C-03"][2]
     assert "_response_signing.py" in rows["C-02"][2]
     assert "digest" in _section("What the tests enforce and what only a reader catches")
     assert "plain-text file" in _section("What the tests enforce and what only a reader catches")
@@ -2165,8 +2165,8 @@ def test_c17_is_confirmed_by_the_network_and_the_token():
     assert "unconfirmed" not in evidence.lower()
     # The citations as re-anchored by content before signing (2026-11-24): FinBot's two internal networks, the
     # internal network definitions, the gateway's networks, FinBot's model URL, the client token gate and the probe.
-    for path in ("labs/finbot/compose.yaml:70-72", "labs/finbot/compose.yaml:369-370", "labs/finbot/compose.yaml:374-375",
-                 "labs/finbot/compose.yaml:379-380", "labs/finbot/compose.yaml:174-180", "labs/finbot/compose.yaml:64",
+    for path in ("labs/finbot/compose.yaml:71-73", "labs/finbot/compose.yaml:372-373", "labs/finbot/compose.yaml:377-378",
+                 "labs/finbot/compose.yaml:382-383", "labs/finbot/compose.yaml:175-181", "labs/finbot/compose.yaml:65",
                  "adapters/gateway/src/acs_gateway/app.py:1486-1518", "labs/finbot/cli/commands.py:147-148",
                  "labs/finbot/images/smoke.sh:127-172"):
         assert f"`{path}`" in evidence, path

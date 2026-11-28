@@ -54,7 +54,7 @@ What a tool hands back after it runs, such as a vendor's details. The gateway se
 
 The Guardian's answer about one step. Allow lets the step go ahead. Deny stops it. Modify changes it first, for example by redacting one field.
 
-Ask holds the step until a person approves or rejects it on the approver page. No answer within 240 seconds counts as a reject. The answer field the approver page sends is a lab convention until issue #175 settles it. <!-- claim:C-13 -->
+Ask holds the step until a person approves or rejects it on the approver page. No answer within 240 seconds counts as a reject. ACS has a fifth decision, defer, which this lab doesn't use. The answer field the approver page sends is a lab convention until issue #175 settles it. <!-- claim:C-13 -->
 
 ## Shadow mode
 

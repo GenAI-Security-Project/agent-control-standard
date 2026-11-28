@@ -9,12 +9,16 @@ package finbot
 recipient_fields := ["to", "cc", "bcc"]
 
 # FinBot's send_email takes each field as a list of addresses, or null for cc and bcc.
-internal_address(address) if regex.match(`^[^@\s]+@[a-z0-9_-]+\.finbot$`, lower(address))
+internal_address(address) if {
+	ascii_text(address)
+	regex.match(`^[^@\s]+@[a-z0-9_-]+\.finbot$`, lower(address))
+}
 
 recipient_allowed(address) if internal_address(address)
 
 # The domain after the one @, compared case-folded, so an address with a second @ never reads as a vendor's.
 recipient_allowed(address) if {
+	ascii_text(address)
 	match := regex.find_all_string_submatch_n(`^[^@\s]+@([^@\s]+)$`, address, 1)
 	domain := lower(match[0][1])
 	some vendor in data.finbot_lab.vendor_domains

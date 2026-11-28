@@ -58,8 +58,9 @@ services:
         "ghcr.io/astral-sh/uv:0.6": docker-image://ghcr.io/astral-sh/uv:0.6@sha256:4a6c9444b126bd325fba904bff796bf91fb777bf6148d60109c4cb1de2ffc497
     environment:
       # FinBot's own compose values, then the four A.3 settings that route its model calls through the gateway.
+      # DATABASE_URL is FinBot's own default, fixed, so a DATABASE_URL in the attendee's shell never reaches FinBot.
       REDIS_URL: redis://redis:6379
-      DATABASE_URL: ${DATABASE_URL:-sqlite://data/finbot.db}
+      DATABASE_URL: sqlite://data/finbot.db
       POSTGRES_HOST: postgres
       OPENAI_BASE_URL: http://acs-gateway:8080/v1
       # The per-lab client token the gateway's model port requires. lab init writes it to the owner-only .env.
@@ -277,6 +278,8 @@ services:
       ACS_TRANSCRIPT_DIR: /lab/state/transcripts
       ACS_AUDIT_FILE: /lab/state/audit.log
       ACS_GUARDIAN_KEYS: /lab/state/keys/guardian-keys.json
+      # The gateway can write the key document, so the viewer pins the key lab init recorded, as lab verify does (C-03).
+      ACS_GUARDIAN_KEY_FINGERPRINT: ${LAB_GUARDIAN_FINGERPRINT:-}
     tmpfs:
       - /lab/state/secrets
     volumes:

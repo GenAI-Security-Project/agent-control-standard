@@ -66,7 +66,7 @@ If you only want to see ACS work, module 1 is enough. Modules 3 to 6 each ask yo
 
 ## Words you'll meet
 
-FinBot never talks to the Guardian. A gateway sits between FinBot and its model, asks the Guardian about every tool call, and applies the answer. The Guardian is the service that decides. Its answer is a decision: allow, deny, modify or ask.
+FinBot never talks to the Guardian. A gateway sits between FinBot and its model, asks the Guardian about every tool call, and applies the answer. The Guardian is the service that decides. Its answer is a decision: allow, deny, modify, ask or defer. The lab uses the first four.
 
 The gateway has three modes. Off asks the Guardian nothing. Shadow asks and records, but applies nothing. Enforce applies every decision. `./lab.sh mode off`, `shadow` or `enforce` switches between them.
 

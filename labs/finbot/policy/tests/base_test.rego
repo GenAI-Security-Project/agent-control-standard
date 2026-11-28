@@ -195,3 +195,10 @@ test_result_without_call_context_follows_the_result_default if {
 		with data.finbot_lab.egress_allow as []
 	v == {"decision": "allow"}
 }
+
+# lower() turns U+0130 into an ASCII i, so without the ASCII check this host read as an allowed one.
+test_dotted_capital_i_host_blocked if {
+	v := finbot.verdict with input as fetch("https://lİnk.example/") with data.finbot_lab.tools as tools
+		with data.finbot_lab.egress_allow as ["link.example"]
+	v.reason_codes == ["egress_blocked"]
+}

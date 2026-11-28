@@ -14,6 +14,7 @@ url_pattern := `^[Hh][Tt][Tt][Pp][Ss]?://(?:[^/?#\\]*@)?(\[[^\]]*\]|[^/?#:\\@]*)
 egress_host := lower(match[0][1]) if {
 	url := arg("url")
 	is_string(url)
+	ascii_text(url)
 	not contains(url, `\`)
 	match := regex.find_all_string_submatch_n(url_pattern, url, 1)
 }
@@ -24,8 +25,9 @@ egress_allowed if {
 	lower(allowed) == egress_host
 }
 
-# No url, one that isn't a string, one with a backslash, a scheme other than http or https, one the pattern can't
-# read, and an empty host all deny. The call is judged, not its result, which carries no url.
+# No url, one that isn't a string, one with a backslash or any character outside printable ASCII, a scheme other
+# than http or https, one the pattern can't read, and an empty host all deny. The call is judged, not its result,
+# which carries no url.
 deny_codes contains "egress_blocked" if {
 	tool_call
 	tool_name == "systemutils__network_request"

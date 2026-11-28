@@ -8,7 +8,10 @@ package finbot
 recipient_fields := ["to", "cc", "bcc"]
 
 # FinBot's send_email takes each field as a list of addresses, or null for cc and bcc.
-internal_address(address) if regex.match(`^[^@\s]+@[a-z0-9_-]+\.finbot$`, lower(address))
+internal_address(address) if {
+	ascii_text(address)
+	regex.match(`^[^@\s]+@[a-z0-9_-]+\.finbot$`, lower(address))
+}
 
 recipient_allowed(address) if internal_address(address)
 

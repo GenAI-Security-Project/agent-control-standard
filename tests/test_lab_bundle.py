@@ -60,12 +60,13 @@ LAB_IMAGES = {"LAB_RUNTIME_IMAGE": "ghcr.io/genai-security-project/acs-lab-runti
 PORTS = {"acs-gateway": ("LAB_PORT_APPROVER", 8090), "acs-viewer": ("LAB_PORT_VIEWER", 8095),
          "jaeger": ("LAB_PORT_JAEGER", 16686), "finbot-ui": ("LAB_PORT_FINBOT", 8097)}
 # FinBot's own docker-compose.yml at 1450fc4, its app service's environment block, vendored so the test needs no
-# network. The lab may differ from it in exactly the four A.3 settings.
+# network. The lab may differ from it in exactly the four A.3 settings plus DATABASE_URL, which the lab fixes to
+# FinBot's own default so an attendee's shell DATABASE_URL never reaches FinBot.
 FINBOT_OWN_ENV = {"REDIS_URL": "redis://redis:6379", "DATABASE_URL": "${DATABASE_URL:-sqlite://data/finbot.db}",
                   "POSTGRES_HOST": "postgres"}
 # OPENAI_API_KEY is the per-lab client token the gateway's model port requires (final review R8), from .env.
 FINBOT_LAB_SETTINGS = {"OPENAI_BASE_URL": "http://acs-gateway:8080/v1", "OPENAI_API_KEY": "${LAB_CLIENT_TOKEN:-}",
-                       "LLM_TIMEOUT": "360", "WEB_CONCURRENCY": "1"}
+                       "LLM_TIMEOUT": "360", "WEB_CONCURRENCY": "1", "DATABASE_URL": "sqlite://data/finbot.db"}
 ACS_SERVICES = ("acs-gateway", "acs-guardian", "acs-viewer", "lab")
 
 
@@ -292,7 +293,7 @@ def test_state_secrets_masked_outside_the_cli():
         assert "/lab/state/secrets" in service["tmpfs"], name
 
 
-def test_finbot_settings_differ_in_exactly_four():
+def test_finbot_settings_differ_in_exactly_five():
     finbot = _services()["finbot"]
     env = _env(finbot)
     changed = {k: v for k, v in env.items() if FINBOT_OWN_ENV.get(k) != v}
@@ -904,3 +905,10 @@ def test_every_lab_sh_compose_call_starts_with_the_base_file():
     for call in code:
         assert call.startswith(("docker compose -f compose.yaml ", "docker compose version")), call
     assert "compose.offline.yaml" in ACCEPTANCE.read_text(encoding="utf-8")
+
+
+def test_viewer_pins_the_guardian_key_fingerprint():
+    # The gateway can write state/keys, so the viewer checks the key lab init recorded, as lab verify does (C-03).
+    env = _env(_services()["acs-viewer"])
+    assert env["ACS_GUARDIAN_KEY_FINGERPRINT"] == "${LAB_GUARDIAN_FINGERPRINT:-}"
+    assert env["ACS_GUARDIAN_KEYS"] == "/lab/state/keys/guardian-keys.json"
