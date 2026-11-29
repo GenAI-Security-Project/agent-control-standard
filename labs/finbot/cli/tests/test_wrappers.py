@@ -501,10 +501,22 @@ def test_record_guardian_down_stops_the_guardian_for_the_take_and_starts_it_afte
     stop = calls.index(f"{CAPTURE_FILES} stop acs-guardian")
     assert calls[stop - 1] == f"{CAPTURE_FILES} up -d --wait finbot"
     assert calls[stop + 1] == f"{CAPTURE_FILES} run --rm lab _drive s2 --guardian-down --capture s2__down"
-    # The Guardian starts again before capture turns off, inside end_take.
-    assert calls[-2:] == [f"{CAPTURE_FILES} up -d --wait --no-deps acs-guardian",
-                          "compose -f compose.yaml up -d --wait --no-deps acs-gateway"]
+    # The Guardian starts again inside end_take, after capture turns off, so compose never loads the capture
+    # overlay's key file once the take has deleted it (2026-11-28 review).
+    assert calls[-2:] == ["compose -f compose.yaml up -d --wait --no-deps acs-gateway",
+                          "compose -f compose.yaml up -d --wait --no-deps acs-guardian"]
     _nothing_left(bundle)
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_record_guardian_down_needs_enforce_mode(bundle, mode):
+    # lab record checks as lab run does, so no fail-closed recording is taken in a mode that can't fail closed.
+    _recorder(bundle)
+    with (bundle / ".env").open("a", encoding="utf-8") as env:
+        env.write(f"ACS_LAB_MODE={mode}\n")
+    result, lines = record(bundle, "s2__down", "s2", "--guardian-down")
+    assert result.returncode == 2 and "enforce" in result.stdout
+    assert compose_calls(lines) == []
 
 
 @pytest.mark.parametrize("args", [["s9"], ["s2;id"], ["s2", "--foo"], [], ["s7"], ["s1c"], ["S2"], ["s2", "s3"],
