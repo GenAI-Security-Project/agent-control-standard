@@ -24,6 +24,8 @@
 
 - [ ] `integration`. Every pull request targets `integration`, documentation included.
       Only a promotion targets `main` (see CONTRIBUTING.md)
+- [ ] `release/0.2`, because this changes normative specification text, a schema, or a
+      conformance requirement for 0.2, or carries out such a change in code
 
 ## Type of change
 

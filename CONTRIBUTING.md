@@ -34,6 +34,7 @@ the conformance evidence that makes either credible:
 - Closing the Cursor adapter's file-read gap
 - Conformance and dogfooding reports that document where ACS fails in practice
 - The public site, when a change helps an evaluator find, install, or run the Guardian
+- The AgBOM workstream's mapping of AgBOM fields to CycloneDX 2.0, and the tools that check that mapping ([D-044](https://owaspacs.org/docs/decisions/#d-044-manage-agbom-as-an-acs-sub-stream-and-map-it-to-cyclonedx-first))
 
 **Deferred to v0.2.0.** Real work, tracked, landing in a later release: async and composition,
 streaming, batching semantics, recursive ask, quorum, multi-tenant isolation, the Cedar
@@ -177,8 +178,8 @@ All submissions go through GitHub pull request review. See [GitHub's PR guide](h
 A new page needs a titled `nav` entry in `mkdocs.yml`. A page outside `nav` and outside
 the declared prefixes fails the guards, which the deploy runs before it builds.
 
-Every pull request targets `integration`, documentation included. `integration` is the
-default branch, so a pull request opened from the GitHub interface already targets it.
+Every pull request targets `integration`, documentation included, except 0.2 specification
+work, which goes to `release/0.2` (below). `integration` is the default branch, so a pull request opened from the GitHub interface already targets it.
 `main` publishes the site and all 44 schema `$id` URIs on merge, so it takes promotions
 only, and a guard rejects anything else:
 
@@ -207,6 +208,14 @@ re-run it before you merge, or close and reopen the pull request when GitHub no 
 offers a re-run. To take something off the site,
 revert it on `integration` and promote the revert the same way. A full promotion also
 restores anything a single promotion published that `integration` has since reverted.
+
+Specification work for 0.2 goes to `release/0.2` instead
+([D-052](https://owaspacs.org/docs/decisions/#d-052-land-02-specification-work-on-release02)). Target it
+when your pull request changes normative text under `docs/spec/`, a schema under
+`specification/`, or a conformance requirement, or when its issue is in the v0.2.0
+milestone. Branch from `release/0.2`, sync with it, and open the pull request against it.
+Code that carries out a specification change on `release/0.2` goes there with it. Other fixes
+to shipped code and documentation stay on `integration`.
 
 For changes to the schemas under `specification/`, the hook set, or the event catalog, open a
 [Discussion](https://github.com/GenAI-Security-Project/agent-control-standard/discussions)
