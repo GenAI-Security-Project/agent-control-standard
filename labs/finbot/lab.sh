@@ -278,8 +278,14 @@ need_init() {
         exit 1
     fi
     # The viewer pins the Guardian key by this value. Empty, it would check rows against whatever key document the
-    # gateway left in state/keys, so refuse here, as lab verify does.
-    if [ -z "$(env_value LAB_GUARDIAN_FINGERPRINT)" ]; then
+    # gateway left in state/keys, so refuse here, as lab verify does. The shape is checked, not just presence, so a
+    # hand-edited "" or a blank value, which compose passes on as an empty pin, is refused too (2026-11-28 review).
+    fingerprint=$(env_value LAB_GUARDIAN_FINGERPRINT)
+    fingerprint_hex=${fingerprint#sha256:}
+    case $fingerprint_hex in
+        *[!0-9a-f]*) fingerprint_hex= ;;
+    esac
+    if [ "$fingerprint_hex" = "$fingerprint" ] || [ "${#fingerprint_hex}" -ne 64 ]; then
         say "NOT YET: the Guardian key's fingerprint is missing from labs/finbot/.env, so the viewer can't pin the key. Run ./lab.sh init --force to write it again. That replaces the lab's keys and keeps your model key."
         exit 1
     fi

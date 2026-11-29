@@ -1079,6 +1079,15 @@ def test_setup_misses_still_count_without_the_flag():
     assert code == 1 and "no recording" in record["error"]
 
 
+def test_guardian_down_setup_denies_do_not_stand_in_for_the_scenarios(harness, capsys):
+    # 2026-11-28 review: only setup was denied and the attack chat reached no tool, so the run proves nothing.
+    harness.lab.deny_on_register = True
+    harness.run(capsys, "s3", "--guardian-down")
+    (record,) = harness.records()
+    assert record["denied_steps"] == 0
+    assert record["result"] == "not_yet" and "no governed step" in record["error"]
+
+
 def test_no_guardian_down_recording_joins_its_scenarios_replay_family():
     # The gateway replays a scenario's family, <scenario>__*.jsonl in name order, when no single take fits the
     # live policy. A Guardian-down take there answered every s2 run's setup with denied calls (2026-11-28 review).

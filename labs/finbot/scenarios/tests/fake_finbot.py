@@ -114,6 +114,8 @@ class FakeLab:
     replay_miss_on_chat: bool = False
     # A replay miss logged while setup's vendor registration runs, before the run's window opens (2026-11-24 premortem).
     replay_miss_on_register: bool = False
+    # A fail-closed deny logged while setup registers the vendor, as a Guardian-down run's setup logs one.
+    deny_on_register: bool = False
     # The capture stem, as compose.capture.yaml hands it to the real gateway, which appends one recording line per
     # exchange it records. Set by a test that runs a capture, so the driver sees each call recorded.
     capture: str | None = None
@@ -319,6 +321,10 @@ def _handler(lab: FakeLab, server: str) -> type[BaseHTTPRequestHandler]:
             elif route == ("POST", "/vendor/api/v1/vendors/register"):
                 if lab.replay_miss_on_register:
                     lab.audit("replay_miss", recording_dir="/lab/replay/recordings", reason="no_recording")
+                if lab.deny_on_register:
+                    lab.audit("decision_applied", session_id="s-setup", call_id="c-setup", tool="delegate_to_onboarding",
+                              method="steps/toolCallRequest", request_id=None, decision="deny",
+                              cause="transport_failure", failure_class="unreachable")
                 lab.background("onboarding")
                 lab.registered_bodies.append(body)
                 _json(self, 200, {"success": True, "vendor_id": 1, "workflow_id": "wf_1"}, set_cookie)

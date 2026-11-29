@@ -429,6 +429,16 @@ def test_refuses_without_the_guardian_fingerprint(bundle, verb):
     assert compose_calls(lines) == []
 
 
+@pytest.mark.parametrize("value", ['""', "''", " ", "sha256:", "sha256:" + "ab" * 31, "sha256:" + "AB" * 32,
+                                   "ab" * 32, "sha256:" + "ab" * 32 + "x"])
+def test_refuses_a_fingerprint_that_is_not_one(bundle, value):
+    # 2026-11-28 review: compose strips quotes, so a hand-edited "" reached the viewer as an empty pin, which is none.
+    (bundle / ".env").write_text(f"LAB_CLIENT_TOKEN=x\nLAB_GUARDIAN_FINGERPRINT={value}\n", encoding="utf-8")
+    result, lines = run(bundle, "up")
+    assert result.returncode == 1 and "fingerprint" in result.stdout
+    assert compose_calls(lines) == []
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # LAB-16 (issue #589): lab run and lab record reset FinBot first, and capture never stays on
 # ---------------------------------------------------------------------------------------------------------------------
