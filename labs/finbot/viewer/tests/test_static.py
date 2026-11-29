@@ -134,3 +134,13 @@ def test_a_new_server_instance_resets_the_page():
                     "caughtUp = false"):
         assert cleared in reset, cleared
     assert "total < dropsAtLoad" not in script
+
+
+def test_the_newest_row_scrolls_above_the_legend():
+    # Bar Kaduri's review of PR #695: the sticky legend covered the row the header named. The scroll padding is set
+    # from the legend's and the header's measured heights before every scroll.
+    script = read("app.js")
+    at = script.index('scrollIntoView({ block: "end" })')
+    before = script[:at]
+    assert 'scrollPaddingBottom = `${document.getElementById("legend")' in before
+    assert 'scrollPaddingTop = `${document.querySelector("header")' in before

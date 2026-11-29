@@ -234,7 +234,15 @@ function apply(data) {
     groups.delete(oldestId);
     paintedBeat.delete(oldestId);
   }
-  if (newest) newest.scrollIntoView({ block: "end" });
+  if (newest) {
+    // The header and the legend stay on screen as the page scrolls, so a row scrolled to the very bottom sat under
+    // the legend while the header already named its beat (Bar Kaduri's review of PR #695). Scroll padding the size of
+    // each keeps the newest row in the visible band. Measured each time, because the legend wraps on a narrow window.
+    const root = document.documentElement.style;
+    root.scrollPaddingTop = `${document.querySelector("header")?.offsetHeight ?? 0}px`;
+    root.scrollPaddingBottom = `${document.getElementById("legend")?.offsetHeight ?? 0}px`;
+    newest.scrollIntoView({ block: "end" });
+  }
   // The latest drop, so rows never leave the table without a word on the page. The file name sits in its own
   // monospace element, and only a name the server vouches for as a session id is shown, so no file name can run on
   // into the sentence and read as another session or reason.
