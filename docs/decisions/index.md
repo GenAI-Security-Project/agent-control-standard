@@ -138,7 +138,7 @@ A pull request gets reviewed when it references an issue carrying `status:accept
 
 **Date:** 2026-11-04 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0. Partly superseded by D-045 and D-046.
 
-A step ends one of three ways. A verified decision is honored. A step with no usable answer follows `on_decision_failure`: the Guardian is silent past the timeout, the connection or TLS handshake fails, an HTTP `408`, `429` or `5xx` arrives with no JSON-RPC body, or the Guardian answers with a signed `-32603`. A refusal or an integrity failure blocks the step whatever the posture: any other HTTP `4xx`, any unsigned error, any other signed error, a bad signature, an unknown `key_id`, or a mismatched id.
+A step ends one of three ways. A verified decision is honored. A step with no usable answer follows `on_decision_failure`: the Guardian is silent past the timeout, the connection or TLS handshake fails, an HTTP `408`, `429` or `5xx` arrives with no JSON-RPC body, or the Guardian answers with a signed `-32603`. A refusal or an integrity failure blocks the step whatever the posture: any other HTTP `4xx`, any unsigned error, any other signed error, a bad signature, an unknown `key_id`, a mismatched id, or a response that fails `response-envelope.json`, an `allow` included.
 
 **Source:** [Issue #32](https://github.com/GenAI-Security-Project/agent-control-standard/issues/32), building on [issue #308](https://github.com/GenAI-Security-Project/agent-control-standard/issues/308).
 
