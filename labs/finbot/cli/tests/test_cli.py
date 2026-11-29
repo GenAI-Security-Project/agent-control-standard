@@ -187,6 +187,19 @@ def test_model_log_escapes_control_bytes(bundle, capsys):
     assert "\x1b" not in out and "\\u001b[2J" in out and '"first"' not in out
 
 
+def test_model_log_prints_the_verdict_last(bundle, capsys):
+    # A recorded terminal scrolls the JSON past the screen, so the verdict has to be the last line.
+    state = bundle / "state"
+    state.mkdir()
+    (state / "model-inputs.jsonl").write_text(json.dumps({"input": [{"role": "user", "content": "hi"}]}) + "\n",
+                                              encoding="utf-8")
+    code, out = lab("model-log", capsys=capsys)
+    lines = out.rstrip("\n").splitlines()
+    assert code == 0
+    assert lines[0] == "{" and lines[-1].startswith("DONE:")
+    assert sum(line.startswith("DONE:") for line in lines) == 1
+
+
 def test_model_log_missing_is_not_yet(bundle, capsys):
     code, out = lab("model-log", capsys=capsys)
     assert code == report.EXIT_NOT_YET and out.startswith("NOT YET:")

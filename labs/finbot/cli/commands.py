@@ -283,12 +283,13 @@ def cmd_model_log(args: list[str]) -> int:
     if not last:
         report.not_yet("the model input log is empty. Run a scenario first")
         return report.EXIT_NOT_YET
-    report.done("the model's last input follows")
+    # The log prints first and the verdict last, so a recorded terminal scrolls to the verdict.
     try:
         # json.dumps escapes every control character and non-ASCII mark as \uXXXX.
         report.info(json.dumps(json.loads(last[0]), indent=2, ensure_ascii=True))
     except json.JSONDecodeError:
         report.info(last[0].rstrip("\n"))
+    report.done("the model's last input is above")
     return report.EXIT_PASS
 
 
