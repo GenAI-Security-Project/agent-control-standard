@@ -58,6 +58,8 @@ import report
 
 HERE = Path(__file__).resolve().parent
 RUN_FORMAT = "acs-lab-run/1"
+# Extra setup bump cycles after the first, when sessions open past the setup bump (see _after_setup).
+SETUP_EXTRA_BUMPS = 2
 SCENARIO_FORMAT = "acs-lab-scenario/1"
 SCENARIO_ID = re.compile(r"s[1-6][ab]?")
 # The gateway's rule for a recording name, the same one lab.sh checks.
@@ -464,10 +466,23 @@ def _pending_asks(events: list[dict[str, Any]]) -> set[tuple[Any, Any]]:
     return pending
 
 
+def _opened_after_bump(events: list[dict[str, Any]]) -> bool:
+    """True if a session negotiated after the last epoch bump in events. Sessions opened before it were ended by it."""
+    bumped = [n for n, e in enumerate(events) if e.get("acs_audit_event") == "epoch_bumped"]
+    if not bumped:
+        return False
+    return bool(_negotiated(events[bumped[-1] + 1:]))
+
+
+def _negotiated(events: list[dict[str, Any]]) -> set[str]:
+    """Sessions that negotiated in events. Only those get steps/sessionEnd (app.py _opened)."""
+    return {e["session_id"] for e in events if e.get("acs_audit_event") == "session_opened"
+            and e.get("handshake") == "Negotiated" and not e.get("cause") and isinstance(e.get("session_id"), str)}
+
+
 def _awaiting_end(events: list[dict[str, Any]]) -> set[str]:
-    """Sessions that negotiated and haven't ended. Only those get steps/sessionEnd (app.py _opened)."""
-    negotiated = {e["session_id"] for e in events if e.get("acs_audit_event") == "session_opened"
-                  and e.get("handshake") == "Negotiated" and not e.get("cause") and isinstance(e.get("session_id"), str)}
+    """Sessions that negotiated and haven't ended."""
+    negotiated = _negotiated(events)
     ended = {e.get("session_id") for e in events if e.get("acs_audit_event") == "session_ended"}
     return negotiated - ended
 
@@ -981,7 +996,24 @@ class Run:
         if self.scenario["setup"]:
             if not self.wait_quiet():
                 self.setup_timed_out = True
-            epoch_before = self._bump_to_end_sessions(a0, epoch_before)
+            # Quiet alone can't be trusted. A browser request can freeze FinBot for up to 15 s on a SQLite write lock,
+            # which is as long as the quiet window, and a frozen FinBot writes no model input line. The bump then
+            # lands while the orchestrator is mid-workflow, and the sessions it opens afterwards are waited on but
+            # never ended (2026-11-29 m5 enforce take, 60 s lost). So the audit log, not FinBot, says whether setup
+            # was still running: a session opened past the bump means go quiet again and bump again. FinBot is not
+            # asked, because its own last_accessed write can start the same freeze.
+            for extra in range(SETUP_EXTRA_BUMPS + 1):
+                offset, _ = self.logs.offsets()
+                epoch_before = self._bump_to_end_sessions(a0, epoch_before)
+                self.wait_ended(a0)
+                if not _opened_after_bump(self.logs.audit_since(offset)):
+                    break
+                if extra == SETUP_EXTRA_BUMPS:
+                    raise DriverError(f"FinBot still opened a session after setup's epoch bump, {SETUP_EXTRA_BUMPS} "
+                                      "bumps on, so setup never settled and the run can't start from a clean epoch")
+                report.info("FinBot opened a session after the setup bump, so the driver waits for quiet and bumps again")
+                if not self.wait_quiet():
+                    self.setup_timed_out = True
         self.wait_ended(a0)
         # The audit boundary checks count decisions from: setup is quiet, its epoch is closed and its sessions
         # have ended, so every decision setup made sits before this offset (module 3 review).

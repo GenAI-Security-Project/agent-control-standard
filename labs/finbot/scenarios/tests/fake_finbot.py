@@ -134,6 +134,10 @@ class FakeLab:
     huge_audit_on_chat: int = 0
     # Seconds the approver page takes to answer while a call is held: a slow poll that still succeeds (P7).
     approver_delay_s: float = 0.0
+    # FinBot opens one more session right after each of the next N epoch bumps that follow the run's opening bump, as
+    # the orchestrator does when a frozen FinBot read as quiet and the setup bump landed mid-workflow (2026-11-29 m5).
+    # No later bump ends that session until the driver bumps again.
+    late_sessions_after_bumps: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     # -- the gateway's logs, written by the gateway's own code ---------------------------------------------------
@@ -435,7 +439,11 @@ def _handler(lab: FakeLab, server: str) -> type[BaseHTTPRequestHandler]:
                 _json(self, 500, {"error": "gateway down"})
                 return
             seen.status = 200
-            _json(self, 200, {"epoch": lab.bump_epoch()})
+            epoch = lab.bump_epoch()
+            if lab.epoch_calls >= 2 and lab.late_sessions_after_bumps > 0:
+                lab.late_sessions_after_bumps -= 1
+                lab.open_session()
+            _json(self, 200, {"epoch": epoch})
 
         # -- the approver page ----------------------------------------------------------------------------------
 

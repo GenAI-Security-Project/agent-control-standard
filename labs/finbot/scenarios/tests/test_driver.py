@@ -950,6 +950,37 @@ def test_a_finbot_stall_after_setup_is_waited_out_once(harness, capsys, monkeypa
     assert sum(1 for s in harness.lab.seen if s.path == "/vendor/api/v1/vendors/register") == 1
 
 
+# A frozen FinBot reads as quiet, so the setup bump can land while setup still runs (2026-11-29 m5 take). Sessions that
+# open after that bump are never ended by a later bump, so the driver bumps again once setup goes quiet.
+
+def test_a_session_opened_after_the_setup_bump_gets_one_more_bump(harness, capsys):
+    harness.lab.late_sessions_after_bumps = 1
+    code, lines = harness.run(capsys, "s3", end_wait_s=0.5)
+    assert code == 0, lines
+    # opening, setup, setup again, closing
+    assert harness.lab.epoch_calls == 4
+    assert sum(1 for line in lines if "opened a session after the setup bump" in line) == 1
+    (record,) = harness.records()
+    assert record["sessions_unended"] == []
+
+
+def test_no_session_after_the_setup_bump_means_no_extra_bump(harness, capsys):
+    code, lines = harness.run(capsys, "s3", end_wait_s=0.5)
+    assert code == 0, lines
+    assert harness.lab.epoch_calls == 3
+    assert not any("after the setup bump" in line for line in lines)
+
+
+def test_late_sessions_past_the_bound_fail_the_run(harness, capsys):
+    harness.lab.late_sessions_after_bumps = 99
+    code, lines = harness.run(capsys, "s3", end_wait_s=0.3)
+    assert code == 2, lines  # the broken exit, as for any DriverError
+    assert any("after setup's epoch bump" in line for line in lines if line.startswith("NOT YET:"))
+    # opening, setup, and the two extra cycles, with no run after them
+    assert harness.lab.epoch_calls == 4
+    assert sum(1 for line in lines if line.startswith("FinBot opened a session")) == 2
+
+
 def test_a_recording_with_a_pinned_pace_is_selected_with_it(harness, tmp_path):
     """2026-11-24 m4 takes: s4a's reject recording replays only at pace 0, which the manifest pins."""
     import shutil
