@@ -185,4 +185,4 @@ The signer fills in the row on 2026-11-30 with a name, an ISO date, the full com
 
 | Signed by | Date | Commit | Ledger sha256 |
 |---|---|---|---|
-| Rock Lambros | 2026-11-24 | b61a0b97ee675c9f817451a014970b3456b73a2b | d9396ec0ef304e477ccfadfa8eb5e776d091bfc028ba7737c4691a56bed08e37 |
+| Rock Lambros | 2026-11-28 | 17f36c4eccb815ec251540bc4c5d0bf04a4485bf | c2740c1187d0e814c04035bfdc901b52da519d061b941786570a0052f0fe4c0a |
