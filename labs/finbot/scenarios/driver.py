@@ -966,12 +966,22 @@ class Run:
             return [0]
         return allowed_setup_misses(named)
 
+    def _bump_to_end_sessions(self, start: int, unchanged: Any) -> Any:
+        """Bumps the epoch so the gateway ends the sessions opened since start, and returns the new epoch. With the
+        Guardian down no handshake negotiates, so there is nothing to end, and a bump with no sessionEnd after it
+        makes the viewer read "no ACS record" over the run's denies, after setup and after the run (2026-11-28
+        failclosed rehearsal and keeper). Then it returns unchanged, and the next run's opening bump still starts the
+        gateway over."""
+        if self.args.guardian_down and not _awaiting_end(self.logs.audit_since(start)):
+            return unchanged
+        return self.admin.bump()
+
     def _after_setup(self, a0: int, epoch_before: Any) -> tuple[Any, dict[str, Any]]:
         """Setup's quiet, its epoch closed and its sessions ended, then the baseline and a clear chat history."""
         if self.scenario["setup"]:
             if not self.wait_quiet():
                 self.setup_timed_out = True
-            epoch_before = self.admin.bump()
+            epoch_before = self._bump_to_end_sessions(a0, epoch_before)
         self.wait_ended(a0)
         # The audit boundary checks count decisions from: setup is quiet, its epoch is closed and its sessions
         # have ended, so every decision setup made sits before this offset (module 3 review).
@@ -1125,11 +1135,7 @@ class Run:
         finbot["evidence"]["baseline"] = record["finbot"]["evidence"]["baseline"]
         record["finbot"] = finbot
 
-        # The closing bump ends the run's sessions. With the Guardian down no handshake negotiates, so there is
-        # nothing to end, and a bump with no sessionEnd after it makes the viewer read "no ACS record" over the run's
-        # denies (2026-11-28 failclosed rehearsal). The next run's opening bump still starts the gateway over.
-        if not (self.args.guardian_down and not _awaiting_end(self.logs.audit_since(audit_start))):
-            record["epoch"][1] = self.admin.bump()
+        record["epoch"][1] = self._bump_to_end_sessions(audit_start, None)
         record["sessions_unended"] = self.wait_ended(audit_start)
         audit_end, inputs_end = self.logs.offsets()
         finbot["evidence"]["transcripts_before"] = transcripts_before
