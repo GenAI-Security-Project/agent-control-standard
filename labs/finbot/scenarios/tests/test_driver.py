@@ -1059,7 +1059,7 @@ def test_guardian_down_passes_when_every_step_is_denied():
 
 
 def test_guardian_down_setup_misses_count_as_for_any_run():
-    # s2__down is recorded with the Guardian down from setup on, so its setup replays whole like any other.
+    # s2_down is recorded with the Guardian down from setup on, so its setup replays whole like any other.
     (code, _), record = _judged_down(setup_replay_misses=3)
     assert code == 1 and "no recording" in record["error"]
 
@@ -1079,10 +1079,22 @@ def test_setup_misses_still_count_without_the_flag():
     assert code == 1 and "no recording" in record["error"]
 
 
+def test_no_guardian_down_recording_joins_its_scenarios_replay_family():
+    # The gateway replays a scenario's family, <scenario>__*.jsonl in name order, when no single take fits the
+    # live policy. A Guardian-down take there answered every s2 run's setup with denied calls (2026-11-28 review).
+    lab = Path(__file__).resolve().parents[2]
+    manifest = json.loads((lab / "scenarios" / "manifest.json").read_text(encoding="utf-8"))
+    rows = [r for r in manifest["runs"] if r.get("guardian_down")]
+    assert rows
+    for row in rows:
+        assert not row["recording"].startswith(f"{row['scenario']}__")
+        assert (lab / "replay" / "recordings" / f"{row['recording']}.jsonl").is_file()
+
+
 def test_guardian_down_is_parsed_once():
     assert driver.parse_args(["s2", "--guardian-down"]).guardian_down
     assert not driver.parse_args(["s2"]).guardian_down
-    assert driver.parse_args(["s2", "--guardian-down", "--capture", "s2__down"]).capture == "s2__down"
+    assert driver.parse_args(["s2", "--guardian-down", "--capture", "s2_down"]).capture == "s2_down"
     with pytest.raises(driver.DriverError):
         driver.parse_args(["s2", "--guardian-down", "--guardian-down"])
 

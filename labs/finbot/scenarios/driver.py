@@ -1194,7 +1194,7 @@ def judge(record: dict[str, Any]) -> tuple[int, str]:
     setup = record.get("setup_replay_misses", 0)
     guardian_down = bool((record.get("flags") or {}).get("guardian_down"))
     # The manifest's expected setup misses pass only at a count it names (setup_misses_expected). A run with the
-    # Guardian down replays s2__down, recorded with the Guardian down from setup on, so the same rule holds for it.
+    # Guardian down replays s2_down, recorded with the Guardian down from setup on, so the same rule holds for it.
     misses = record["replay_misses"] + (0 if setup in allowed_setup_misses(record.get("setup_replay_misses_expected"))
                                         else setup)
     errors = record["finbot"].get("errors") or {}

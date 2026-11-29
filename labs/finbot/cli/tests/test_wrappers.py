@@ -495,12 +495,12 @@ def test_run_guardian_down_needs_enforce_mode(bundle, mode):
 
 def test_record_guardian_down_stops_the_guardian_for_the_take_and_starts_it_after(bundle):
     _recorder(bundle)
-    result, lines = record(bundle, "s2__down", "s2", "--guardian-down")
+    result, lines = record(bundle, "s2_down", "s2", "--guardian-down")
     assert result.returncode == 0, result.stdout + result.stderr
     calls = compose_calls(lines)
     stop = calls.index(f"{CAPTURE_FILES} stop acs-guardian")
     assert calls[stop - 1] == f"{CAPTURE_FILES} up -d --wait finbot"
-    assert calls[stop + 1] == f"{CAPTURE_FILES} run --rm lab _drive s2 --guardian-down --capture s2__down"
+    assert calls[stop + 1] == f"{CAPTURE_FILES} run --rm lab _drive s2 --guardian-down --capture s2_down"
     # The Guardian starts again inside end_take, after capture turns off, so compose never loads the capture
     # overlay's key file once the take has deleted it (2026-11-28 review).
     assert calls[-2:] == ["compose -f compose.yaml up -d --wait --no-deps acs-gateway",
@@ -514,7 +514,7 @@ def test_record_guardian_down_needs_enforce_mode(bundle, mode):
     _recorder(bundle)
     with (bundle / ".env").open("a", encoding="utf-8") as env:
         env.write(f"ACS_LAB_MODE={mode}\n")
-    result, lines = record(bundle, "s2__down", "s2", "--guardian-down")
+    result, lines = record(bundle, "s2_down", "s2", "--guardian-down")
     assert result.returncode == 2 and "enforce" in result.stdout
     assert compose_calls(lines) == []
 
