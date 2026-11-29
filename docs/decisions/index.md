@@ -14,6 +14,22 @@ This log leaves out private vulnerability reports and anything about an unfixed 
 
 ## Decisions
 
+### D-055: Send an error unsigned only when the Guardian has no key to sign with
+
+**Date:** 2026-11-29 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0
+
+The Guardian signs every error it has a key for. It has none for a `key_id` it cannot resolve, for a request it cannot parse or that carries no `session_id` when its keys are per session, or when its own signer fails, and then it sends the error unsigned. The Observed Agent blocks an unsigned error like any other refusal, so this changes what conformance asks of the Guardian, not what the agent enforces. This widens the one exception in [D-039](#d-039-sign-every-request-and-response).
+
+**Source:** [PR #603](https://github.com/GenAI-Security-Project/agent-control-standard/pull/603).
+
+### D-054: Keep a pending ASK blocked through a Guardian outage
+
+**Date:** 2026-11-29 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0
+
+A Guardian that cannot be reached while an ASK is pending leaves the step blocked, whatever the failure posture. The Guardian has already answered that the step needs an approver. Treating the outage as a decision failure would let a deployment that opted into `proceed` run the step with no approval. This supersedes the last sentence of [D-043](#d-043-treat-ask-as-a-soft-deny), which made the outage an ordinary decision failure.
+
+**Source:** [PR #603](https://github.com/GenAI-Security-Project/agent-control-standard/pull/603).
+
 ### D-053: Give four workstream leads the project leads' review rights outside the specification
 
 **Date:** 2026-11-26 · **Decided by:** a project lead · **Status:** decided
@@ -72,7 +88,7 @@ ACS supports both. Shared-secret signing suits a deployment inside one trust dom
 
 ### D-046: Treat HTTP 429 as a refusal
 
-**Date:** 2026-11-12 · **Decided by:** project leads · **Status:** decided, spec change pending
+**Date:** 2026-11-12 · **Decided by:** project leads · **Status:** decided, in release 0.2.0
 
 An HTTP 429 from the Guardian blocks the step, whatever the failure posture says, and the error the Observed Agent records must say why. Flooding the Guardian is the cheapest way for an attacker to cause a decision failure, so a 429 cannot follow the posture. This moves 429 out of the "no usable answer" group in [D-040](#d-040-split-decision-failures-from-refusals).
 
@@ -80,7 +96,7 @@ An HTTP 429 from the Guardian blocks the step, whatever the failure posture says
 
 ### D-045: Only the Observed Agent's own configuration can opt into proceed
 
-**Date:** 2026-11-12 · **Decided by:** project leads · **Status:** decided, spec change pending
+**Date:** 2026-11-12 · **Decided by:** project leads · **Status:** decided, in release 0.2.0
 
 A deployment fails open only when the Observed Agent's own configuration says `proceed`. A Guardian's `on_decision_failure` can make the posture stricter but never looser. The Guardian sits within an attacker's reach, so it cannot be the party that relaxes the posture. This supersedes the part of [D-040](#d-040-split-decision-failures-from-refusals) that let a Guardian declaring `proceed` get `proceed`.
 
@@ -96,7 +112,7 @@ AgBOM stays inside ACS rather than joining the separate AI BOM effort, which cov
 
 ### D-043: Treat ASK as a soft deny
 
-**Date:** 2026-11-05 · **Decided by:** Spec lead · **Status:** decided, spec change pending
+**Date:** 2026-11-05 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0. Partly superseded by D-054.
 
 The Guardian owns the ASK timeout, and no answer in time means deny. The Observed Agent never turns an ASK into an allow by itself, so `timeout_disposition: allow` loses its meaning. If the Guardian is unreachable when the timeout falls, that is an ordinary decision failure.
 
@@ -120,15 +136,15 @@ A pull request gets reviewed when it references an issue carrying `status:accept
 
 ### D-040: Split decision failures from refusals
 
-**Date:** 2026-11-04 · **Decided by:** Spec lead · **Status:** decided, spec change pending. Partly superseded by D-045 and D-046.
+**Date:** 2026-11-04 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0. Partly superseded by D-045 and D-046.
 
-A step ends one of three ways. A verified decision is honored. A step with no usable answer follows `on_decision_failure`: the Guardian is silent past the timeout, the connection or TLS handshake fails, an HTTP error arrives with no JSON-RPC body, or the Guardian answers with a signed `-32603`. A refusal or an integrity failure blocks the step whatever the posture: any unsigned error, any other signed error, a bad signature, an unknown `key_id`, or a mismatched id.
+A step ends one of three ways. A verified decision is honored. A step with no usable answer follows `on_decision_failure`: the Guardian is silent past the timeout, the connection or TLS handshake fails, an HTTP `408`, `429` or `5xx` arrives with no JSON-RPC body, or the Guardian answers with a signed `-32603`. A refusal or an integrity failure blocks the step whatever the posture: any other HTTP `4xx`, any unsigned error, any other signed error, a bad signature, an unknown `key_id`, or a mismatched id.
 
 **Source:** [Issue #32](https://github.com/GenAI-Security-Project/agent-control-standard/issues/32), building on [issue #308](https://github.com/GenAI-Security-Project/agent-control-standard/issues/308).
 
 ### D-039: Sign every request and response
 
-**Date:** 2026-11-04 · **Decided by:** Spec lead · **Status:** decided, spec change pending
+**Date:** 2026-11-04 · **Decided by:** Spec lead · **Status:** decided, spec change pending. Partly superseded by D-055.
 
 Every request and every response is signed, errors and the ServerHello included. The one exception besides `system/ping` is the `SIGNATURE_INVALID` error for an unknown `key_id`, and the Observed Agent blocks it like any unsigned error. A ServerHello signature matters more under a default deny, because a rewritten ServerHello declaring `proceed` is the remaining way to fail open.
 
@@ -152,7 +168,7 @@ Whatever default the specification sets, an ACS SDK uses the same one. A reader 
 
 ### D-036: Default the failure posture to deny
 
-**Date:** 2026-11-03 · **Decided by:** project leads · **Status:** decided, spec change pending. Supersedes D-009.
+**Date:** 2026-11-03 · **Decided by:** project leads · **Status:** decided, in release 0.2.0. Supersedes D-009.
 
 When no usable decision arrives, the Observed Agent blocks the step, and the startup posture follows. A denial of service that induces a decision failure would let every action through under `proceed`, and ACS is a security standard that should not ship an insecure default. The posture stays configurable, and the documentation will state the effect of each setting. [D-045](#d-045-only-the-observed-agents-own-configuration-can-opt-into-proceed) settles who may loosen it.
 

@@ -262,7 +262,7 @@ The policy reference carries no `policy_version`, so its `authorizations` entry 
 
 ## Query the events in a SIEM
 
-SIEM content reads native fields. Join on `metadata.correlation_uid`, filter on `class_uid`, and read `unmapped.acs` for the exact ACS values. An `action_id` of 2 (Denied) records the Guardian's verdict. It does not prove the action was blocked, and a decision event whose `finding_info.types` includes `late_decision_fail_open` or `late_decision_fail_closed` never counts as enforced ([Trace Events](../events.md#ocsf-event-classes)).
+SIEM content reads native fields. Join on `metadata.correlation_uid`, filter on `class_uid`, and read `unmapped.acs` for the exact ACS values. An `action_id` of 2 (Denied) records the Guardian's verdict. It does not prove the action was blocked, and a decision event whose `finding_info.types` includes `late_decision_fail_closed` or `late_decision_posture_unknown` never counts as enforced ([Trace Events](../events.md#ocsf-event-classes)).
 
 ### Splunk
 
@@ -278,7 +278,7 @@ index=security sourcetype=ocsf (class_uid=1007 OR class_uid=2004 OR class_uid=60
 
 # Decisions that arrived after the agent stopped waiting
 index=security sourcetype=ocsf class_uid=2004
-    (finding_info.types{}="late_decision_fail_open" OR finding_info.types{}="late_decision_fail_closed")
+    (finding_info.types{}="late_decision_fail_closed" OR finding_info.types{}="late_decision_posture_unknown")
 | stats count by unmapped.acs.decision
 ```
 

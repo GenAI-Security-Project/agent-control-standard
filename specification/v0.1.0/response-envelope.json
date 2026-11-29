@@ -149,7 +149,7 @@
         },
         "signature": {
           "$ref": "request-envelope.json#/$defs/Signature",
-          "description": "Signature over this error response, computed on the canonical input defined in Specification 10 (the JCS canonicalization of the envelope with the signature field removed). Absent only on a SIGNATURE_INVALID for a key_id the Guardian cannot resolve. The Observed Agent treats any other unsigned error as a refusal (Specification 6.4)."
+          "description": "Signature over this error response, computed on the canonical input defined in Specification 10 (the JCS canonicalization of the envelope with the signature field removed). Absent only when the Guardian has no key to sign with: a key_id it cannot resolve, a request it cannot parse or that carries no session_id when its keys are per session, or a failed signer (Specification 17.1). The Observed Agent treats every unsigned error as a refusal (Specification 6.4)."
         }
       }
     }

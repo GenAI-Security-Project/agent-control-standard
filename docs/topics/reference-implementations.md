@@ -42,7 +42,7 @@ Agents reach a Guardian in one of two ways. An **adapter** is a small program th
 
 Three Guardians ship in 0.1.5. The adapters and the gateway refuse an unsigned answer, so they work with the two Guardians that sign: the Python example Guardian and the Go Guardian. The TypeScript AGT Guardian signs nothing, so it works with its own Claude Code and OpenCode shims instead. No Cursor shim ships for it.
 
-The table's posture column needs two terms. When an agent connects, it opens with a **handshake**: its ClientHello says what it supports, and the Guardian's **ServerHello** answers with what the session will use. The ServerHello declares a **failure posture**, which says what the agent does when no usable decision arrives: `deny` blocks the step, and `proceed` lets it run. [Know what happens when the Guardian fails](#know-what-happens-when-the-guardian-fails) covers it in full.
+The table's posture column needs two terms. When an agent connects, it opens with a **handshake**: its ClientHello says what it supports, and the Guardian's **ServerHello** answers with what the session will use. The **failure posture** says what the agent does when no usable decision arrives: `deny` blocks the step, and `proceed` lets it run. The agent's own configuration sets it, `deny` by default. A ServerHello that declares `deny` makes it stricter, and one that declares `proceed` leaves it as it is. [Know what happens when the Guardian fails](#know-what-happens-when-the-guardian-fails) covers it in full.
 
 | Guardian | Where it lives | Policy | Signing | Failure posture it declares | Start here |
 |---|---|---|---|---|---|

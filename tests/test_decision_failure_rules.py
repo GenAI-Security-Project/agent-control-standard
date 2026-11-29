@@ -64,11 +64,36 @@ def test_a_handshake_with_no_usable_answer_refuses_the_session_by_default():
 
 def test_no_page_still_says_the_default_is_proceed():
     stale = re.compile(r"default(?:s|ing)? (?:to |is )?`proceed`|`proceed` by default|'proceed' \(default\)|\"default\": \"proceed\""
-                       r"|defaults \([^)]*: proceed|time(?:s|d)? out to `?allow")
-    pages = [*(ROOT / "docs" / "spec").rglob("*.md"), ROOT / "docs" / "topics" / "faq.md", *SPEC.rglob("*.json")]
+                       r"|defaults \([^)]*: proceed|time(?:s|d)? out to `?allow|`proceed`, the specification's default")
+    pages = [*(ROOT / "docs" / "spec").rglob("*.md"), ROOT / "docs" / "topics" / "faq.md",
+             ROOT / "docs" / "topics" / "reference-implementations.md", *SPEC.rglob("*.json")]
     found = [f"{page.relative_to(ROOT)}: {match.group(0)}"
              for page in pages for match in stale.finditer(page.read_text(encoding="utf-8"))]
     assert not found, "\n".join(found)
+
+
+def test_no_pending_note_names_a_decision_the_text_carries():
+    carried = ("D-036", "D-040", "D-043", "D-045", "D-046", "D-054", "D-055")
+    found = []
+    for page in (ROOT / "docs").rglob("*.md"):
+        lines = page.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            if line.startswith('!!! note "Decided, not yet in this text"'):
+                body = []
+                for following in lines[i + 1:]:
+                    if following and not following.startswith("    "):
+                        break
+                    body.append(following)
+                found += [f"{page.relative_to(ROOT)}: {d}" for d in carried if d in "\n".join(body)]
+    assert not found, "\n".join(found)
+
+
+def test_an_error_goes_unsigned_only_when_the_guardian_has_no_key():
+    errors = _section("## 17. Error Handling", "## 18.")
+    assert "MUST sign it in `error.signature` (§10) whenever it has a key to sign with" in errors
+    signature = _schema("response-envelope.json")["$defs"]["JsonRpcError"]["properties"]["signature"]["description"]
+    assert "Absent only when the Guardian has no key to sign with" in signature
+    assert "treats every unsigned error as a refusal" in signature
 
 
 def test_an_ask_never_times_out_into_an_allow():

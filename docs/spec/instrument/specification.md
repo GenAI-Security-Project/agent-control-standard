@@ -7,12 +7,7 @@ The Instrument pillar covers real-time interception, evaluation, and enforcement
 A deployment that implements **ACS-Core** (this section's mandatory baseline) is v0.1.0-conformant. Additional capabilities (Trace event emission, AgBOM serialization, field-level provenance, cryptographic signatures, strengthened audit chains) are organized as **conformance profiles** (see [Conformance](../conformance.md)).
 
 !!! note "Decided, not yet in this text"
-    This page is the normative text of specification v0.1.0. The project has settled some changes that this text does not carry yet. The rules below are the published ones. The [decision log](../../decisions/index.md) records each decision:
-
-    - Deny becomes the default failure posture, and the startup posture follows ([D-036](../../decisions/index.md#d-036-default-the-failure-posture-to-deny)). Only the Observed Agent's own configuration can opt into proceed, and a Guardian can make the posture stricter but never looser ([D-045](../../decisions/index.md#d-045-only-the-observed-agents-own-configuration-can-opt-into-proceed)).
-    - A refusal or an integrity failure blocks the step whatever the posture says. Only a step with no usable answer follows the posture ([D-040](../../decisions/index.md#d-040-split-decision-failures-from-refusals)), and an HTTP 429 from the Guardian counts as a refusal ([D-046](../../decisions/index.md#d-046-treat-http-429-as-a-refusal)).
-    - Every request and every response is signed, errors and the ServerHello included ([D-039](../../decisions/index.md#d-039-sign-every-request-and-response)).
-    - An ASK that gets no answer in time means deny ([D-043](../../decisions/index.md#d-043-treat-ask-as-a-soft-deny)).
+    This page is the normative text of specification v0.1.0. The project has settled one change that this text does not carry yet: the ServerHello is signed too ([D-039](../../decisions/index.md#d-039-sign-every-request-and-response)). Errors are signed already (§17.1).
     - Shared-secret signing serves one trust domain, and public-key signing serves agents that cross trust domains ([D-047](../../decisions/index.md#d-047-use-symmetric-keys-inside-a-trust-domain-and-asymmetric-keys-across-trust-domains)).
 
     Notes headed "In release 0.1.5" say what the reference implementations do today. [What runs in release 0.1.5](./README.md#what-runs-in-release-015) lists them.
@@ -163,9 +158,6 @@ Inspect-pillar methods (`agbom/*`): `agbom/snapshot` and `agbom/changed` (see [I
 DEFER reasons: `insufficient_context`, `conflicting_policies`, `low_confidence`, `pending_dependency`. DEFER MUST include `resolution_method`, `resolution_timeout_ms`, and `timeout_decision` (default `deny`). Cascading deferrals MUST be bounded per session.
 
 `timeout_decision` defaults to `deny`. An expired DEFER is a Guardian that flagged a concern and failed to resolve it, so it fails closed even in a deployment that opted into `proceed` for a Guardian that never answers.
-
-!!! note "Decided, not yet in this text"
-    The leads decided to make `on_decision_failure` default to deny ([D-036](../../decisions/index.md#d-036-default-the-failure-posture-to-deny)). This text does not carry that decision yet.
 
 The diagram below shows the five dispositions. ALLOW, DENY, and MODIFY resolve immediately. ASK and DEFER pause the step until it resolves.
 
@@ -546,7 +538,7 @@ ACS uses standard [JSON-RPC 2.0 error codes](https://www.jsonrpc.org/specificati
 
 ### 17.1 ACS error code registry
 
-Every mandated refusal MUST map to a fixed code. The error object MUST carry JSON-RPC's `code` and `message`, and the Guardian MUST sign it in `error.signature` (§10), except in the case of a `SIGNATURE_INVALID` for a `key_id` it cannot resolve. `data`, when present, is an object: it carries the per-code fields the table names and MAY carry a machine-readable `reason`. Every error in this registry is a refusal, so the Observed Agent blocks the step whatever the failure posture (§6.4), and each recovery below is a new request judged on its own.
+Every mandated refusal MUST map to a fixed code. The error object MUST carry JSON-RPC's `code` and `message`, and the Guardian MUST sign it in `error.signature` (§10) whenever it has a key to sign with. It has none for a `key_id` it cannot resolve, for a request it cannot parse or that carries no `session_id` when its keys are per session, or when its own signer fails, and then it sends the error unsigned. `data`, when present, is an object: it carries the per-code fields the table names and MAY carry a machine-readable `reason`. Every error in this registry is a refusal, so the Observed Agent blocks the step whatever the failure posture (§6.4), and each recovery below is a new request judged on its own.
 
 | Code | Name | Raised when | Observed Agent recovery |
 |---|---|---|---|
