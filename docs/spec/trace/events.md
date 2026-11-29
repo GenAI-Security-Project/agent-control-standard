@@ -79,9 +79,12 @@ The full mapping lives in [`trace/ocsf-mapping.json`](https://genai-security-pro
 | `steps/subagentStart`, `steps/subagentStop` | Authentication | 3002 (logon/logoff for the subagent's session) |
 | `steps/turnStart`, `steps/turnEnd` | Application Lifecycle | 6002 |
 | Decision (deny/modify/ask/defer) | Detection Finding | 2004 |
+| Decision (allow) | Application Lifecycle | 6002 |
 | `agbom/snapshot`, `agbom/changed` | Device Inventory Info | 5001 (`activity_id` 2, Collect) |
 | `steps/skillRegister` | Device Inventory Info | 5001 (`activity_id` 2, Collect: skill enters the component set) |
 | `steps/sessionEnd` | Authentication | 3002 (logoff) |
+
+An allow goes to Application Lifecycle (6002) with `severity_id` 1. A deployment MAY record allows as Detection Findings instead, for audit symmetry, and then every decision event rule below applies to them. A 6002 allow carries the decision's `unmapped.acs` fields as a decision event does, so `unmapped.acs.decision` holds the disposition and `unmapped.acs.metadata` holds the evaluator. It sets `metadata.correlation_uid` to the gated step's pair. `allow_class` in the mapping lists its required fields.
 
 OCSF `severity_id` for decision events is set from the disposition:
 
@@ -104,6 +107,9 @@ OCSF `action_id` and `disposition_id` for decision events are also set from the 
 | `defer` | 99 (Other) | 99 (Other) | true |
 
 On an on-time decision event, `is_alert` is true exactly when `severity_id` is 3 or higher, so the two fields never disagree. `ask` and `defer` alert because an ASK can time out to `allow`, a DEFER can fall back to that ASK, and v0.1.0 has no Trace event for how either one ends, so the decision event is the only signal a SOC gets. `modify` does not alert, because the action ran in the form the policy required, and a MODIFY the client cannot apply becomes a DENY (§6.5), which alerts.
+
+!!! note "Decided, not yet in this text"
+    The leads decided that an ASK with no answer in time means deny, and that the Observed Agent never turns an ASK into an allow by itself ([D-043](../../decisions/index.md#d-043-treat-ask-as-a-soft-deny)). The specification text has not changed yet, so the alerting rule above stays as published.
 
 A Guardian SHOULD NOT set `verdict_id` or the finding's `status_id`, because both belong to whoever triages the finding.
 
