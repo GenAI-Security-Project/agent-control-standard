@@ -126,6 +126,8 @@ class FakeLab:
     # The nth POST /epoch (1-based) answers 500, as a gateway that went down mid-run would.
     fail_epoch_on: int | None = None
     epoch_calls: int = 0
+    # A Guardian that isn't there: every handshake fails, so no session negotiates and none waits for its end.
+    guardian_down: bool = False
     # Bytes of one audit line written during a chat, to push the run's window past the driver's read limit.
     huge_audit_on_chat: int = 0
     # Seconds the approver page takes to answer while a call is held: a slow poll that still succeeds (P7).
@@ -157,6 +159,10 @@ class FakeLab:
 
     def open_session(self) -> str:
         session_id = str(uuid.uuid4())
+        if self.guardian_down:
+            self.audit("session_opened", session_id=session_id, epoch=self.epoch, handshake="Failed",
+                       cause="transport_failure", guardian_url="http://acs-guardian:8787/")
+            return session_id
         with self.lock:
             self.open_sessions.append(session_id)
         self.audit("session_opened", session_id=session_id, epoch=self.epoch, handshake="Negotiated", cause=None,

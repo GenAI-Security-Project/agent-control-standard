@@ -1094,6 +1094,21 @@ def test_guardian_down_recorded_in_the_run_flags(harness, capsys):
     assert "allowed_steps" in record
 
 
+def test_guardian_down_skips_the_closing_bump_when_no_session_negotiated(harness, capsys):
+    # A closing bump with no sessionEnd after it made the viewer read "no ACS record" over the run's denies.
+    harness.lab.guardian_down = True
+    harness.run(capsys, "s3", "--guardian-down")
+    (record,) = harness.records()
+    assert harness.lab.epoch_calls == 2  # the opening bump and setup's, never the closing one
+    assert record["epoch"][1] is None and record["sessions_unended"] == []
+
+
+def test_guardian_down_still_bumps_when_a_session_negotiated(harness, capsys):
+    harness.run(capsys, "s3", "--guardian-down")
+    (record,) = harness.records()
+    assert harness.lab.epoch_calls == 3 and isinstance(record["epoch"][1], int)
+
+
 def test_guardian_down_fails_when_no_step_reached_the_gateway():
     (code, _), record = _judged_down(denied_steps=0)
     assert code == 1 and "no governed step" in record["error"]

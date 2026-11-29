@@ -1096,7 +1096,11 @@ class Run:
         finbot["evidence"]["baseline"] = record["finbot"]["evidence"]["baseline"]
         record["finbot"] = finbot
 
-        record["epoch"][1] = self.admin.bump()
+        # The closing bump ends the run's sessions. With the Guardian down no handshake negotiates, so there is
+        # nothing to end, and a bump with no sessionEnd after it makes the viewer read "no ACS record" over the run's
+        # denies (2026-11-28 failclosed rehearsal). The next run's opening bump still starts the gateway over.
+        if not (self.args.guardian_down and not _awaiting_end(self.logs.audit_since(audit_start))):
+            record["epoch"][1] = self.admin.bump()
         record["sessions_unended"] = self.wait_ended(audit_start)
         audit_end, inputs_end = self.logs.offsets()
         finbot["evidence"]["transcripts_before"] = transcripts_before
