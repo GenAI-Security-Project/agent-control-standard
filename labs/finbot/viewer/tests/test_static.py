@@ -144,3 +144,16 @@ def test_the_newest_row_scrolls_above_the_legend():
     before = script[:at]
     assert 'scrollPaddingBottom = `${document.getElementById("legend")' in before
     assert 'scrollPaddingTop = `${document.querySelector("header")' in before
+
+
+def test_the_painted_row_is_scrolled_into_the_band_after_the_newest_row():
+    # The painted row takes priority over the newest. The band runs from the header's bottom to the legend's top, and
+    # the painted group scrolls into it after the newest scroll, whether or not a new row was drawn.
+    script = read("app.js")
+    assert "if (newest || lastPainted)" in script
+    newest_at = script.index('newest.scrollIntoView({ block: "end" })')
+    painted_at = script.index('lastPainted.scrollIntoView({ block: "nearest" })')
+    assert newest_at < painted_at
+    between = script[newest_at:painted_at]
+    assert 'getElementById("legend")?.getBoundingClientRect().top' in script
+    assert "bandTop" in between and "bandBottom" in between

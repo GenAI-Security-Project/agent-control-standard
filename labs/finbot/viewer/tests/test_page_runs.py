@@ -77,3 +77,34 @@ def test_an_ask_keeps_the_headline_through_a_burst_of_routine_beats():
 def test_the_harness_catches_a_page_without_the_hold():
     seen = run_hold("--without-hold")
     assert seen["afterBurst"] == "Allow: the Guardian lets the call through"
+
+
+BAND_HARNESS = VIEWER_DIR / "tests" / "scroll_band_harness.mjs"
+
+
+def run_band() -> dict:
+    done = subprocess.run([*runtime(), str(BAND_HARNESS), str(APP)], capture_output=True, text=True, timeout=60,
+                          cwd=BAND_HARNESS.parent, check=False)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def test_a_painted_row_with_newer_rows_below_it_stays_in_view():
+    # Bar Kaduri's review of PR #695: newer rows that paint no beat sat below the painted row, the newest scroll
+    # pushed the painted row under the sticky header, and the header still named it.
+    seen = run_band()["newerBelow"]
+    assert seen["headerNames"] == "Ask: the call waits for a human approver"
+    assert seen["paintedInBand"] is True
+
+
+def test_a_paint_change_without_a_new_row_scrolls_to_the_painted_row():
+    seen = run_band()["noNewRow"]
+    assert seen["headerNames"] == "Ask resolved"
+    assert seen["paintedInBand"] is True
+
+
+def test_the_newest_row_stays_above_the_legend_while_the_painted_row_is_in_view():
+    seen = run_band()["inView"]
+    assert seen["headerNames"] == "Deny: the call never runs"
+    assert seen["paintedInBand"] is True
+    assert seen["newestBottom"] == 500

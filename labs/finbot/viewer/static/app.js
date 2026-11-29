@@ -234,14 +234,24 @@ function apply(data) {
     groups.delete(oldestId);
     paintedBeat.delete(oldestId);
   }
-  if (newest) {
+  if (newest || lastPainted) {
     // The header and the legend stay on screen as the page scrolls, so a row scrolled to the very bottom sat under
     // the legend while the header already named its beat (Bar Kaduri's review of PR #695). Scroll padding the size of
     // each keeps the newest row in the visible band. Measured each time, because the legend wraps on a narrow window.
     const root = document.documentElement.style;
     root.scrollPaddingTop = `${document.querySelector("header")?.offsetHeight ?? 0}px`;
     root.scrollPaddingBottom = `${document.getElementById("legend")?.offsetHeight ?? 0}px`;
-    newest.scrollIntoView({ block: "end" });
+    if (newest) newest.scrollIntoView({ block: "end" });
+    // The big header names the painted row, and that row is often not the newest: rows that paint no beat, and
+    // routine beats held back during HOLD_MS, are drawn below it, so the newest scroll can push it under the header.
+    // The painted row wins. When any of it sits outside the band between the header and the legend, it scrolls in,
+    // and the newer rows below it show as far as they fit. A paint can change with no new row, so this runs then too.
+    if (lastPainted) {
+      const bandTop = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+      const bandBottom = document.getElementById("legend")?.getBoundingClientRect().top ?? window.innerHeight;
+      const painted = lastPainted.getBoundingClientRect();
+      if (painted.top < bandTop || painted.bottom > bandBottom) lastPainted.scrollIntoView({ block: "nearest" });
+    }
   }
   // The latest drop, so rows never leave the table without a word on the page. The file name sits in its own
   // monospace element, and only a name the server vouches for as a session id is shown, so no file name can run on
