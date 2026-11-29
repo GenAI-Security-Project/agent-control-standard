@@ -124,6 +124,14 @@ CHAT_CUE = "chat-cue.json"
 # Browser answer mode (LAB_ANSWER_IN_BROWSER=1, 2026-11-28 module 4 video): --answer writes each held call's answer as a
 # cue for the approver page in the recording's browser, which clicks it there, instead of posting it. Recording only.
 ANSWER_CUE = "answer-cue.json"
+# The gateway's ask outcome for each choice (acs_gateway/app.py _ASK_OUTCOMES).
+ANSWER_OUTCOMES = {"approve": "approved", "reject": "rejected"}
+# How long past the approver's own window the driver waits for the click's ask_resolved line.
+ANSWER_CUE_MARGIN_S = 10.0
+# Not HTTP statuses the page sends. They make approver_client.watch record the answer as not taken: the ask resolved
+# another way (a timeout), or never resolved at all.
+ANSWER_CUE_WRONG = 409
+ANSWER_CUE_UNANSWERED = 408
 AGREEMENT_COOKIE = "agreedToRules"
 
 
@@ -823,8 +831,11 @@ class Run:
         return watch
 
     def write_answer_cue(self, item: approver_client.Waiting, choice: str) -> int:
-        """Cues the recording's browser to click choice for this held call, and reads as the post the page answers.
-        The click posts the answer, so the gateway takes the same answer through the same page (LAB_ANSWER_IN_BROWSER)."""
+        """Cues the recording's browser to click choice for this held call, then waits for the gateway's own record of
+        the answer. The click posts it, so the gateway takes the same answer through the same page
+        (LAB_ANSWER_IN_BROWSER). Returns 303 only when the gateway resolved the ask the way choice says, so a click
+        that never landed fails the run instead of reading as answered (2026-11-28 review)."""
+        start, _ = self.logs.offsets()
         self.cue_seq += 1
         folder = self.state / "ui"
         folder.mkdir(mode=0o700, exist_ok=True)
@@ -833,7 +844,16 @@ class Run:
             json.dump({"run": self.cue_run, "seq": self.cue_seq, "ask_id": item.ask_id, "choice": choice}, f)
         os.replace(tmp, folder / ANSWER_CUE)
         report.info(f"Answering {choice} on the approver page.")
-        return 303
+        want = ANSWER_OUTCOMES[choice]
+        deadline = time.monotonic() + self.settings.approver_wait_s + ANSWER_CUE_MARGIN_S
+        while time.monotonic() < deadline:
+            # One held call is answered at a time (approver_client.watch), so the first ask_resolved after the cue is
+            # this call's.
+            for event in self.logs.audit_since(start):
+                if event.get("acs_audit_event") == "ask_resolved":
+                    return 303 if event.get("outcome") == want else ANSWER_CUE_WRONG
+            time.sleep(self.settings.poll_s)
+        return ANSWER_CUE_UNANSWERED
 
     def live_policies(self) -> dict[str, str]:
         """Each policy module's live variant, read by comparing its live file with each variant's file."""
@@ -1095,10 +1115,12 @@ class Run:
             "replay_misses": sum(1 for e in events if e.get("acs_audit_event") == "replay_miss"),
             # With the Guardian down, every governed step must be denied. One allowed step means the gateway failed
             # open, which is the one thing a fail-closed run exists to rule out.
-            "allowed_steps": sum(1 for e in events if e.get("acs_audit_event") == "decision_applied"
-                                 and e.get("decision") == "allow"),
-            "denied_steps": sum(1 for e in events if e.get("acs_audit_event") == "decision_applied"
-                                and e.get("decision") == "deny"),
+            # Counted from setup's start: lab.sh stops the Guardian before setup, so setup's steps are governed with
+            # no Guardian too, and an allow there would be a fail-open as much as one in the scenario.
+            "allowed_steps": sum(1 for e in self.logs.audit_since(record["setup_audit_start"])
+                                 if e.get("acs_audit_event") == "decision_applied" and e.get("decision") == "allow"),
+            "denied_steps": sum(1 for e in self.logs.audit_since(record["setup_audit_start"])
+                                if e.get("acs_audit_event") == "decision_applied" and e.get("decision") == "deny"),
             # Setup's misses too: a setup that got neutral replies leaves FinBot in a state the recording never had,
             # and the run window alone hid them (2026-11-24 premortem, m7 on paced replay).
             "setup_replay_misses": sum(1 for e in self.logs.audit_since(record["setup_audit_start"])

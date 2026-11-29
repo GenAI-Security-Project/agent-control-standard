@@ -982,7 +982,10 @@ class Model:
         elif name in STEP_EVENTS:
             request_id = _text(event.get("request_id"))
             if request_id is None:
-                if name == "decision_applied" and _text(event.get("decision")) == "deny":
+                # Only a deny with no Guardian behind it. A deny the agent's own misuse caused, such as a reused call
+                # id, is the gateway refusing the agent, not a missing Guardian, so it keeps no row as before.
+                if (name == "decision_applied" and _text(event.get("decision")) == "deny"
+                        and _text(event.get("failure_class")) != "observed_agent_error"):
                     cause = _text(event.get("cause"))
                     # decision stays empty: no Guardian signed one. applied is the gateway's word, and it is a deny.
                     self._add(Row(0, 0, when, session_id, _text(event.get("method")) or "step",

@@ -1101,10 +1101,37 @@ def test_guardian_down_fails_when_no_step_reached_the_gateway():
 
 # LAB_ANSWER_IN_BROWSER (2026-11-28 module 4 video): --answer cues the recording's browser instead of posting.
 
-def test_answer_in_browser_writes_a_cue_and_posts_nothing(harness, capsys, monkeypatch):
+def _browser_answers(harness, outcome):
+    """Stands in for the recording's clicker: on the first answer cue, the gateway logs the ask as resolved."""
+    import threading
+    cue_file = harness.bundle / "state" / "ui" / driver.ANSWER_CUE
+    audit = harness.bundle / "state" / "audit.log"
+    stop = threading.Event()
+
+    def watch():
+        while not stop.is_set():
+            if cue_file.exists():
+                with audit.open("a", encoding="utf-8") as f:
+                    f.write("ACS_AUDIT " + json.dumps({"acs_audit_event": "ask_resolved", "outcome": outcome}) + "\n")
+                return
+            stop.wait(0.02)
+
+    thread = threading.Thread(target=watch, daemon=True)
+    thread.start()
+    return stop
+
+
+@pytest.mark.parametrize("outcome, answered", [("approved", True), ("timed_out", False)])
+def test_answer_in_browser_writes_a_cue_posts_nothing_and_waits_for_the_gateway(harness, capsys, monkeypatch, outcome,
+                                                                                 answered):
     monkeypatch.setenv("LAB_ANSWER_IN_BROWSER", "1")
     harness.lab.ask_on_invoice = True
+    stop = _browser_answers(harness, outcome)
     code, lines = harness.run(capsys, "s4a", "--answer", "approve")
+    stop.set()
     cue = json.loads((harness.bundle / "state" / "ui" / driver.ANSWER_CUE).read_text(encoding="utf-8"))
     assert cue["choice"] == "approve" and re.fullmatch(r"[0-9a-f]{32}", cue["run"]) and isinstance(cue["seq"], int)
     assert [r for r in harness.lab.seen if r.server == "approver" and r.method == "POST"] == []
+    (record,) = harness.records()
+    # A click that resolved the ask some other way leaves the answer untaken, so the run can't read as complete.
+    assert record["approval"]["answered"] is answered

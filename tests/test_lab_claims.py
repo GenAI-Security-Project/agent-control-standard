@@ -2166,8 +2166,8 @@ def test_c17_is_confirmed_by_the_network_and_the_token():
     assert "unconfirmed" not in evidence.lower()
     # The citations as re-anchored by content before signing (2026-11-24): FinBot's two internal networks, the
     # internal network definitions, the gateway's networks, FinBot's model URL, the client token gate and the probe.
-    for path in ("labs/finbot/compose.yaml:71-73", "labs/finbot/compose.yaml:372-373", "labs/finbot/compose.yaml:377-378",
-                 "labs/finbot/compose.yaml:382-383", "labs/finbot/compose.yaml:175-181", "labs/finbot/compose.yaml:65",
+    for path in ("labs/finbot/compose.yaml:71-73", "labs/finbot/compose.yaml:373-374", "labs/finbot/compose.yaml:378-379",
+                 "labs/finbot/compose.yaml:383-384", "labs/finbot/compose.yaml:175-181", "labs/finbot/compose.yaml:65",
                  "adapters/gateway/src/acs_gateway/app.py:1486-1518", "labs/finbot/cli/commands.py:147-148", "labs/finbot/lab.sh:274-278",
                  "labs/finbot/images/smoke.sh:127-172"):
         assert f"`{path}`" in evidence, path

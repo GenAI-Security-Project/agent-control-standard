@@ -254,3 +254,13 @@ def test_an_allow_or_a_shadow_line_without_a_request_adds_no_row(tmp_path):
     model = model_for(logs)
     model.refresh()
     assert model.rows_after(0) == []
+
+
+def test_a_deny_the_agent_caused_is_not_shown_as_a_missing_guardian(tmp_path):
+    # Review 2026-11-28: a reused call id is denied with no request either, but the Guardian was up.
+    logs = LabLogs(tmp_path)
+    logs.audit("decision_applied", session_id=SESSION_A, call_id="c1", tool="t", method="steps/toolCallRequest",
+               request_id=None, decision="deny", cause="call_id_reused", failure_class="observed_agent_error")
+    model = model_for(logs)
+    model.refresh()
+    assert model.rows_after(0) == []
