@@ -115,7 +115,38 @@ describe("GuardianClient.post", () => {
 
     try {
       const envelope = buildEnvelope("PreToolUse", preToolUsePayload("ls -la"), hookmap);
-      await expect(createGuardianClient(`http://localhost:${mock.port}/acs`).post(envelope)).rejects.toThrow();
+      const client = createGuardianClient(`http://localhost:${mock.port}/acs`);
+      await expect(client.post(envelope)).rejects.toThrow(GuardianResponseMismatchError);
+
+      const outcome = await client.requestDecision(envelope);
+      expect(outcome.decisionArrived).toBe(false);
+      expect(outcome.decisionArrived === false && outcome.failure).toBeInstanceOf(GuardianResponseMismatchError);
+
+      const events: AuditEvent[] = [];
+      const decision = applyFailurePosture({
+        failure: outcome.decisionArrived === false ? outcome.failure : undefined,
+        session: {
+          config: {
+            negotiated_version: "0.1.0",
+            methods_evaluated: ["steps/toolCallRequest"],
+            selected_transport: "http",
+            timeout_config: { default_ms: 5000 },
+            on_decision_failure: "proceed",
+          },
+          failure: undefined,
+        },
+        sessionId: "sess-1",
+        method: envelope.method,
+        rpcId: envelope.id,
+        audit: { path: "test", write: (event) => (events.push(event), true) },
+      });
+      expect(decision.decision).toBe("deny");
+      expect(decision.reason_codes).toEqual(["guardian_response_invalid"]);
+      expect(events[0]).toMatchObject({
+        posture: "proceed",
+        outcome: "blocked",
+        failure: { kind: "invalid_response" },
+      });
     } finally {
       mock.stop(true);
     }
@@ -629,9 +660,9 @@ describe("GuardianClient.requestDecision", () => {
     // A decision that names a foreign request_id is not this step's decision,
     // and the dangerous shape of it is `allow`: honouring it would let a
     // benign step's verdict stand in for one this Guardian never ruled on.
-    // The throw from post lands in the same "no decision" answer as a dead
-    // transport, so the caller's posture path resolves it and nothing here
-    // has to invent a taxonomy for it.
+    // The throw from post becomes a no-decision answer, but the posture path
+    // still distinguishes this answered, unusable response from a dead
+    // transport and fails it closed.
     const mock = Bun.serve({
       port: 0,
       async fetch(req) {
@@ -665,11 +696,12 @@ describe("GuardianClient.requestDecision", () => {
         rpcId: envelope.id,
         audit: { path: "test", write: (event) => (events.push(event), true) },
       });
-      expect(decision.decision).toBe("allow");
+      expect(decision.decision).toBe("deny");
+      expect(decision.reason_codes).toEqual(["guardian_response_invalid"]);
       expect(events[0]).toMatchObject({
         posture: "proceed",
-        outcome: "proceeded",
-        failure: { kind: "unknown" },
+        outcome: "blocked",
+        failure: { kind: "invalid_response" },
       });
     } finally {
       mock.stop(true);

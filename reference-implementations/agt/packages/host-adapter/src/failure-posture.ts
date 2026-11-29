@@ -48,7 +48,11 @@ import type {
   StepFailureKind,
 } from "./failure-kinds.ts";
 import type { AcsDecision } from "./decision-message.ts";
-import { GuardianTimeoutError } from "./guardian-client.ts";
+import {
+  GuardianResponseMismatchError,
+  GuardianResultCorrelationError,
+  GuardianTimeoutError,
+} from "./guardian-client.ts";
 import { SessionConfigNotStoredError, type ResolvedSessionConfig } from "./handshake.ts";
 import {
   GuardianDecisionResponseError,
@@ -196,7 +200,12 @@ export function classifyDeliveryFailure(
     if (failure instanceof GuardianTimeoutError) {
       return { kind: "timeout", message: failure.message };
     }
-    if (failure instanceof GuardianResponseValidationError || failure instanceof GuardianDecisionResponseError) {
+    if (
+      failure instanceof GuardianResponseValidationError ||
+      failure instanceof GuardianDecisionResponseError ||
+      failure instanceof GuardianResponseMismatchError ||
+      failure instanceof GuardianResultCorrelationError
+    ) {
       return { kind: "invalid_response", message: failure.message };
     }
     if (failure instanceof GuardianResponseValidatorError) {
