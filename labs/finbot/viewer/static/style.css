@@ -1,5 +1,7 @@
-/* The decision viewer, laid out for a 1152 by 1080 window at 1x (BUILD_PLAN A.12). No motion of any kind, so a
-   recorded frame never catches a beat half drawn. Each mark carries its word, so color is never the only signal. */
+/* The decision viewer, laid out for a window 1152 points wide at 1x (BUILD_PLAN A.12). The recordings are projected in
+   a talk, so the table and the beat label are drawn large enough to read from the back of the room. No motion of any
+   kind, so a recorded frame never catches a beat half drawn. Each mark carries its word, so color is never the only
+   signal. */
 
 html {
   font-size: 22px;
@@ -26,7 +28,7 @@ header {
 
 .beat {
   margin: 0;
-  font-size: 1.9rem;
+  font-size: 2rem;
   font-weight: 700;
   overflow-wrap: anywhere;
 }
@@ -68,16 +70,20 @@ table {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  font-size: 0.85rem;
+  /* 1.4 times the 0.85rem the page used before it was projected. The note and the gateway line scale with it. */
+  font-size: 1.19rem;
 }
 
-.c-time { width: 12%; }
-.c-method { width: 16%; }
-.c-tool { width: 20%; }
-.c-decision { width: 10%; }
-.c-reason { width: 18%; }
-.c-alg { width: 11%; }
-.c-verify { width: 13%; }
+/* At the projection size each column is as wide as its longest unbroken word: a time, toolCallRequest, the longest
+   word in a tool name, the Decision heading, a reason code piece, ML-DSA-65 whole and unsigned. test_projection_fit
+   measures them in a browser at the recording window's size. */
+.c-time { width: 14.9%; }
+.c-method { width: 17.8%; }
+.c-tool { width: 17.6%; }
+.c-decision { width: 10.4%; }
+.c-reason { width: 14.8%; }
+.c-alg { width: 13%; }
+.c-verify { width: 11.5%; }
 
 #legend {
   position: sticky;
@@ -106,11 +112,11 @@ th {
   text-align: left;
   font-weight: 700;
   border-bottom: 3px solid #0f1b2d;
-  padding: 0.3rem 0.35rem;
+  padding: 0.3rem 0.2rem;
 }
 
 td {
-  padding: 0.3rem 0.35rem;
+  padding: 0.3rem 0.2rem;
   border-bottom: 1px solid #d5d9e0;
   vertical-align: top;
   overflow-wrap: break-word;
@@ -123,7 +129,7 @@ tr.painted td {
 td.note {
   padding-top: 0;
   color: #3d4654;
-  font-size: 0.8rem;
+  font-size: 1.12rem;
 }
 
 .d-allow { color: #11632b; font-weight: 700; }
@@ -131,7 +137,7 @@ td.note {
 .d-modify, .d-ask { color: #7a4b00; font-weight: 700; }
 
 .applied {
-  font-size: 0.75rem;
+  font-size: 1.05rem;
   font-weight: 400;
   color: #3d4654;
 }

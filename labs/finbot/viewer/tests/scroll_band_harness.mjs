@@ -3,10 +3,12 @@
 //
 //   bun --no-install scroll_band_harness.mjs <app.js>
 //
-// The page is 100 px of sticky header, then one 50 px row group per row, in a 600 px window with a 100 px sticky
-// header and a 100 px sticky legend, so the visible band runs from 100 to 500. scrollIntoView follows the browser
-// rules for block "end" and "nearest" with the scroll padding the page sets. Three scenarios print one JSON object:
-// a painted row with newer rows below it, a paint change with no new row, and a painted row already in the band.
+// The page is 100 px of sticky header, then one 50 px row group per row, newest at the top, in a 600 px window with a
+// 100 px sticky header and a 100 px sticky legend, so the visible band runs from 100 to 500. scrollIntoView follows the
+// browser rules for block "start", "end" and "nearest" with the scroll padding the page sets, and scrollTo sets the
+// scroll offset. Five scenarios print one JSON object: a painted row pushed down by newer rows above it, a paint change
+// with no new row, a painted row already in the band, a group with a note row beside a late row, and the trim of the
+// oldest rows past MAX_DOM_ROWS.
 // Only node: builtins, so nothing is fetched or installed.
 import fs from "node:fs";
 import vm from "node:vm";
@@ -77,12 +79,12 @@ const document = {
   createElement: (tag) => new El(tag),
   createTextNode: (text) => { const node = new El("#text"); node.own = String(text); return node; },
 };
-const window = { innerHeight: WINDOW };
+const window = { innerHeight: WINDOW, scrollTo: (x, y) => { state.scrollY = Math.max(0, y); } };
 
-const row = (id, beat) => ({
+const row = (id, beat, note = null) => ({
   id, seq: id, t: "2026-12-09T10:00:00.000Z", session_id: "11111111-1111-4111-8111-111111111111",
   method: "steps/toolCallRequest", tool: "echo", decision: "allow", applied: null, conflict: false,
-  reason_codes: [], algorithm: "ML-DSA-65", verify: "verified", note: null, beat,
+  reason_codes: [], algorithm: "ML-DSA-65", verify: "verified", note, beat,
 });
 
 let batch = [];
@@ -112,28 +114,58 @@ const inBand = (group) => {
   const rect = group.getBoundingClientRect();
   return rect.top >= HEADER && rect.bottom <= WINDOW - LEGEND;
 };
-const at = (index) => ids.log.children[index];
 const serve = (rows) => { batch = rows; last = Math.max(last, ...rows.map((r) => r.id)); };
 
 await tick();
-// One: row 1 paints a beat, and eleven newer rows with no beat follow it in the same poll.
+const order = () => ids.log.children.map((group) => Number(group.dataset.id));
+const indexOf = (id) => order().indexOf(id);
+const groupOf = (id) => ids.log.children[indexOf(id)];
+
+// One: row 1 paints a beat, and eleven newer rows with no beat follow it in the same poll. They are drawn above it, so
+// they push it down under the legend.
 serve([row(1, "ask_pending"), ...Array.from({ length: 11 }, (_, i) => row(i + 2, null))]);
 await tick();
-const newerBelow = { scrollY: state.scrollY, paintedInBand: inBand(at(0)), headerNames: ids.beat.textContent };
+const newerAbove = {
+  scrollY: state.scrollY, paintedInBand: inBand(groupOf(1)), headerNames: ids.beat.textContent, order: order(),
+};
 
-// Two: the page sits at the bottom, and row 1 changes to a new beat with no new row drawn.
-state.scrollY = 300;
+// Two: the page sits at the top, and row 1 changes to a new beat with no new row drawn.
+state.scrollY = 0;
 serve([row(1, "ask_resolved")]);
 await tick();
-const noNewRow = { scrollY: state.scrollY, paintedInBand: inBand(at(0)), headerNames: ids.beat.textContent };
+const noNewRow = { scrollY: state.scrollY, paintedInBand: inBand(groupOf(1)), headerNames: ids.beat.textContent };
 
-// Three: row 10 paints and row 13 arrives with no beat. Row 10 is in the band once the newest row sits above the
-// legend, so the page keeps the newest row there.
+// Three: row 10 paints and row 13 arrives with no beat. Row 10 sits in the band with the page at the top, so the
+// newest row stays at the top of the band.
 serve([row(10, "deny"), row(13, null)]);
 await tick();
 const inView = {
-  scrollY: state.scrollY, paintedInBand: inBand(at(9)), newestBottom: at(12).getBoundingClientRect().bottom,
+  scrollY: state.scrollY, paintedInBand: inBand(groupOf(10)), newestTop: groupOf(13).getBoundingClientRect().top,
   headerNames: ids.beat.textContent,
 };
 
-process.stdout.write(JSON.stringify({ newerBelow, noNewRow, inView }) + "\n");
+// Four: row 15 carries a note, and row 14 comes after it in the same answer. Row 14 goes under row 15, and row 15's
+// note row stays under its own row.
+serve([row(15, null, "replay miss: recorded neutral reply"), row(14, null)]);
+await tick();
+const withNote = groupOf(15);
+const grouping = {
+  order: order().slice(0, 4),
+  noteGroupRows: withNote.children.length,
+  firstRowCells: withNote.children[0].children.length,
+  secondRowClass: withNote.children[1].children[0].className,
+};
+
+// Five: 990 more rows take the table past MAX_DOM_ROWS, so the five oldest leave from the bottom. Row 10 still holds
+// the paint, and it now sits far below the band.
+serve(Array.from({ length: 990 }, (_, i) => row(i + 16, null)));
+await tick();
+const kept = order();
+const trimmed = {
+  count: kept.length, top: kept[0], bottom: kept[kept.length - 1],
+  oldestGone: [1, 2, 3, 4, 5].every((id) => !kept.includes(id)),
+  descending: kept.every((id, i) => i === 0 || kept[i - 1] > id),
+  paintedInBand: inBand(groupOf(10)), headerNames: ids.beat.textContent,
+};
+
+process.stdout.write(JSON.stringify({ newerAbove, noNewRow, inView, grouping, trimmed }) + "\n");

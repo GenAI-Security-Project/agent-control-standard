@@ -106,11 +106,11 @@ function draw(row) {
   if (fresh) {
     group = document.createElement("tbody");
     group.dataset.id = String(row.id);
-    // Rows keep the order they were first read in. A row that changed in the same poll can come before a newer
-    // row in the answer, so a fresh row goes in front of the first row with a larger id.
+    // The newest group goes at the top, under the column headings, where burned captions can't cover it. A row can
+    // come after a newer row in the answer, so a fresh row goes in front of the largest smaller id, or last if none.
     let before = null;
     for (const [id, other] of groups) {
-      if (id > row.id && (before === null || Number(before.dataset.id) > id)) before = other;
+      if (id < row.id && (before === null || Number(before.dataset.id) < id)) before = other;
     }
     groups.set(row.id, group);
     table.insertBefore(group, before);
@@ -227,6 +227,7 @@ function apply(data) {
   for (const group of groups.values()) {
     for (const tr of group.children) tr.classList.toggle("painted", group === lastPainted);
   }
+  // The map keeps groups in the order they were first read, so its first entries are the oldest, at the table's bottom.
   while (groups.size > MAX_DOM_ROWS) {
     const [oldestId, oldest] = groups.entries().next().value;
     if (oldest === lastPainted) lastPainted = null;
@@ -235,17 +236,19 @@ function apply(data) {
     paintedBeat.delete(oldestId);
   }
   if (newest || lastPainted) {
-    // The header and the legend stay on screen as the page scrolls, so a row scrolled to the very bottom sat under
-    // the legend while the header already named its beat (Bar Kaduri's review of PR #695). Scroll padding the size of
-    // each keeps the newest row in the visible band. Measured each time, because the legend wraps on a narrow window.
+    // The header and the legend stay on screen as the page scrolls, and the header names the painted row's beat. A
+    // row under either one is hidden while the header names it (Bar Kaduri's review of PR #695). Scroll padding the
+    // size of each makes scrollIntoView treat the band between them as the view. Measured each time, because the
+    // header and the legend wrap on a narrow window.
     const root = document.documentElement.style;
     root.scrollPaddingTop = `${document.querySelector("header")?.offsetHeight ?? 0}px`;
     root.scrollPaddingBottom = `${document.getElementById("legend")?.offsetHeight ?? 0}px`;
-    if (newest) newest.scrollIntoView({ block: "end" });
-    // The big header names the painted row, and that row is often not the newest: rows that paint no beat, and
-    // routine beats held back during HOLD_MS, are drawn below it, so the newest scroll can push it under the header.
-    // The painted row wins. When any of it sits outside the band between the header and the legend, it scrolls in,
-    // and the newer rows below it show as far as they fit. A paint can change with no new row, so this runs then too.
+    // New rows go in at the top, so the page goes back to the top, where the newest rows sit at the top of the band.
+    if (newest) window.scrollTo(0, 0);
+    // The painted row is often not the newest: rows that paint no beat, and routine beats held back during HOLD_MS,
+    // go in above it and push it down toward the legend. The painted row wins. When any of it sits outside the band,
+    // it scrolls in, and the newer rows above it show as far as they fit. A paint can change with no new row, so this
+    // runs then too.
     if (lastPainted) {
       const bandTop = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
       const bandBottom = document.getElementById("legend")?.getBoundingClientRect().top ?? window.innerHeight;

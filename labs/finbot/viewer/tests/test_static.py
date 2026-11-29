@@ -136,24 +136,43 @@ def test_a_new_server_instance_resets_the_page():
     assert "total < dropsAtLoad" not in script
 
 
-def test_the_newest_row_scrolls_above_the_legend():
-    # Bar Kaduri's review of PR #695: the sticky legend covered the row the header named. The scroll padding is set
-    # from the legend's and the header's measured heights before every scroll.
+def test_new_row_groups_go_in_above_older_ones():
+    # The newest group sits at the top of the table, so a fresh group goes in front of the largest smaller id, and a
+    # group with no smaller id goes last.
     script = read("app.js")
-    at = script.index('scrollIntoView({ block: "end" })')
+    assert "if (id < row.id && (before === null || Number(before.dataset.id) < id)) before = other;" in script
+    assert "table.insertBefore(group, before);" in script
+
+
+def test_the_page_scrolls_to_the_top_for_new_rows_with_the_band_padding_set():
+    # Bar Kaduri's review of PR #695: the sticky legend covered the row the header named. The scroll padding is set
+    # from the legend's and the header's measured heights before every scroll, and new rows bring the page to the top.
+    script = read("app.js")
+    at = script.index("if (newest) window.scrollTo(0, 0);")
     before = script[:at]
     assert 'scrollPaddingBottom = `${document.getElementById("legend")' in before
     assert 'scrollPaddingTop = `${document.querySelector("header")' in before
+    assert 'scrollIntoView({ block: "end" })' not in script
 
 
 def test_the_painted_row_is_scrolled_into_the_band_after_the_newest_row():
     # The painted row takes priority over the newest. The band runs from the header's bottom to the legend's top, and
-    # the painted group scrolls into it after the newest scroll, whether or not a new row was drawn.
+    # the painted group scrolls into it after the top scroll, whether or not a new row was drawn.
     script = read("app.js")
     assert "if (newest || lastPainted)" in script
-    newest_at = script.index('newest.scrollIntoView({ block: "end" })')
+    newest_at = script.index("if (newest) window.scrollTo(0, 0);")
     painted_at = script.index('lastPainted.scrollIntoView({ block: "nearest" })')
     assert newest_at < painted_at
     between = script[newest_at:painted_at]
     assert 'getElementById("legend")?.getBoundingClientRect().top' in script
     assert "bandTop" in between and "bandBottom" in between
+
+
+def test_the_table_text_is_sized_for_projection():
+    # The talk projects the recording, so the table text is 1.4 times its old 0.85rem. The beat label grows from 1.9rem
+    # only as far as the longest label still fits on one line.
+    style = read("style.css")
+    assert re.search(r"\ntable \{[^}]*font-size: 1\.19rem;", style)
+    assert re.search(r"\ntd\.note \{[^}]*font-size: 1\.12rem;", style)
+    assert re.search(r"\n\.applied \{[^}]*font-size: 1\.05rem;", style)
+    assert re.search(r"\n\.beat \{[^}]*font-size: 2rem;", style)

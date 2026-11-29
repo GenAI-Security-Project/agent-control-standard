@@ -4,7 +4,7 @@ The decision viewer shows every step the lab gateway governs as it happens, one 
 
 ## What it shows
 
-Each row carries the time, the method, the tool, the decision, the reason codes, the signature algorithm, and a check mark. The page polls every 500 ms and needs no reload. A large label above the table names the latest beat:
+Each row carries the time, the method, the tool, the decision, the reason codes, the signature algorithm, and a check mark. The page polls every 500 ms and needs no reload. The newest row sits at the top of the table, under the column headings, and older rows follow below it. A large label above the table names the latest beat:
 
 `handshake`, `first_allow`, `shadow_decision`, `deny`, `allow_after_fix`, `ask_pending`, `ask_resolved`, `modify`, `digest_mismatch`, `forge_passes_hmac`, `forge_fails_mldsa`, `keys_only_verify`, `downgrade_refused`. <!-- claim:C-03 --> <!-- claim:C-04 --> <!-- claim:C-05 -->
 

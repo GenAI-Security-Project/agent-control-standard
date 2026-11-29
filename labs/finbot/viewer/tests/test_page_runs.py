@@ -39,14 +39,15 @@ def run(*extra: str) -> dict:
 def test_an_open_page_shows_the_restarted_servers_marks():
     # Server B holds one row under a new id, so only that row may be on the page (final review R13).
     seen = run()
-    assert seen["onA"] == [["echo", "allow", "verified"], ["rm", "deny", "verified"]]
+    # The page draws the newest row at the top.
+    assert seen["onA"] == [["rm", "deny", "verified"], ["echo", "allow", "verified"]]
     assert seen["onB"] == [["rm", "DENY", "failed"]]
 
 
 def test_the_harness_catches_a_page_without_the_reset():
     # The same run with the instance check taken out keeps server A's verified marks, the stale view R5 fixed.
     seen = run("--without-reset")
-    assert seen["onB"] == [["echo", "allow", "verified"], ["rm", "deny", "verified"]]
+    assert seen["onB"] == [["rm", "deny", "verified"], ["echo", "allow", "verified"]]
 
 
 def test_the_harness_catches_a_reset_that_keeps_the_old_rows():
@@ -89,12 +90,20 @@ def run_band() -> dict:
     return json.loads(done.stdout)
 
 
-def test_a_painted_row_with_newer_rows_below_it_stays_in_view():
-    # Bar Kaduri's review of PR #695: newer rows that paint no beat sat below the painted row, the newest scroll
-    # pushed the painted row under the sticky header, and the header still named it.
-    seen = run_band()["newerBelow"]
+def test_new_rows_go_in_at_the_top_newest_first():
+    # The newest row group sits directly under the column headings, so the burned captions at the bottom of a video
+    # never cover it, and older groups follow below it.
+    seen = run_band()["newerAbove"]
+    assert seen["order"] == list(range(12, 0, -1))
+
+
+def test_a_painted_row_pushed_down_by_newer_rows_stays_in_view():
+    # Bar Kaduri's review of PR #695 found the header naming a row the screen hid. Newer rows that paint no beat now
+    # go in above the painted row and push it toward the legend, so the painted row wins over the top of the table.
+    seen = run_band()["newerAbove"]
     assert seen["headerNames"] == "Ask: the call waits for a human approver"
     assert seen["paintedInBand"] is True
+    assert seen["scrollY"] > 0
 
 
 def test_a_paint_change_without_a_new_row_scrolls_to_the_painted_row():
@@ -103,8 +112,28 @@ def test_a_paint_change_without_a_new_row_scrolls_to_the_painted_row():
     assert seen["paintedInBand"] is True
 
 
-def test_the_newest_row_stays_above_the_legend_while_the_painted_row_is_in_view():
+def test_the_newest_row_sits_at_the_top_of_the_band_while_the_painted_row_is_in_view():
     seen = run_band()["inView"]
     assert seen["headerNames"] == "Deny: the call never runs"
     assert seen["paintedInBand"] is True
-    assert seen["newestBottom"] == 500
+    assert seen["scrollY"] == 0
+    assert seen["newestTop"] == 100
+
+
+def test_a_group_keeps_its_note_row_under_its_own_row_and_a_late_row_goes_below():
+    seen = run_band()["grouping"]
+    assert seen["order"] == [15, 14, 13, 12]
+    assert seen["noteGroupRows"] == 2
+    assert seen["firstRowCells"] == 7
+    assert seen["secondRowClass"] == "note"
+
+
+def test_the_oldest_rows_leave_from_the_bottom_past_the_cap():
+    seen = run_band()["trimmed"]
+    assert seen["count"] == 1000
+    assert seen["top"] == 1005
+    assert seen["bottom"] == 6
+    assert seen["oldestGone"] is True
+    assert seen["descending"] is True
+    assert seen["headerNames"] == "Deny: the call never runs"
+    assert seen["paintedInBand"] is True
