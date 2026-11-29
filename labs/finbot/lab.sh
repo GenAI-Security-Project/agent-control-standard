@@ -353,13 +353,7 @@ run_scenario() {
     need_project_name
     need_init
     need_standing_model_key
-    lab_mode=$(env_value ACS_LAB_MODE)
-    # compose.yaml defaults an unset mode to enforce, so unset counts as enforce here too.
-    if [ -n "$GUARDIAN_DOWN" ] && [ "${lab_mode:-enforce}" != enforce ]; then
-        # Off and shadow forward every call whatever the Guardian answers, so a missing Guardian would show nothing.
-        say "NOT YET: --guardian-down shows the gateway failing closed, which only enforce mode does. Run ./lab.sh mode enforce first."
-        exit 2
-    fi
+    need_enforce_for_guardian_down
     ensure_images
     reset_finbot
     if [ -n "$GUARDIAN_DOWN" ]; then
@@ -367,6 +361,17 @@ run_scenario() {
     fi
     # shellcheck disable=SC2086
     lab _drive $DRIVE_ARGS
+}
+
+need_enforce_for_guardian_down() {
+    # compose.yaml defaults an unset mode to enforce, so unset counts as enforce here too. Off and shadow forward
+    # every call whatever the Guardian answers, so a missing Guardian would show nothing. lab run and lab record both
+    # check, so no fail-closed recording is taken in a mode that can't fail closed (2026-11-28 review).
+    lab_mode=$(env_value ACS_LAB_MODE)
+    if [ -n "$GUARDIAN_DOWN" ] && [ "${lab_mode:-enforce}" != enforce ]; then
+        say "NOT YET: --guardian-down shows the gateway failing closed, which only enforce mode does. Run ./lab.sh mode enforce first."
+        exit 2
+    fi
 }
 
 guardian_down() {
@@ -493,10 +498,6 @@ end_take() {
         status=2
         done_cleaning=
     fi
-    if [ -n "$GUARDIAN_STOPPED" ] && ! compose up -d --wait --no-deps acs-guardian; then
-        say "NOT YET: the Guardian didn't start again after the take. Run ./lab.sh up to bring it back."
-        status=2
-    fi
     if [ -n "$CAPTURE_STARTED" ]; then
         CAPTURE_OVERLAY=
         unset LAB_CAPTURE_SCENARIO LAB_CAPTURE_KEY_FILE
@@ -506,6 +507,11 @@ end_take() {
             status=2
             done_cleaning=
         fi
+    fi
+    # After the capture overlay is cleared, so compose never loads a key file the take has already deleted.
+    if [ -n "$GUARDIAN_STOPPED" ] && ! compose up -d --wait --no-deps acs-guardian; then
+        say "NOT YET: the Guardian didn't start again after the take. Run ./lab.sh up to bring it back."
+        status=2
     fi
     # The marker goes last, and stays when cleanup failed, so the next command tries again.
     [ -z "$done_cleaning" ] || rm -f "$TAKE_MARKER"
@@ -565,6 +571,7 @@ record_take() {
     drive_args record "STEM SCENARIO" "$@"
     need_project_name
     need_init
+    need_enforce_for_guardian_down
     if [ -e "replay/recordings/$stem.jsonl" ] || [ -L "replay/recordings/$stem.jsonl" ]; then
         say "NOT YET: replay/recordings/$stem.jsonl exists, and capture never writes over a recording. Delete it or pick another name."
         exit 2

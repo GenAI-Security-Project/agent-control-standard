@@ -1116,24 +1116,46 @@ def test_guardian_down_fails_when_no_step_reached_the_gateway():
 
 # LAB_ANSWER_IN_BROWSER (2026-11-28 module 4 video): --answer cues the recording's browser instead of posting.
 
-def _browser_answers(harness, outcome):
-    """Stands in for the recording's clicker: on the first answer cue, the gateway logs the ask as resolved."""
+def _browser_answers(harness, outcome, *, other_first=False):
+    """Stands in for the recording's clicker: on the first answer cue, the gateway logs the held ask as resolved.
+    other_first logs another call's resolution first, which must not stand in for the clicked call's."""
     import threading
     cue_file = harness.bundle / "state" / "ui" / driver.ANSWER_CUE
     audit = harness.bundle / "state" / "audit.log"
     stop = threading.Event()
 
+    def line(fields):
+        with audit.open("a", encoding="utf-8") as f:
+            f.write("ACS_AUDIT " + json.dumps({"acs_audit_event": "ask_resolved", **fields}) + "\n")
+
     def watch():
         while not stop.is_set():
             if cue_file.exists():
-                with audit.open("a", encoding="utf-8") as f:
-                    f.write("ACS_AUDIT " + json.dumps({"acs_audit_event": "ask_resolved", "outcome": outcome}) + "\n")
+                pending = [json.loads(raw.split(" ", 1)[1]) for raw in audit.read_text(encoding="utf-8").splitlines()
+                           if '"ask_pending"' in raw]
+                held = pending[-1]
+                if other_first:
+                    line({"session_id": "s-other", "call_id": "other", "outcome": "rejected"})
+                    stop.wait(0.2)
+                line({"session_id": held["session_id"], "call_id": held["call_id"], "outcome": outcome})
                 return
             stop.wait(0.02)
 
     thread = threading.Thread(target=watch, daemon=True)
     thread.start()
     return stop
+
+
+def test_answer_in_browser_ignores_another_calls_resolution(harness, capsys, monkeypatch):
+    # The reject recording: an unrelated call resolved as rejected after the cue once read as this call's answer.
+    monkeypatch.setenv("LAB_ANSWER_IN_BROWSER", "1")
+    harness.lab.ask_on_invoice = True
+    stop = _browser_answers(harness, "approved", other_first=True)
+    harness.run(capsys, "s4a", "--answer", "reject")
+    stop.set()
+    (record,) = harness.records()
+    assert record["approval"]["answered"] is False
+    assert "resolved the clicked call as approved, not rejected" in (record["approval"].get("error") or "")
 
 
 @pytest.mark.parametrize("outcome, answered", [("approved", True), ("timed_out", False)])

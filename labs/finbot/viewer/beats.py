@@ -80,8 +80,9 @@ def classify(row: Row, history: BeatHistory) -> str | None:
     if row.method in (ASK_PENDING, ASK_RESOLVED):
         return row.method
     if row.decision is None and row.applied == "deny" and row.source == "audit" and row.tool:
-        # A fail-closed deny: no Guardian answered, and the gateway denied the call on its own.
-        history.denials.setdefault(row.tool, set()).add(row.session_id)
+        # A fail-closed deny: no Guardian answered, and the gateway denied the call on its own. It stays out of
+        # history.denials, because nothing was fixed when the Guardian came back, so a later allow of the same tool
+        # is not "Allow after the fix" (2026-11-28 review).
         return "deny"
     if row.decision == "deny":
         if row.mode == "shadow":

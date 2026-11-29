@@ -59,6 +59,12 @@ REPLAY_MISS_NOTE = "replay miss: recorded neutral reply"
 # A step the gateway denied with no Guardian answer at all, as when the Guardian is down. The gateway sent no request,
 # so no transcript line holds it, and the audit log is the only record (PR #695 review, the fail-closed scene).
 FAIL_CLOSED_NOTE = "no Guardian answered, so the gateway denied the call"
+# Any other deny with no signed decision behind it, such as a step the Guardian's ServerHello left out.
+GATEWAY_DENY_NOTE = "the gateway denied the call with no signed decision"
+# The client's failure classes for a Guardian that never answered (acs/client/_config.py failure_class), and the causes
+# behind them, for an audit line that carries only the cause.
+NO_ANSWER_CLASSES = frozenset({"unreachable", "timeout"})
+NO_ANSWER_CAUSES = frozenset({"transport_failure", "handshake_timeout", "decision_timeout"})
 # The epoch moves on lab mode, lab sign and a policy reload. Rows from before it are not the current run's record.
 EPOCH_BUMPED = "epoch_bumped"
 
@@ -987,10 +993,14 @@ class Model:
                 if (name == "decision_applied" and _text(event.get("decision")) == "deny"
                         and _text(event.get("failure_class")) != "observed_agent_error"):
                     cause = _text(event.get("cause"))
+                    # "No Guardian answered" only where none did. A Guardian that answered the handshake but left
+                    # the step out is up, so its deny gets the neutral note (2026-11-28 review).
+                    silent = (_text(event.get("failure_class")) in NO_ANSWER_CLASSES or cause in NO_ANSWER_CAUSES)
+                    note = FAIL_CLOSED_NOTE if silent else GATEWAY_DENY_NOTE
                     # decision stays empty: no Guardian signed one. applied is the gateway's word, and it is a deny.
                     self._add(Row(0, 0, when, session_id, _text(event.get("method")) or "step",
                                   tool=_text(event.get("tool")), applied="deny", mode="enforce",
-                                  note=FAIL_CLOSED_NOTE + (f" ({cause})" if cause else ""),
+                                  note=note + (f" ({cause})" if cause else ""),
                                   reason_codes=[cause] if cause else [], source="audit", verify="no_answer"))
                 return
             session = self._sessions.get(session_id)

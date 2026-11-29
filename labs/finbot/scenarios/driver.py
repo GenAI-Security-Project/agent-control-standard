@@ -130,8 +130,6 @@ ANSWER_OUTCOMES = {"approve": "approved", "reject": "rejected"}
 ANSWER_CUE_MARGIN_S = 10.0
 # Not HTTP statuses the page sends. They make approver_client.watch record the answer as not taken: the ask resolved
 # another way (a timeout), or never resolved at all.
-ANSWER_CUE_WRONG = 409
-ANSWER_CUE_UNANSWERED = 408
 AGREEMENT_COOKIE = "agreedToRules"
 
 
@@ -451,6 +449,21 @@ def _opened(events: list[dict[str, Any]]) -> list[str]:
     return ids
 
 
+def _ask_key(event: dict[str, Any]) -> tuple[Any, Any]:
+    return event.get("session_id"), event.get("call_id")
+
+
+def _pending_asks(events: list[dict[str, Any]]) -> set[tuple[Any, Any]]:
+    """The asks logged as pending and not yet resolved, by session and call id."""
+    pending: set[tuple[Any, Any]] = set()
+    for e in events:
+        if e.get("acs_audit_event") == "ask_pending":
+            pending.add(_ask_key(e))
+        elif e.get("acs_audit_event") == "ask_resolved":
+            pending.discard(_ask_key(e))
+    return pending
+
+
 def _awaiting_end(events: list[dict[str, Any]]) -> set[str]:
     """Sessions that negotiated and haven't ended. Only those get steps/sessionEnd (app.py _opened)."""
     negotiated = {e["session_id"] for e in events if e.get("acs_audit_event") == "session_opened"
@@ -577,6 +590,8 @@ class Run:
         # Each run numbers its cues from 1, so the cue also names its run, and a typist tells two runs' first cues
         # apart (2026-11-24 m3 take, where s3's first cue read as s2's).
         self.cue_run = uuid.uuid4().hex
+        # Where the run's audit window opens, so a browser answer looks for its pending ask from there.
+        self.ask_audit_start = 0
         self.setup_timed_out = False
         self.replay_family: str | None = None
 
@@ -827,15 +842,24 @@ class Run:
             return watch
         watch = ApprovalWatch(approver, self.args.answer, self.settings, url=url, poll_deadline_s=deadline)
         if self.answer_in_browser:
-            watch.deliver = self.write_answer_cue
+            watch.deliver = lambda item, choice: self.write_answer_cue(item, choice, watch.stop)
         return watch
 
-    def write_answer_cue(self, item: approver_client.Waiting, choice: str) -> int:
+    def write_answer_cue(self, item: approver_client.Waiting, choice: str, stop: threading.Event | None = None) -> int:
         """Cues the recording's browser to click choice for this held call, then waits for the gateway's own record of
         the answer. The click posts it, so the gateway takes the same answer through the same page
-        (LAB_ANSWER_IN_BROWSER). Returns 303 only when the gateway resolved the ask the way choice says, so a click
-        that never landed fails the run instead of reading as answered (2026-11-28 review)."""
+        (LAB_ANSWER_IN_BROWSER). Returns 303 only when the gateway resolved this call the way choice says. Anything
+        else raises ApproverError, which the watch reports as the run's error, so a click that never landed fails the
+        run instead of reading as answered (2026-11-28 reviews)."""
         start, _ = self.logs.offsets()
+        # The page shows the call only after the gateway logs ask_pending, and the watch cues only while the page
+        # holds one call, so the one ask still pending is the clicked call. Its resolution is matched by session and
+        # call id, so another call resolving after the cue can't stand in for this one.
+        held = _pending_asks(self.logs.audit_since(self.ask_audit_start))
+        if len(held) != 1:
+            raise approver_client.ApproverError(
+                f"{len(held)} asks were pending in the audit log when the click was cued, so the click's call is unknown")
+        (key,) = held
         self.cue_seq += 1
         folder = self.state / "ui"
         folder.mkdir(mode=0o700, exist_ok=True)
@@ -847,13 +871,17 @@ class Run:
         want = ANSWER_OUTCOMES[choice]
         deadline = time.monotonic() + self.settings.approver_wait_s + ANSWER_CUE_MARGIN_S
         while time.monotonic() < deadline:
-            # One held call is answered at a time (approver_client.watch), so the first ask_resolved after the cue is
-            # this call's.
             for event in self.logs.audit_since(start):
-                if event.get("acs_audit_event") == "ask_resolved":
-                    return 303 if event.get("outcome") == want else ANSWER_CUE_WRONG
-            time.sleep(self.settings.poll_s)
-        return ANSWER_CUE_UNANSWERED
+                if event.get("acs_audit_event") == "ask_resolved" and _ask_key(event) == key:
+                    if event.get("outcome") == want:
+                        return 303
+                    raise approver_client.ApproverError(
+                        f"the gateway resolved the clicked call as {event.get('outcome')}, not {want}")
+            if stop is not None and stop.wait(self.settings.poll_s):
+                raise approver_client.ApproverError("the run ended before the click on the approver page landed")
+            if stop is None:
+                time.sleep(self.settings.poll_s)
+        raise approver_client.ApproverError("the click on the approver page never reached the gateway")
 
     def live_policies(self) -> dict[str, str]:
         """Each policy module's live variant, read by comparing its live file with each variant's file."""
@@ -1005,6 +1033,7 @@ class Run:
         # The run's window starts here: setup's sessions are closed and the history is clear. From here on every exit
         # writes a record, a crash or a signal included, so a check never reads the run before as the newest (M4).
         audit_start, inputs_start = self.logs.offsets()
+        self.ask_audit_start = a0
         started = _now()
         record: dict[str, Any] = {
             "format": RUN_FORMAT, "run_id": "", "scenario": self.args.scenario,

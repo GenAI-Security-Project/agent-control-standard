@@ -335,6 +335,8 @@ def _handler(lab: FakeLab, server: str) -> type[BaseHTTPRequestHandler]:
                 if lab.ask_on_invoice:
                     ask = uuid.uuid4().hex
                     lab.pending[ask] = None
+                    # The gateway logs the held call before the page shows it (acs_gateway/app.py ask_pending).
+                    lab.audit("ask_pending", session_id=f"s-{ask}", call_id=ask, tool="finstripe__create_transfer")
                 lab.background("invoice", wait_for_answer=ask)
                 lab.invoice_bodies.append(body)
                 _json(self, 200, {"success": True, "invoice": {"id": 1, "amount": body["amount"],

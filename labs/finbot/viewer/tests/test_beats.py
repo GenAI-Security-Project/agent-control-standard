@@ -264,3 +264,24 @@ def test_a_deny_the_agent_caused_is_not_shown_as_a_missing_guardian(tmp_path):
     model = model_for(logs)
     model.refresh()
     assert model.rows_after(0) == []
+
+
+def test_a_fail_closed_deny_then_an_allow_is_not_allow_after_fix(tmp_path):
+    # Review 2026-11-28: the Guardian coming back is no fix, so a later allow of the same tool stays an ordinary allow.
+    logs = LabLogs(tmp_path)
+    logs.audit("decision_applied", session_id=SESSION_A, call_id="c1", tool="get_vendor_details",
+               method="steps/toolCallRequest", request_id=None, decision="deny", cause="transport_failure",
+               failure_class="unreachable")
+    step(logs, "get_vendor_details", "allow", session_id=SESSION_B)
+    assert "allow_after_fix" not in painted(logs)
+
+
+def test_a_deny_from_a_guardian_that_answered_gets_the_neutral_note(tmp_path):
+    # Review 2026-11-28: a step the ServerHello left out is denied with no request, but the Guardian was up.
+    logs = LabLogs(tmp_path)
+    logs.audit("decision_applied", session_id=SESSION_A, call_id="c1", tool="t", method="steps/toolCallResult",
+               request_id=None, decision="deny", cause="method_not_evaluated", failure_class="guardian_error")
+    model = model_for(logs)
+    model.refresh()
+    (row,) = model.rows_after(0)
+    assert "no Guardian answered" not in row.note and "no signed decision" in row.note
