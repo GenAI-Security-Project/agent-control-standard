@@ -460,8 +460,9 @@ export async function governStep({
   scopedTool,
   appliedRequests,
 }: GovernStepInput): Promise<GovernedStep> {
-  // Pin the applied request record's first read for this ask, so every
-  // request built below names the same request even after the record is
+  // Pin the applied request record's first read for this ask, so a request
+  // built a second time below, such as PR #229's result request rebuilt after
+  // a -32003 re-handshake, names the same request even though the record was
   // cleared before the first send (issue #351). Reassigning the parameter
   // keeps every reader of `appliedRequests` in this function on the view.
   appliedRequests = appliedRequests === undefined ? undefined : pinFirstReads(appliedRequests);

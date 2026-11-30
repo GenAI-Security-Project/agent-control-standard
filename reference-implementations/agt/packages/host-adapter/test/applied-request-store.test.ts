@@ -155,6 +155,14 @@ describe("pinFirstReads", () => {
     expect(view.get(DERIVED)).toBe(RETRY);
   });
 
+  it("moves the pin on set, so a read after a write in the same ask sees the write", () => {
+    const store = createMemoryAppliedRequestStore();
+    const view = pinFirstReads(store);
+    expect(view.get(DERIVED)).toBeUndefined();
+    view.set(DERIVED, RETRY);
+    expect(view.get(DERIVED)).toBe(RETRY);
+  });
+
   it("passes set and clear through to the store", () => {
     const store = createMemoryAppliedRequestStore();
     const view = pinFirstReads(store);
