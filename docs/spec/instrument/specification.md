@@ -68,7 +68,7 @@ Observed Agent                                Guardian Agent
 ```
 
 !!! note "Non-normative: two steps the flow compresses"
-    Before step 9, the Observed Agent verifies the response signature with the key of the request it sent and checks that the response answers that request. A reply that fails either check blocks the step whatever the posture says ([D-029](../../decisions/index.md#d-029-verify-a-response-against-the-request-it-answers)). The audit entry in step 10 belongs to the Guardian: SessionContext is Guardian state (§8), and the Guardian writes the ContextEntry when it evaluates the step. The Observed Agent records decision failures in its own audit log (§6.4).
+    Before step 9, the Observed Agent verifies the response signature with the key of the request it sent and checks that the response answers that request. A reply that fails either check blocks the step whatever the posture says ([D-029](../../decisions/index.md#d-029-verify-a-response-against-the-request-it-answers)). The audit entry in step 10 belongs to the Guardian: SessionContext is Guardian state (§8), and the Guardian writes the ContextEntry when it evaluates the step. The Observed Agent records decision failures and refusals in its own audit log (§6.4).
 
 A worked example appears in [ACS in Action](../../topics/ACS_in_action_example.md).
 
@@ -111,9 +111,9 @@ sequenceDiagram
 
 ### 4.1 Handshake failure (normative)
 
-`on_decision_failure` is negotiated in the handshake, so it cannot govern a handshake that never completes. When `handshake/hello` gets no usable answer (a decision failure, §6.4), the Observed Agent applies its **startup posture**, set in its own deployment configuration: `refuse` does not start the session, and `proceed` starts it unguarded. The default is `refuse`, so a session that never reached a Guardian runs nothing ungoverned.
+`on_decision_failure` is negotiated in the handshake, so it cannot govern a handshake that never completes. When `handshake/hello` gets no usable answer within the deployment's own handshake timeout, since none is negotiated yet (a decision failure, §6.4), the Observed Agent applies its **startup posture**, set in its own deployment configuration: `refuse` does not start the session, and `proceed` starts it unguarded. The default is `refuse`, so a session that never reached a Guardian runs nothing ungoverned.
 
-A Guardian that answers with a refusal (§6.4), such as `SESSION_REFUSED`, `UNSUPPORTED_VERSION` or `PROVENANCE_REQUIRED`, has decided, and the session does not start whatever the startup posture. A failed handshake MUST be recorded in the deployment's own audit log under either posture, since no Guardian received it, and SHOULD be surfaced on Trace as an `acs.decision.failure` event with class `handshake_failure` and the posture applied, on the session span, when the deployment claims ACS-Trace. The Observed Agent SHOULD retry the handshake for subsequent sessions.
+A Guardian that answers with a refusal (§6.4), such as `SESSION_REFUSED`, `UNSUPPORTED_VERSION` or `PROVENANCE_REQUIRED`, has decided, and the session does not start whatever the startup posture. A §17.1 recovery, such as retrying with a version from `data.supported_versions`, is a new handshake, and the session starts if it gets a valid ServerHello within that timeout. A failed or refused handshake MUST be recorded in the deployment's own audit log under either posture, and SHOULD be surfaced on Trace as an `acs.decision.failure` event with class `handshake_failure` and the posture applied, on the session span, when the deployment claims ACS-Trace. The Observed Agent SHOULD retry the handshake for subsequent sessions.
 
 Whether a Guardian can attach mid-flight to a session that started unguarded is undefined in v0.1; renegotiation is deferred to v0.2 alongside `system/handshake_renegotiate` (§13).
 
@@ -218,14 +218,16 @@ A step ends in one of three ways:
 - **A verified decision.** The Observed Agent honors it as above, whatever the failure posture.
 - **A decision failure.** No usable answer arrives within the negotiated timeout: either the Guardian stays silent, the connection fails, the TLS handshake fails (including alerts, since they cannot be differentiated from outages), an HTTP `408` or `5xx` arrives with no JSON-RPC body, or the Guardian answers with a signed `-32603` `Internal error`. A decision failure follows the failure posture below.
 - **A refusal or an integrity failure.** The Guardian answered, but not with a decision the agent may carry out. The Observed Agent MUST block the step whatever the posture. These answers are:
-    - any other HTTP `4xx`, `429` included;
+    - any HTTP status other than `2xx`, `408` and `5xx`, whatever its body, such as a `3xx`, a `401` or a `429`;
     - a JSON-RPC error with no valid signature;
     - a signed error other than `-32603`, which covers every §17.1 code and any code added later;
-    - a response whose signature fails verification, or whose `key_id` does not resolve;
+    - a decision with no signature, or a response whose signature fails verification or whose `key_id` does not resolve;
     - a response whose JSON-RPC `id` or `result.request_id` does not match the request;
     - a response that fails `response-envelope.json`, an `allow` included.
 
-A §17.1 recovery is a new request with a new `request_id`, judged on its own, and it runs within the time left of the step's negotiated timeout. A recovery that gets a verified decision in that time settles the step. Otherwise a refused step stays blocked, and a failed step follows the posture.
+Under `408` or `5xx`, a body that parses as a JSON-RPC 2.0 response object is judged as it would be under `2xx`, and any other body counts as no JSON-RPC body. The Observed Agent MUST NOT follow a redirect. A `1xx` is interim, so the step waits for the final status. A signed `-32603` is a decision failure only when it passes every check in the refusal list.
+
+A §17.1 recovery is a new request with a new `request_id`, judged on its own, and it runs within the time left of the step's negotiated timeout. A step that got a decision failure MAY be retried the same way. A `-32600` that answers an array-shaped request (§3) is a fallback, not a refusal: the Observed Agent resends each step on its own, the same way. A recovery that gets a verified decision in that time settles the step. Otherwise a refused step stays blocked, and a failed step follows the posture.
 
 **Failure posture.** The posture is `deny` (fail-closed) unless the Observed Agent's own deployment configuration opts into `proceed` (fail-open). The Guardian's `on_decision_failure` (§4) can only make it stricter: `deny` overrides the agent's opt-in, and `proceed` or an absent field leaves the agent's setting in force. A Guardian serves many agents and is the party a denial of service targets, so the agent's own deployment decides whether disrupting the Guardian may let actions through. The negotiated timeout bounds every failure mode, and an unambiguous failure, such as a refused connection, MAY resolve immediately rather than waiting out the clock.
 
@@ -233,22 +235,26 @@ A §17.1 recovery is a new request with a new `request_id`, judged on its own, a
 
 **A broken hook.** The posture governs what the Observed Agent does when the Guardian gives no usable answer. A hook that fails before it can act (it cannot start, crashes, times out, or prints output the host cannot read) leaves the outcome to the host framework, and most hosts then let the action run, including when an agent broke the hook on purpose by editing the project. A deployment SHOULD configure every hook that gates an action so that the host blocks the action when the hook fails, where the host offers that setting: for example `"onFailure": "block"` in Claude Code and `"failClosed": true` in Cursor.
 
-The session continues after any of these outcomes. Refusals end the session only where the step is the session's start: at `handshake/hello` (§4.1) and at `sessionStart` ([Hooks › sessionStart](hooks.md#sessionstart)). The fail-closed rules for a contradictory `modifications` object (§6.3) and for a MODIFY the client cannot apply (§6.5) are this rule applied to a decision the agent cannot carry out as sent, with §6.5's `postCompact` exception.
+A blocked step leaves the session running, except at the session's start: a refused `handshake/hello` (§4.1) and a blocked `sessionStart` or `agbom/snapshot` end the session, as a `DENY` there does ([Hooks](hooks.md#sessionstart)).
 
-Every decision failure and every refusal MUST be recorded as an audit event, under either posture, with its failure class and its cause: the JSON-RPC error code, the HTTP status, or the timeout that elapsed. The Observed Agent MUST record them in the deployment's own audit log, including handshake failures (§4.1). When the deployment claims ACS-Trace, it SHOULD also emit an `acs.decision.failure` event ([Trace Events](../trace/events.md)). At `sessionEnd`, the Observed Agent SHOULD report how many it recorded in each failure class, in `summary.decision_failures`, and a reader treats a session that ends without that count as unmeasurable.
+Two kinds of step have nothing to block: a step at a hook that takes no `DENY`, which [Hooks](hooks.md) marks audit only or not decision-eligible, and a method outside the ServerHello's `methods_evaluated`, which the Observed Agent MAY send for audit only (§4). For these, the Observed Agent records any refusal or decision failure, and the step's effect stands. The fail-closed rules for a contradictory `modifications` object (§6.3) and for a MODIFY the client cannot apply (§6.5) are this rule applied to a decision the agent cannot carry out as sent, with §6.5's `postCompact` exception.
+
+Every decision failure and every refusal MUST be recorded as an audit event, under either posture, with its failure class and its cause, such as the JSON-RPC error code, the HTTP status, the timeout that elapsed, or the check that failed. The Observed Agent MUST record them in the deployment's own audit log, including handshake failures (§4.1). When the deployment claims ACS-Trace, it SHOULD also emit an `acs.decision.failure` event ([Trace Events](../trace/events.md)). At `sessionEnd`, the Observed Agent SHOULD report how many it recorded in each failure class, in `summary.decision_failures`, and a reader treats a session that ends without that count as unmeasurable.
 
 Under `deny` the record shows why the step was blocked, and under `proceed` it makes the bypass visible rather than silent. When the Observed Agent blocks a step that got no decision, it SHOULD tell the user and the agent that ACS blocked it and why, in text it composes from the class and cause rather than copying from the response. A deployment that opts into `proceed` trades enforcement for availability: an adversary who can disrupt the channel converts control into audit.
 
 !!! note "In release 0.1.5"
-    The reference implementations in release 0.1.5 predate parts of this section:
+    The reference implementations in release 0.1.5 predate parts of this section. Among the differences:
 
     - The adapters deny a step that gets no usable decision unless the adapter's own configuration opts into `proceed`: `ACS_DEFAULT_DENY=0` in the hook environment for Claude Code and Cursor, or `default_deny: false` in NAT's `workflow.yml`. A ServerHello that declares `deny` overrides that opt-in, so the Guardian can only tighten the posture.
-    - The adapters treat four of the refusals above as decision failures, so these follow the posture: an HTTP `4xx` with no JSON-RPC body other than `400`, `408` and `413`, such as `401`, `403` or `429`; a signed error outside the six codes in `acs.core.GUARDIAN_REFUSAL_CODES`, such as `-32007`; a body that is not a JSON-RPC 2.0 answer; and a signed `allow` that fails `response-envelope.json`. Under the default `deny` these block too.
-    - The adapters judge an answer that carries a JSON-RPC body by that body under any HTTP status, so they carry out a signed decision that arrives under an HTTP `4xx`.
-    - The Go host adapter behind the Codex and OpenCode example hooks takes the posture the ServerHello declares, so it follows a Guardian's `proceed`. It treats any HTTP status other than `200` as a decision failure.
+    - The adapters treat four of the refusals above as decision failures, so these follow the posture: an HTTP status with no JSON-RPC body other than `2xx`, `400`, `408`, `413` and `5xx`, such as `302`, `401`, `403` or `429`; a signed error outside the six codes in `acs.core.GUARDIAN_REFUSAL_CODES`, such as `-32007`; a body that is not a JSON-RPC 2.0 answer; and a signed `allow` that fails `response-envelope.json`. Under the default `deny` these block too.
+    - The adapters and the gateway judge an answer that carries a JSON-RPC body by that body under any HTTP status, so they carry out a signed decision that arrives under an HTTP `3xx` or `4xx`.
+    - The Go host adapter behind the Codex and OpenCode example hooks takes the posture the ServerHello declares and has no setting of its own, so it follows a Guardian's `proceed` and also proceeds when the ServerHello leaves the field out. It treats any HTTP status other than `200` as a decision failure.
     - The gateway in enforce mode always denies, and no ServerHello can loosen it.
-    - The example Guardian and the Go Guardian declare `on_decision_failure: deny` by default.
+    - The example Guardian declares `on_decision_failure: deny` by default, and so does the Go Guardian's shipped `guardian.yaml`. The Go library declares `proceed` when its configuration leaves the field empty.
     - The TypeScript Guardian (AGT) declares `proceed`.
+
+    They differ from this section in other places too. [PR #616](https://github.com/GenAI-Security-Project/agent-control-standard/pull/616) brings the adapters in line, and [issue #722](https://github.com/GenAI-Security-Project/agent-control-standard/issues/722) tracks the Go and TypeScript hosts.
 
     [What runs in release 0.1.5](./README.md#what-runs-in-release-015) links each implementation's README.
 
@@ -413,7 +419,7 @@ A signature over the §10 canonical input is REQUIRED in ACS-Core. The signature
 The registry is crypto-agile: the `{ algorithm, value, key_id }` envelope supports any registered algorithm, and the handshake declares which algorithms each side supports. v0.1 prioritizes adoption breadth over cryptographic maximalism: signatures are already field-optional, and a spec that ships without PQC mandates protects more deployments than a spec that mandates PQC and doesn't ship. PQC algorithms from NIST FIPS 203–205 (2024) are registered and available; a future version is expected to promote PQC to RECOMMENDED once ecosystem support matures.
 
 !!! note "Non-normative: signatures are required in ACS-Core"
-    "Field-optional" describes the schemas. The envelope schemas don't list `signature` as required, and §10 adds the requirement for ACS-Core. The leads also decided that every request and every response is signed, errors and the ServerHello included ([D-039](../../decisions/index.md#d-039-sign-every-request-and-response)).
+    "Field-optional" describes the schemas. The envelope schemas don't list `signature` as required, and §10 adds the requirement for ACS-Core. The leads also decided that every request and every response is signed, errors and the ServerHello included ([D-039](../../decisions/index.md#d-039-sign-every-request-and-response)), except an error the Guardian has no key to sign with (§17.1).
 
 | Algorithm | Class | v0.1.0 status |
 |---|---|---|
@@ -496,7 +502,7 @@ OPTIONAL for v0.1.0. Deterministic-only deployments are fully conformant.
 - Guardians MUST always return `decision: "allow"` for `system/ping` regardless of policy, signature, or session state. The method does not represent a controllable agent action.
 - `system/ping` MUST NOT be written into SessionContext as a ContextEntry; it does not participate in the chain hash.
 - `system/ping` MUST NOT require a signature even if the session otherwise requires signatures, so that liveness probing remains possible during signature-rotation or key-resolution failures.
-- The signature exemption means a successful ping does not prove the enforcement path is healthy: a Guardian can answer pings while rejecting every signed hook, for example during a key-resolution outage (`SIGNATURE_INVALID`, §17.1). Deployments SHOULD monitor hook-path decision failures (§6.4) directly rather than infer enforcement health from ping alone.
+- The signature exemption means a successful ping does not prove the enforcement path is healthy: a Guardian can answer pings while rejecting every signed hook, for example during a key-resolution outage (`SIGNATURE_INVALID`, §17.1). Deployments SHOULD monitor hook-path decision failures and refusals (§6.4) directly rather than infer enforcement health from ping alone.
 - Connection failure or response timeout for `system/ping` is a transport-level signal that the Observed Agent MAY use to renegotiate transport, re-handshake, or fail over; it MUST NOT be interpreted as an enforcement event.
 - `system/ping` is the only method in the `system/*` namespace defined in v0.1.0. The namespace is reserved for future low-level transport/control methods (e.g. `system/handshake_renegotiate` in v0.2).
 
@@ -550,7 +556,7 @@ Every mandated refusal MUST map to a fixed code. The error object MUST carry JSO
 | `-32001` | `UNSUPPORTED_VERSION` | No common `acs_version` at handshake (§4). | Retry the handshake with a version from `data.supported_versions`. |
 | `-32002` | `PROVENANCE_REQUIRED` | Policy requires provenance but the client declared `provenance_producer: "none"` (§4, §7). | Re-handshake as a `deterministic` producer, or connect to a Guardian that does not require provenance. |
 | `-32003` | `CAPABILITY_NOT_NEGOTIATED` | A method or profile was exercised that the handshake did not negotiate for this session (§4). | Re-handshake to negotiate the method or profile named in `data.method`. |
-| `-32004` | `SIGNATURE_INVALID` | A required signature is missing, malformed, or fails verification (§10). | Re-sign the request; if it persists, re-resolve `key_id`. |
+| `-32004` | `SIGNATURE_INVALID` | A required signature is missing, malformed, or fails verification (§10). | Re-sign it as a new request; if it persists, re-resolve `key_id`. |
 | `-32005` | `REPLAY_DETECTED` | Duplicate `request_id` or `nonce` within the session (§10.3). | Regenerate `request_id` (and `nonce`) and retry. |
 | `-32006` | `TIMESTAMP_OUT_OF_WINDOW` | `timestamp` falls outside the negotiated skew window (§10.3); `data.skew_window_ms` carries the window. | Correct clock drift and retry within the window. |
 | `-32007` | `CHAIN_MISMATCH` | The client's `chain_hash` does not match the Guardian's computed head (§8.6). | Re-fetch session state; a persistent mismatch is an integrity event, not a transient error. |

@@ -131,7 +131,7 @@ You are building ten things:
 - **Session state.** `session_id`, a rolling `chain_hash`, and an append-only ContextEntry chain whose head the Guardian publishes on content-bearing responses. Intent is optional at Core and load-bearing for IBAC deployments.
 - **Replay protection.** A UUID `request_id` and a `timestamp` on every request, which the Guardian checks.
 - **Baseline integrity.** An HMAC-SHA256 signature over the canonical envelope, keyed per session via HKDF.
-- **Decision honoring.** Wait for the verdict and apply it. On a timeout or a transport failure, apply the failure posture (`deny`/fail-closed by default), and keep that outcome when a decision arrives after the timeout. Block a step the Guardian refused, whatever the posture, and record every decision failure and refusal as an audit event.
+- **Decision honoring.** Wait for the verdict and apply it. On a decision failure (a timeout, a transport failure, an HTTP 408 or 5xx with no JSON-RPC body, or a signed internal error), apply the failure posture (`deny`/fail-closed by default), and keep that outcome when a decision arrives after the timeout. Block a step the Guardian refused, whatever the posture, and record every decision failure and refusal as an audit event.
 - **Liveness.** A way to notice that the Guardian has stopped answering.
 - **MCP coverage.** The `protocols/MCP/*` methods for MCP traffic.
 
@@ -210,7 +210,11 @@ Two costs are easy to miss when estimating. Where the adapter spawns a process p
 
 ### What happens when the Guardian fails?
 
-The default is fail-closed with mandatory audit: if the Guardian times out or the transport fails, the step is blocked and the failure is recorded as an audit event. Only the agent's own deployment can opt into fail-open, where the action proceeds and the bypass is recorded the same way. The Guardian can require fail-closed in the handshake, but it can't relax the agent's setting. An error from the Guardian is a refusal, not a failure, so it blocks the step under either posture. Two answers count as failures instead: a signed internal error, and an HTTP 408 or 5xx with no JSON-RPC body. At session end, the agent should also report how many failures of each kind it recorded. A session that ends without that count reads as unmeasurable. If the handshake itself gets no answer, the agent's startup posture applies instead, and it defaults to `refuse`. A Guardian that explicitly refuses the session has decided, and the refusal is honored. When the Guardian responds with DEFER and the resolution times out, that also fails closed by default, even in a deployment that opted into fail-open. See [Specification §6.4](../spec/instrument/specification.md#64-honoring-decisions-normative) and [§4.1](../spec/instrument/specification.md#41-handshake-failure-normative).
+The default is fail-closed with mandatory audit: if the Guardian times out or the transport fails, the step is blocked and the failure is recorded as an audit event. Only the agent's own deployment can opt into fail-open, where the action proceeds and the bypass is recorded the same way. The Guardian can require fail-closed in the handshake, but it can't relax the agent's setting.
+
+An error from the Guardian is a refusal, not a failure, so it blocks the step under either posture. Two answers count as failures instead: a signed internal error, and an HTTP 408 or 5xx with no JSON-RPC body. At session end, the agent should also report how many failures of each kind it recorded. A session that ends without that count reads as unmeasurable.
+
+If the handshake itself gets no answer, the agent's startup posture applies instead, and it defaults to `refuse`. A Guardian that explicitly refuses the session has decided, and the refusal is honored. When the Guardian responds with DEFER and the resolution times out, that also fails closed by default, even in a deployment that opted into fail-open. See [Specification §6.4](../spec/instrument/specification.md#64-honoring-decisions-normative) and [§4.1](../spec/instrument/specification.md#41-handshake-failure-normative).
 
 ```
                          ┌────────────────┐
@@ -225,10 +229,11 @@ The default is fail-closed with mandatory audit: if the Guardian times out or th
           ┌───────────────────────┼─────────────────────────┐
           │                       │                         │
  verified │      no usable answer │                         │ refusal or
- decision │  (timeout / transport │                         │ integrity failure
-          │   failure / error,    │                         │ (bad signature,
-          │  adapters: bare 429)  │                         │  mismatched id,
-          ▼                       ▼                         ▼  gateway: 429)
+ decision │   (timeout, transport │                         │ integrity failure
+          │   failure, 408 or 5xx │                         │ (any other error
+          │      with no JSON-RPC │                         │  or HTTP status,
+          │  body, signed -32603) │                         │  bad signature,
+          ▼                       ▼                         ▼  mismatched id)
 ┌──────────────────┐  ┌──────────────────────────────┐  ┌──────────────────────┐
 │  Apply decision  │  │  Decision failure            │  │  Blocked             │
 │                  │  │                              │  │  + audit event       │

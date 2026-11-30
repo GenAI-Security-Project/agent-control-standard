@@ -40,7 +40,13 @@ def test_a_decision_failure_follows_the_posture_and_a_refusal_never_does():
     honoring = _section("### 6.4 Honoring decisions (normative)", "### 6.5")
     assert "A decision failure follows the failure posture below." in honoring
     assert "signed `-32603` `Internal error`" in honoring
-    assert "`429` included" in honoring
+    assert "any HTTP status other than `2xx`, `408` and `5xx`, whatever its body, such as a `3xx`, a `401` or a `429`" in honoring
+    assert "Under `408` or `5xx`, a body that parses as a JSON-RPC 2.0 response object is judged as it would be under `2xx`, and any other body counts as no JSON-RPC body" in honoring
+    assert "a decision with no signature" in honoring, "an unsigned result must refuse like an unsigned error"
+    assert "A signed `-32603` is a decision failure only when it passes every check in the refusal list" in honoring
+    assert "A step that got a decision failure MAY be retried the same way" in honoring
+    assert "is a fallback, not a refusal: the Observed Agent resends each step on its own" in honoring, "the batching fallback must not block"
+    assert "The Observed Agent MUST NOT follow a redirect." in honoring
     assert "which covers every §17.1 code and any code added later" in honoring
     assert "fails `response-envelope.json`, an `allow` included" in honoring
     assert "The Observed Agent MUST block the step whatever the posture." in honoring
@@ -61,14 +67,21 @@ def test_only_the_agents_own_configuration_opts_into_proceed():
 def test_a_handshake_with_no_usable_answer_refuses_the_session_by_default():
     startup = _section("### 4.1 Handshake failure (normative)", "## 5.")
     assert "The default is `refuse`" in startup
+    assert "within the deployment's own handshake timeout, since none is negotiated yet" in startup, "the handshake needs a timeout of its own"
+    assert "is a new handshake, and the session starts if it gets a valid ServerHello within that timeout" in startup
     assert "recorded in the deployment's own audit log under either posture" in startup
 
 
 def test_no_page_still_says_the_default_is_proceed():
     stale = re.compile(r"default(?:s|ing)? (?:to |is )?`proceed`|`proceed` by default|'proceed' \(default\)|\"default\": \"proceed\""
-                       r"|defaults \([^)]*: proceed|time(?:s|d)? out to `?allow|`proceed`, the specification's default|not yet in the spec text|still names `proceed`|fail-open with audit")
+                       r"|defaults \([^)]*: proceed|time(?:s|d)? out to `?allow|`proceed`, the specification's default|not yet in the spec text|still names `proceed`|fail-open with audit|proceeds by default|does not reflect that decision yet|which the specification text does not reflect yet")
     pages = [*(ROOT / "docs" / "spec").rglob("*.md"), ROOT / "docs" / "topics" / "faq.md",
-             ROOT / "docs" / "topics" / "reference-implementations.md", *(ROOT / "docs" / "identity").rglob("*.md"), *(page for page in (ROOT / "adapters").rglob("*.md")
+             ROOT / "docs" / "topics" / "reference-implementations.md", *(ROOT / "docs" / "identity").rglob("*.md"),
+             ROOT / "README.md", ROOT / "CONTRIBUTING.md",
+             # The TypeScript AGT docs still describe its proceed default; issue #722 tracks them.
+             *(page for page in (ROOT / "reference-implementations").rglob("*.md")
+               if not any(part.startswith(".") or part in ("node_modules", "agt") for part in page.relative_to(ROOT / "reference-implementations").parts)),
+             *(page for page in (ROOT / "adapters").rglob("*.md")
                if not any(part.startswith(".") or part == "node_modules" for part in page.relative_to(ROOT).parts)),
              *SPEC.rglob("*.json")]
     found = [f"{page.relative_to(ROOT)}: {match.group(0)}"
@@ -77,7 +90,7 @@ def test_no_page_still_says_the_default_is_proceed():
 
 
 def test_no_pending_note_names_a_decision_the_text_carries():
-    carried = ("D-036", "D-040", "D-043", "D-045", "D-046", "D-054", "D-055")
+    carried = ("D-036", "D-040", "D-043", "D-045", "D-046", "D-054", "D-055", "D-056", "D-057")
     found = []
     for page in (ROOT / "docs").rglob("*.md"):
         lines = page.read_text(encoding="utf-8").splitlines()
@@ -90,6 +103,13 @@ def test_no_pending_note_names_a_decision_the_text_carries():
                     body.append(following)
                 found += [f"{page.relative_to(ROOT)}: {d}" for d in carried if d in "\n".join(body)]
     assert not found, "\n".join(found)
+
+
+def test_a_step_with_nothing_to_block_is_recorded_and_its_effect_stands():
+    honoring = _section("### 6.4 Honoring decisions (normative)", "### 6.5")
+    assert "Two kinds of step have nothing to block" in honoring
+    assert "the Observed Agent records any refusal or decision failure, and the step's effect stands" in honoring
+    assert "a blocked `sessionStart` or `agbom/snapshot` end the session, as a `DENY` there does" in honoring
 
 
 def test_an_error_goes_unsigned_only_when_the_guardian_has_no_key():
@@ -148,7 +168,8 @@ def test_a_guardian_reports_only_the_posture_it_can_know():
     mapping = json.loads((SPEC / "trace" / "otel-mapping.json").read_text(encoding="utf-8"))
     failure = mapping["properties"]["decision_failure_event"]["properties"]["attribute_values"]
     assert "unknown" in failure["default"]["acs.failure.posture"]
-    assert "sets fail_closed in that case and unknown otherwise" in failure["description"]
+    assert "sets fail_closed in that case or when the error it returned is a refusal, and unknown otherwise" in failure["description"]
+    assert "A refused handshake is fail_closed." in failure["description"], "a refused handshake never ran, so it cannot be fail_open"
 
     late = json.loads((SPEC / "trace" / "ocsf-mapping.json").read_text(encoding="utf-8"))["properties"]["decision_class"]["properties"]["late_decision"]
     assert late["properties"]["finding_types"]["default"] == ["late_decision_fail_closed", "late_decision_posture_unknown"]
@@ -157,7 +178,9 @@ def test_a_guardian_reports_only_the_posture_it_can_know():
 
 def test_a_blocked_step_says_why_it_was_blocked():
     honoring = _section("### 6.4 Honoring decisions (normative)", "### 6.5")
-    assert "with its failure class and its cause: the JSON-RPC error code, the HTTP status, or the timeout that elapsed" in honoring
+    assert "with its failure class and its cause, such as the JSON-RPC error code, the HTTP status, the timeout that elapsed, or the check that failed" in honoring
+    session_end = json.loads((SPEC / "hooks" / "session-end.json").read_text(encoding="utf-8"))
+    assert "Decision failures and refusals the Observed Agent recorded" in json.dumps(session_end), "the sessionEnd count must include refusals"
     assert "SHOULD tell the user and the agent that ACS blocked it and why" in honoring
     assert "rather than copying from the response" in honoring
 

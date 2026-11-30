@@ -54,7 +54,7 @@ When the gateway removes a call and nothing else is left, it sends one assistant
 
 Enforce accepts only what it can gate. Request fields, input items, content parts and tool types each have an allowlist, and anything outside one answers 501 and is audited. A new API feature therefore fails closed instead of slipping a tool call past the Guardian.
 
-On a decision failure, a timeout, an error, an HTTP 429 or an answer that fails verification, enforce removes the call or replaces the output. The gateway's own configuration sets that posture, and a ServerHello that declares `proceed` cannot loosen it ([D-045](../decisions/index.md#d-045-only-the-observed-agents-own-configuration-can-opt-into-proceed)). [How enforce applies a decision](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/gateway/README.md#how-enforce-applies-a-decision) has the full table.
+On a decision failure or a refusal, such as a timeout, an error, an HTTP 429 with no JSON-RPC body or an answer that fails verification, enforce removes the call or replaces the output. The gateway's own configuration sets that posture, and a ServerHello that declares `proceed` cannot loosen it ([D-045](../decisions/index.md#d-045-only-the-observed-agents-own-configuration-can-opt-into-proceed)). [How enforce applies a decision](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/gateway/README.md#how-enforce-applies-a-decision) has the full table.
 
 ## Use the rest of what ships
 

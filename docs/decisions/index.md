@@ -14,6 +14,22 @@ This log leaves out private vulnerability reports and anything about an unfixed 
 
 ## Decisions
 
+### D-057: Settle the steps that have nothing to block, the batching fallback and retries
+
+**Date:** 2026-11-30 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0
+
+At a hook that takes no `DENY`, and for a method outside `methods_evaluated` that the Observed Agent sends for audit, a refusal or a decision failure is recorded and the step's effect stands. A blocked `sessionStart` or `agbom/snapshot` ends the session, as a `DENY` there does. A `-32600` that answers an array-shaped request is the batching fallback of §3, not a refusal, so the Observed Agent resends each step on its own. A step that got a decision failure may be retried as a new request within its negotiated timeout, as a §17.1 recovery is. These settle cases the refusal rule of [D-040](#d-040-split-decision-failures-from-refusals) left open.
+
+**Source:** [PR #603](https://github.com/GenAI-Security-Project/agent-control-standard/pull/603).
+
+### D-056: Settle every HTTP status the Guardian can return
+
+**Date:** 2026-11-30 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0
+
+Any HTTP status other than `2xx`, `408` and `5xx` is a refusal whatever its body, a `3xx` included, and the Observed Agent never follows a redirect. Under `408` or `5xx`, a JSON-RPC response is judged as it would be under `2xx`, and any other body, such as an HTML error page, counts as no JSON-RPC body, so the step follows the posture. A `1xx` is interim. This extends [D-040](#d-040-split-decision-failures-from-refusals), which named the `4xx` refusals and a `408` or `5xx` with no body, and left the other statuses and a `5xx` with a JSON-RPC body open.
+
+**Source:** [PR #603](https://github.com/GenAI-Security-Project/agent-control-standard/pull/603).
+
 ### D-055: Send an error unsigned only when the Guardian has no key to sign with
 
 **Date:** 2026-11-29 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0
@@ -136,7 +152,7 @@ A pull request gets reviewed when it references an issue carrying `status:accept
 
 ### D-040: Split decision failures from refusals
 
-**Date:** 2026-11-04 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0. Partly superseded by D-045 and D-046.
+**Date:** 2026-11-04 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0. Partly superseded by D-045 and D-046, extended by D-056.
 
 A step ends one of three ways. A verified decision is honored. A step with no usable answer follows `on_decision_failure`: the Guardian is silent past the timeout, the connection or TLS handshake fails, an HTTP `408`, `429` or `5xx` arrives with no JSON-RPC body, or the Guardian answers with a signed `-32603`. A refusal or an integrity failure blocks the step whatever the posture: any other HTTP `4xx`, any unsigned error, any other signed error, a bad signature, an unknown `key_id`, a mismatched id, or a response that fails `response-envelope.json`, an `allow` included.
 

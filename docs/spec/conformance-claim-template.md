@@ -109,7 +109,7 @@ that proceeded without one.
 | Failure posture applied (§6.4): `deny` unless the deployment opted into `proceed`, and `deny` whenever the Guardian declared `on_decision_failure: deny` | `<proceed / deny>` |
 | Startup posture on handshake failure (§4.1) | `<proceed / refuse>` |
 | Sessions observed in this run | `<n>` |
-| Decision failures recorded, by failure class (`sessionEnd` `summary.decision_failures`) | `<class: n, ...>` |
+| Decision failures and refusals recorded, by failure class (`sessionEnd` `summary.decision_failures`) | `<class: n, ...>` |
 | Sessions started unguarded after handshake failure | `<n>` |
 | Where the decision-failure audit events were recorded | `<Guardian audit / deployment audit log / not recorded>` |
 

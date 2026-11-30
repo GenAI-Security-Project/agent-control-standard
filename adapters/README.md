@@ -31,7 +31,7 @@ Two roles in any deployment:
 
 Production deployments swap the policy code in the example Guardian's `evaluate_step(method, params, request_id, chain_hash)` function with their real engine and keep the wire-protocol scaffolding.
 
-Running the Guardian, in a terminal window, under `launchd` or `systemd`, or in a container, is the operator's responsibility. The adapter expects it to be reachable at `$ACS_GUARDIAN_URL`. If it isn't, the §6.4 fail posture applies, which denies the step by default, and an `ACS_AUDIT` event is emitted. The shipped code denies, as [D-036](../docs/decisions/index.md#d-036-default-the-failure-posture-to-deny) decided, and only the hook's own environment can opt into proceed ([D-045](../docs/decisions/index.md#d-045-only-the-observed-agents-own-configuration-can-opt-into-proceed)).
+Running the Guardian, in a terminal window, under `launchd` or `systemd`, or in a container, is the operator's responsibility. The adapter expects it to be reachable at `$ACS_GUARDIAN_URL`. If it isn't, the §6.4 fail posture applies, which denies the step by default, and an `ACS_AUDIT` event is emitted. The shipped code denies, as [D-036](../docs/decisions/index.md#d-036-default-the-failure-posture-to-deny) decided, and only the adapter's own configuration can opt into proceed: the hook environment, or `default_deny` in NAT's `workflow.yml` ([D-045](../docs/decisions/index.md#d-045-only-the-observed-agents-own-configuration-can-opt-into-proceed)).
 
 ## Windows: the secret-file check
 
