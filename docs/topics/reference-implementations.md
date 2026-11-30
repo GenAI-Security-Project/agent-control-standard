@@ -21,6 +21,7 @@ flowchart LR
     CC -->|"hook command"| AD["acs-adapters"]
     CU -->|"hook command"| AD
     NAT -->|"middleware"| AD
+    CX -->|"hook command"| AD
     CC -->|"AGT shim"| TS["TypeScript AGT Guardian<br/>unsigned"]
     OC -->|"AGT shim"| TS
     OC -->|"Go example"| G
@@ -66,10 +67,10 @@ Each integration uses the agent's own extension point, so you change configurati
 | Cursor | A hook command in `hooks.json`, run once per event | `acs-adapters` | [Cursor adapter](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/docs/cursor/README.md) |
 | NVIDIA NAT 1.7.0 | Middleware declared in `workflow.yml`, running inside the agent process | `acs-adapters` with its `nat` extra | [NAT adapter](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/docs/nat/README.md) |
 | OpenCode | An in-process plugin | The AGT host shim, or the Go Guardian's example | [AGT shim](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt/hosts/opencode/README.md), [Go example](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt-go/examples/opencode/README.md) |
-| Codex | A `PreToolUse` hook for `Bash` | The Go Guardian's example | [Go example](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt-go/examples/codex/README.md) |
+| Codex | A `PreToolUse` hook for shell commands, file patches and subagent spawns. The Go example covers `Bash` | `acs-adapters` from the source tree, or the Go Guardian's example | [Codex adapter](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/docs/codex/README.md), [Go example](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt-go/examples/codex/README.md) |
 | Any OpenAI Responses API client | Set `OPENAI_BASE_URL` to the gateway, running in shadow or enforce mode | `acs-gateway` | [Govern an unmodified agent](./gateway.md) |
 
-Coverage differs by integration. The Claude Code, Cursor and NAT adapters send the hooks each host exposes. The gateway, the AGT shims and the Go examples send the two tool hooks. Each adapter README ends with a conformance status section that names what its host can and cannot express. The [adapters README](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/README.md#how-adapters-work) explains the pattern all three adapters share.
+Coverage differs by integration. The Claude Code, Cursor and NAT adapters map host events across the agent lifecycle. The Codex adapter maps `PreToolUse` to `steps/toolCallRequest`. The gateway, the AGT shims and the Go examples send the two tool hooks. Each adapter guide describes its coverage. The [adapters README](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/README.md#how-adapters-work) explains the pattern the four adapters share.
 
 The AGT Claude Code shim blocks a tool call when the hook itself fails to run, and that needs Claude Code v2.1.295 or later. On an older client a failed hook lets the tool run with no decision.
 
@@ -91,13 +92,13 @@ The specification makes deny the default ([§6.4](../spec/instrument/specificati
 
 | Component | When no usable decision arrives |
 |---|---|
-| Claude Code, Cursor and NAT adapters | The step is denied, and a session whose handshake fails is refused. Only the adapter's own configuration can opt into `proceed`: the hook environment or `default_deny` in NAT's `workflow.yml` for a step, and `ACS_STARTUP_POSTURE=proceed` for a handshake that gets no answer. A Guardian that declares `deny` overrides the step opt-in |
+| Claude Code, Codex, Cursor and NAT adapters | The step is denied, and a session whose handshake fails is refused. Only the adapter's own configuration can opt into `proceed`: the hook environment or `default_deny` in NAT's `workflow.yml` for a step, and `ACS_STARTUP_POSTURE=proceed` for a handshake that gets no answer. A Guardian that declares `deny` overrides the step opt-in |
 | Gateway | The call is removed or the result replaced, always. No ServerHello can loosen it |
 | Python example Guardian | Declares `deny` in its ServerHello. `ACS_ON_DECISION_FAILURE=proceed` makes it declare `proceed` |
 | Go Guardian | Declares `deny` in the reference `guardian.yaml`. Its Codex and OpenCode example hooks take the posture the ServerHello declares and have no setting of their own, so they follow a Guardian's `proceed` and also proceed when the ServerHello leaves the field out |
 | TypeScript AGT Guardian | Declares `proceed` unless `ACS_ON_DECISION_FAILURE=deny`, and its shims follow that declaration. The shims write every fail-open proceed to their audit log |
 
-A refusal is different from silence: [§6.4](../spec/instrument/specification.md#64-honoring-decisions-normative) blocks it whatever the posture says ([D-040](../decisions/index.md#d-040-split-decision-failures-from-refusals), [D-046](../decisions/index.md#d-046-treat-http-429-as-a-refusal), [D-056](../decisions/index.md#d-056-settle-every-http-status-the-guardian-can-return)). The 0.1.5 code predates parts of that rule. The gateway removes the call for a 429 with no JSON-RPC body, while the Claude Code, Cursor and NAT adapters and the AGT shims let some refusals, that 429 among them, follow the posture.
+A refusal is different from silence: [§6.4](../spec/instrument/specification.md#64-honoring-decisions-normative) blocks it whatever the posture says ([D-040](../decisions/index.md#d-040-split-decision-failures-from-refusals), [D-046](../decisions/index.md#d-046-treat-http-429-as-a-refusal), [D-056](../decisions/index.md#d-056-settle-every-http-status-the-guardian-can-return)). The reference code predates parts of that rule. The gateway removes the call for a 429 with no JSON-RPC body, while the Claude Code, Codex, Cursor and NAT adapters and the AGT shims let some refusals, that 429 among them, follow the posture.
 
 ## Check what the test suites prove
 
