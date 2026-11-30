@@ -333,19 +333,15 @@ def _git(git, args: list[str], what: str, ok: tuple[int, ...] = (0,)) -> str:
 
 def promotion_pending(git) -> tuple[str, int] | None:
     """The committer date of the oldest commit integration holds that main lacks, and how
-    many there are. None when main already has integration's content.
+    many there are. None when every integration commit is already on main.
 
-    A squashed sync from main leaves integration holding commits main lacks while the trees
-    match, so the tree comparison, not the commit count, decides.
+    Commits decide, not trees. A single pull request promotion (tools/promote_pr.py) puts
+    integration's content on main without its commits, and delivery is counted by commit
+    ancestry, so the promotion that records delivery is still pending until a full one
+    lands.
     """
     pending = _git(git, ["rev-list", "--reverse", f"{fetch_roadmap.MAIN_REF}..{INTEGRATION_REF}"], "git rev-list").split()
     if not pending:
-        return None
-    # merge-tree exits 1 on a conflict and still prints the tree first, which differs from
-    # main's tree, so a conflicted promotion still reads as pending.
-    merged = _git(git, ["merge-tree", "--write-tree", fetch_roadmap.MAIN_REF, INTEGRATION_REF], "git merge-tree", (0, 1))
-    tree = _git(git, ["rev-parse", f"{fetch_roadmap.MAIN_REF}^{{tree}}"], "git rev-parse")
-    if merged.split("\n", 1)[0].strip() == tree.strip():
         return None
     day = _git(git, ["show", "-s", "--format=%cs", pending[0]], "git show").strip()
     if not _DAY.fullmatch(day):
@@ -574,7 +570,9 @@ def render_health(report: dict, status: str, stamp: str, run_id: str, failed: li
                 shown = f"`{value}`" if value else "unset"
                 lines.append(f"- `{name}` is {shown}" + (" (only `true` turns it on)" if odd else ""))
         elif key == "promotion":
-            day, ahead, number = items
+            # A snapshot written before the fourth field existed has three.
+            day, ahead, number, *rest = items
+            built = bool(rest and rest[0])
             lines.append(f"Promotion pending since {day}.")
             if number:
                 lines.append(f"Promotion pull request #{number} is open. A project lead merges it with a merge commit.")
@@ -588,6 +586,11 @@ def render_health(report: dict, status: str, stamp: str, run_id: str, failed: li
                     f"--title '{PROMOTION_TITLE}' --body '{body}'",
                     "```",
                 ]
+            # A promote/full-* branch is what --full builds, so repeating the advice would
+            # send the lead to build a second one.
+            if not built:
+                lines.append("If it conflicts, or the base-branch guard says `main` differs from `integration`, "
+                             "run `uv run python tools/promote_pr.py --full` instead.")
         elif key == "bypasses":
             for line in items:
                 if line[0] == "count":
@@ -654,10 +657,21 @@ def _snapshot(gh: GitHub, git, today: date, failed: list[str]) -> dict:
     try:
         pending = promotion_pending(git)
         if pending is not None:
-            owner = model.REPO.split("/", 1)[0]
-            pulls = gh.get(f"{base}/pulls?state=open&base=main&head={owner}:integration&per_page=10")
-            numbers = sorted(int(pull["number"]) for pull in pulls if isinstance(pull, dict) and "number" in pull)
-            snapshot["promotion"] = [pending[0], pending[1], numbers[0] if numbers else None]
+            # A full promotion comes from integration itself or from a promote/full-*
+            # branch that tools/promote_pr.py --full builds when the plain merge conflicts.
+            pulls = gh.get(f"{base}/pulls?state=open&base=main&per_page=100")
+            # A deleted fork comes back as `"repo": null`, so every level falls back to empty.
+            found = sorted(
+                (int(pull["number"]), str((pull.get("head") or {}).get("ref") or "").startswith("promote/full-"))
+                for pull in pulls
+                if isinstance(pull, dict) and "number" in pull
+                and str(((pull.get("head") or {}).get("repo") or {}).get("full_name") or "").casefold()
+                == model.REPO.casefold()
+                and ((pull.get("head") or {}).get("ref") == "integration"
+                     or str((pull.get("head") or {}).get("ref") or "").startswith("promote/full-"))
+            )
+            number, built = found[0] if found else (None, False)
+            snapshot["promotion"] = [pending[0], pending[1], number, built]
     except (SyncError, ValueError, TypeError):
         failed.append("promotion")
     try:
