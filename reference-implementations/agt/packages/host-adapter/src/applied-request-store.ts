@@ -20,7 +20,10 @@
  * call is recorded: for every other call the applied request IS the derived
  * one, so an absent record means "the derived id is right" and the result
  * gate falls back to it. That keeps the common path free of writes and
- * leaves nothing behind for a call that was asked about once.
+ * leaves nothing behind for a call that was asked about once. A later ask
+ * about the same call that is answered without a retry clears the record,
+ * because the host now acts on the derived request, and a record left in
+ * place would send its result to the earlier retry's decision.
  *
  * Two implementations behind one interface, for the reason the session
  * config store has two: the OpenCode plugin is one object for the whole
@@ -48,6 +51,14 @@ export type AppliedRequestStore = {
    * A file store that cannot write reports it instead.
    */
   set(derivedRequestId: string, appliedRequestId: string): void;
+  /**
+   * Forgets the record for that call, because the host acted on the derived
+   * request this time. Total, and it never throws, even on an id that is not
+   * a uuid: it runs on every ask, and a throw there would turn bookkeeping
+   * into a decision failure. A call that was never retried has no record,
+   * so there is nothing to remove.
+   */
+  clear(derivedRequestId: string): void;
 };
 
 /** Creates a fresh, empty store. */
@@ -59,6 +70,9 @@ export function createMemoryAppliedRequestStore(): AppliedRequestStore {
     },
     set(derivedRequestId: string, appliedRequestId: string): void {
       applied.set(derivedRequestId, appliedRequestId);
+    },
+    clear(derivedRequestId: string): void {
+      applied.delete(derivedRequestId);
     },
   };
 }
@@ -156,6 +170,19 @@ export function createFileAppliedRequestStore({ dir, onError }: CreateFileApplie
           // The temp file may not exist; nothing to clean up.
         }
         report(error);
+      }
+    },
+
+    clear(derivedRequestId: string): void {
+      try {
+        unlinkSync(appliedRequestPath(dir, derivedRequestId));
+      } catch (error) {
+        // No record is the common case: the call was never retried. ENOTDIR
+        // means a path component is not a directory, so no record can exist.
+        const code = (error as NodeJS.ErrnoException | null)?.code;
+        if (code !== "ENOENT" && code !== "ENOTDIR") {
+          report(error);
+        }
       }
     },
   };

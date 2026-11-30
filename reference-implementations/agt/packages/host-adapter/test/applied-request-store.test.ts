@@ -109,3 +109,36 @@ describe("createFileAppliedRequestStore — the record across processes", () => 
     expect(store.get(DERIVED)).toBeUndefined();
   });
 });
+
+describe("clearing a record", () => {
+  it("forgets the memory record for that call only", () => {
+    const store = createMemoryAppliedRequestStore();
+    store.set(DERIVED, RETRY);
+    store.set(OTHER_DERIVED, RETRY);
+    store.clear(DERIVED);
+    expect(store.get(DERIVED)).toBeUndefined();
+    expect(store.get(OTHER_DERIVED)).toBe(RETRY);
+  });
+
+  it("removes the file record, and a later process reads none", () => {
+    const dir = scratch();
+    createFileAppliedRequestStore({ dir }).set(DERIVED, RETRY);
+    createFileAppliedRequestStore({ dir }).clear(DERIVED);
+    expect(createFileAppliedRequestStore({ dir }).get(DERIVED)).toBeUndefined();
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("reports nothing when the call has no record, which is the common case", () => {
+    const errors: unknown[] = [];
+    createFileAppliedRequestStore({ dir: scratch(), onError: (e) => errors.push(e) }).clear(DERIVED);
+    expect(errors).toEqual([]);
+  });
+
+  it("never throws on an id that is not a uuid, and reports it", () => {
+    const errors: unknown[] = [];
+    const store = createFileAppliedRequestStore({ dir: scratch(), onError: (e) => errors.push(e) });
+    expect(() => store.clear("../escape")).not.toThrow();
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toBeInstanceOf(InvalidRequestIdError);
+  });
+});

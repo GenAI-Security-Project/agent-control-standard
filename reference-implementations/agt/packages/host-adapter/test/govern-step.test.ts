@@ -1324,6 +1324,23 @@ describe("governStep: a request id derived from the host's call id", () => {
     expect(store.get(sent[0]!)).toBe(sent[1]!);
   });
 
+  it("clears an earlier retry's record when a later ask about the call is decided without one", async () => {
+    // Helen Oakley's case on PR #355: the stale record would send the result to the earlier retry's decision.
+    const { sink } = recordingSink();
+    const store = createMemoryAppliedRequestStore();
+    const first = scripted([REPLAY, ALLOW]);
+    await govern(first.guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+    expect(store.get(first.sent[0]!)).toBe(first.sent[1]!);
+
+    const second = scripted([ALLOW]);
+    await govern(second.guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+    const result = await governResult(store);
+
+    expect(second.sent).toEqual([first.sent[0]!]);
+    expect(store.get(first.sent[0]!)).toBeUndefined();
+    expect(result.params.payload.request_id_ref).toBe(first.sent[0]!);
+  });
+
   it("records nothing when the first ask is decided, so the result names the derived id", async () => {
     const { sink } = recordingSink();
     const store = createMemoryAppliedRequestStore();

@@ -763,7 +763,11 @@ export async function governStep({
     // record always describes a request that was actually sent. Without a
     // record the result names the derived id, which resolves against the
     // first ask: a DENY there and an allow here would read as a host that
-    // ignored the deny, and the reverse would hide one (issue #351).
+    // ignored the deny, and the reverse would hide one (issue #351). An ask
+    // answered without a retry clears any record an earlier ask about this
+    // call left, since the host now acts on the derived request.
+    const derivedRequestId = envelope.params.request_id;
+    let retried = false;
     if (
       answer.decisionArrived === false &&
       isReplayDetected(answer.failure) &&
@@ -771,11 +775,14 @@ export async function governStep({
     ) {
       const remainingMs = timeoutMs - (performance.now() - startedAt);
       if (remainingMs > 0) {
-        const derivedRequestId = envelope.params.request_id;
         envelope = buildEnvelope(hookEventName, payload, hookmap, { pairWithHostCall: false });
         answer = await guardian.requestDecision(envelope, { timeoutMs: remainingMs });
         appliedRequests?.set(derivedRequestId, envelope.params.request_id);
+        retried = true;
       }
+    }
+    if (!retried && envelope.params.payload.outputs === undefined) {
+      appliedRequests?.clear(derivedRequestId);
     }
     const elapsedMs = performance.now() - startedAt;
 
