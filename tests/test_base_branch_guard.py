@@ -196,8 +196,21 @@ def test_a_single_promotion_may_not_carry_checkout_files(repo, path):
     assert status == 1 and path in message and "full promotion" in message
 
 
-def test_the_guard_and_the_cli_refuse_the_same_checkout_files():
-    assert base_branch_guard.CHECKOUT_SENSITIVE == promote_pr.CHECKOUT_SENSITIVE
+@pytest.mark.parametrize("path", [".GitAttributes", "docs/.GITATTRIBUTES", ".GitModules", ".LFSConfig"])
+def test_checkout_files_match_in_any_case(path):
+    """A lead's macOS checkout opens `.GitModules` when git asks for `.gitmodules`."""
+    assert base_branch_guard.is_checkout_sensitive(path)
+
+
+@pytest.mark.parametrize("path", ["docs/gitattributes.md", ".gitmodules.bak", "a/.lfsconfig"])
+def test_names_that_only_resemble_checkout_files_pass(path):
+    assert not base_branch_guard.is_checkout_sensitive(path)
+
+
+def test_the_cli_refuses_the_files_the_guard_refuses():
+    for path in (".gitattributes", "docs/.GitAttributes", ".gitmodules", ".lfsconfig"):
+        with pytest.raises(promote_pr.PromotionError):
+            promote_pr.refuse_unsafe((path,))
 
 
 def test_a_promotion_behind_main_is_judged_on_the_merge_result(repo):

@@ -37,7 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from base_branch_guard import RELEASE_FILES, check  # noqa: E402
+from base_branch_guard import RELEASE_FILES, check, is_checkout_sensitive  # noqa: E402
 
 REPO = "GenAI-Security-Project/agent-control-standard"
 REMOTE = "origin"
@@ -48,9 +48,6 @@ FULL_PREFIX = "promote/full-"
 # Matches this repository's URL over HTTPS or SSH. A fork or a mirror as origin would read
 # the wrong integration and push to the wrong place.
 ORIGIN_URL = re.compile(r"github\.com[:/]GenAI-Security-Project/agent-control-standard(?:\.git)?/?$", re.I)
-# Checking one of these out runs filters, submodule logic, or LFS configuration on the
-# lead's machine, so a pull request that changes one goes through a full promotion.
-CHECKOUT_SENSITIVE = frozenset({".gitmodules", ".lfsconfig"})
 FETCH_REFSPECS = (f"+refs/heads/main:refs/remotes/{MAIN}", f"+refs/heads/integration:refs/remotes/{INTEGRATION}")
 # Hooks off for every git call that writes, so a hook in the lead's clone or in a copied
 # file never runs.
@@ -142,8 +139,8 @@ def read_pull(number: int, run: Runner) -> Pull:
 
 
 def refuse_unsafe(paths: tuple[str, ...]) -> None:
-    blocked = sorted(p for p in paths if p in RELEASE_FILES or p in CHECKOUT_SENSITIVE
-                     or Path(p).name == ".gitattributes")
+    # The guard owns the checkout-file rule, so the CLI and the required check cannot drift.
+    blocked = sorted(p for p in paths if p in RELEASE_FILES or is_checkout_sensitive(p))
     if blocked:
         raise PromotionError("These files go through a full promotion (tools/promote_pr.py --full): "
                              + ", ".join(blocked))
@@ -260,9 +257,10 @@ def promote_single(number: int, dry_run: bool, run: Runner = run_command, workdi
                                          "listing the branch's changes", tree)))
             extra = sorted(changed - set(pull.paths))
             verdict = check("single", MAIN, "HEAD", integration_sha, guard_runner(tree))
-            if extra or verdict.conflicted or verdict.differing or verdict.release_files:
+            if extra or verdict.conflicted or verdict.differing or verdict.release_files or verdict.checkout_files:
                 raise PromotionError("The promotion branch failed its own check: "
-                                     + ", ".join(extra + verdict.differing + verdict.release_files or ["conflict"]))
+                                     + ", ".join(extra + verdict.differing + verdict.release_files
+                                                 + verdict.checkout_files or ["conflict"]))
             if dry_run:
                 stat = must(run, ["git", "diff", "--stat", MAIN, "HEAD"], "summarizing", tree)
                 return f"Dry run. {branch} would publish:\n{stat}"

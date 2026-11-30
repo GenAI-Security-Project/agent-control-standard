@@ -47,8 +47,13 @@ RELEASE_FILES = frozenset({"version.txt", "pyproject.toml", "uv.lock"})
 # Checking one of these out runs filters, submodule logic, or LFS configuration on the
 # lead's machine, so they go through a full promotion. tools/promote_pr.py refuses the
 # same files, and this check holds a branch built without that tool to the same rule. A
-# .gitattributes counts at any depth.
+# .gitattributes counts at any depth. Names compare case-folded, because a lead's macOS
+# checkout opens `.GitModules` when git asks for `.gitmodules`.
 CHECKOUT_SENSITIVE = frozenset({".gitmodules", ".lfsconfig"})
+
+
+def is_checkout_sensitive(path: str) -> bool:
+    return path.casefold() in CHECKOUT_SENSITIVE or PurePosixPath(path).name.casefold() == ".gitattributes"
 
 GitRunner = Callable[[list[str]], tuple[int, bytes]]
 
@@ -115,8 +120,7 @@ def check(kind: str, main: str, head: str, integration: str, run: GitRunner) -> 
     if code != 0:
         raise RuntimeError("git diff against main failed")
     changed = set(_nul_paths(out))
-    checkout_files = sorted(p for p in changed
-                            if p in CHECKOUT_SENSITIVE or PurePosixPath(p).name == ".gitattributes")
+    checkout_files = sorted(p for p in changed if is_checkout_sensitive(p))
     return Verdict(False, sorted(changed & against_integration), sorted(changed & RELEASE_FILES), checkout_files)
 
 

@@ -358,16 +358,18 @@ in focus, deferred to the next specification release, or out of scope by design.
 before opening an issue. Everything below assumes you have.
 
 Pull requests fork from and target `integration`, the default branch, documentation
-included. `main` takes promotions only: all of `integration` at once, or one merged pull
-request ahead of the next full promotion. A release is a pull request into `integration`
-that bumps the version, then a full promotion, and the merge to `main` tags it. Merging to
-`main` is what
-republishes the site and every schema `$id` under it, which is why every change goes
-through `integration` first.
+included. Specification work for 0.2 targets `release/0.2` instead, as
+[CONTRIBUTING.md](./CONTRIBUTING.md#development-process) describes, and reaches `main`
+through `integration`. `main` takes promotions only: all of `integration` at once, or one
+merged pull request ahead of the next full promotion. A release is a pull request into
+`integration` that bumps the version, then a full promotion, and the merge to `main` tags
+it. Merging to `main` is what republishes the site and every schema `$id` under it, which
+is why every change goes through `integration` first.
 
 ```mermaid
 flowchart LR
     FORK["Fork"] --> INT["integration<br/>default branch"]
+    R02["release/0.2<br/>0.2 specification work"] --> INT
     REL["release PR<br/>version bump"] --> INT
     INT -->|"promotion PR"| MAIN["main<br/>publishes site + schema URIs + tag"]
 ```

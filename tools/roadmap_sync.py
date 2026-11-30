@@ -570,7 +570,9 @@ def render_health(report: dict, status: str, stamp: str, run_id: str, failed: li
                 shown = f"`{value}`" if value else "unset"
                 lines.append(f"- `{name}` is {shown}" + (" (only `true` turns it on)" if odd else ""))
         elif key == "promotion":
-            day, ahead, number = items
+            # A snapshot written before the fourth field existed has three.
+            day, ahead, number, *rest = items
+            built = bool(rest and rest[0])
             lines.append(f"Promotion pending since {day}.")
             if number:
                 lines.append(f"Promotion pull request #{number} is open. A project lead merges it with a merge commit.")
@@ -584,8 +586,11 @@ def render_health(report: dict, status: str, stamp: str, run_id: str, failed: li
                     f"--title '{PROMOTION_TITLE}' --body '{body}'",
                     "```",
                 ]
-            lines.append("If it conflicts, or the base-branch guard says `main` differs from `integration`, "
-                         "run `uv run python tools/promote_pr.py --full` instead.")
+            # A promote/full-* branch is what --full builds, so repeating the advice would
+            # send the lead to build a second one.
+            if not built:
+                lines.append("If it conflicts, or the base-branch guard says `main` differs from `integration`, "
+                             "run `uv run python tools/promote_pr.py --full` instead.")
         elif key == "bypasses":
             for line in items:
                 if line[0] == "count":
@@ -655,14 +660,18 @@ def _snapshot(gh: GitHub, git, today: date, failed: list[str]) -> dict:
             # A full promotion comes from integration itself or from a promote/full-*
             # branch that tools/promote_pr.py --full builds when the plain merge conflicts.
             pulls = gh.get(f"{base}/pulls?state=open&base=main&per_page=100")
-            numbers = sorted(
-                int(pull["number"]) for pull in pulls
+            # A deleted fork comes back as `"repo": null`, so every level falls back to empty.
+            found = sorted(
+                (int(pull["number"]), str((pull.get("head") or {}).get("ref") or "").startswith("promote/full-"))
+                for pull in pulls
                 if isinstance(pull, dict) and "number" in pull
-                and (pull.get("head") or {}).get("repo", {}).get("full_name", "").casefold() == model.REPO.casefold()
+                and str(((pull.get("head") or {}).get("repo") or {}).get("full_name") or "").casefold()
+                == model.REPO.casefold()
                 and ((pull.get("head") or {}).get("ref") == "integration"
-                     or str((pull.get("head") or {}).get("ref", "")).startswith("promote/full-"))
+                     or str((pull.get("head") or {}).get("ref") or "").startswith("promote/full-"))
             )
-            snapshot["promotion"] = [pending[0], pending[1], numbers[0] if numbers else None]
+            number, built = found[0] if found else (None, False)
+            snapshot["promotion"] = [pending[0], pending[1], number, built]
     except (SyncError, ValueError, TypeError):
         failed.append("promotion")
     try:

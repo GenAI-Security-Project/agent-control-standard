@@ -34,8 +34,11 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          pulls="$(gh pr list --repo "$REPO" --base main --state open --json number,headRefOid \
-            --jq '.[] | [.number, .headRefOid] | @tsv')"
+          # A fork's pull request into main fails the guard whatever main and integration hold,
+          # and its run names the fork as head repository, so it has nothing to re-run.
+          pulls="$(gh pr list --repo "$REPO" --base main --state open --limit 1000 \
+            --json number,headRefOid,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository | not) | [.number, .headRefOid] | @tsv')"
           if [ -z "$pulls" ]; then
             echo "No open pull request into main."
             exit 0
