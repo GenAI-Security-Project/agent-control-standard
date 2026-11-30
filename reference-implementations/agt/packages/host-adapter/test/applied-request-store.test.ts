@@ -7,6 +7,7 @@ import {
   createFileAppliedRequestStore,
   createMemoryAppliedRequestStore,
   InvalidRequestIdError,
+  pinFirstReads,
 } from "../src/applied-request-store.ts";
 
 // Two derived ids and the random ids a retry replaced them with. Real UUIDs,
@@ -140,5 +141,34 @@ describe("clearing a record", () => {
     expect(() => store.clear("../escape")).not.toThrow();
     expect(errors).toHaveLength(1);
     expect(errors[0]).toBeInstanceOf(InvalidRequestIdError);
+  });
+});
+
+describe("pinFirstReads", () => {
+  it("keeps the first read after the record is cleared, so a rebuilt request names the same one", () => {
+    const store = createMemoryAppliedRequestStore();
+    store.set(DERIVED, RETRY);
+    const view = pinFirstReads(store);
+    expect(view.get(DERIVED)).toBe(RETRY);
+    view.clear(DERIVED);
+    expect(store.get(DERIVED)).toBeUndefined();
+    expect(view.get(DERIVED)).toBe(RETRY);
+  });
+
+  it("passes set and clear through to the store", () => {
+    const store = createMemoryAppliedRequestStore();
+    const view = pinFirstReads(store);
+    view.set(DERIVED, RETRY);
+    expect(store.get(DERIVED)).toBe(RETRY);
+    view.clear(DERIVED);
+    expect(store.get(DERIVED)).toBeUndefined();
+  });
+
+  it("pins an absent record too, so a later write by another ask does not change this ask's answer", () => {
+    const store = createMemoryAppliedRequestStore();
+    const view = pinFirstReads(store);
+    expect(view.get(OTHER_DERIVED)).toBeUndefined();
+    store.set(OTHER_DERIVED, RETRY);
+    expect(view.get(OTHER_DERIVED)).toBeUndefined();
   });
 });

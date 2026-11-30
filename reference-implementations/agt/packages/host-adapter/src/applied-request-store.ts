@@ -62,6 +62,33 @@ export type AppliedRequestStore = {
   clear(derivedRequestId: string): void;
 };
 
+/**
+ * A view of a store for one ask: the first read of a call's record is
+ * pinned for the rest of the ask, while `set` and `clear` still reach the
+ * store. `governStep` reads through it, so a request it has to build again
+ * later in the same ask, such as a retry after a refusal, names the same
+ * request as the first build even though the record was cleared before the
+ * first send (issue #351). The clear keeps its place before the send, which
+ * is what orders it against a parallel ask about the same call.
+ */
+export function pinFirstReads(store: AppliedRequestStore): AppliedRequestStore {
+  const pinned = new Map<string, string | undefined>();
+  return {
+    get(derivedRequestId: string): string | undefined {
+      if (!pinned.has(derivedRequestId)) {
+        pinned.set(derivedRequestId, store.get(derivedRequestId));
+      }
+      return pinned.get(derivedRequestId);
+    },
+    set(derivedRequestId: string, appliedRequestId: string): void {
+      store.set(derivedRequestId, appliedRequestId);
+    },
+    clear(derivedRequestId: string): void {
+      store.clear(derivedRequestId);
+    },
+  };
+}
+
 /** Creates a fresh, empty store. */
 export function createMemoryAppliedRequestStore(): AppliedRequestStore {
   const applied = new Map<string, string>();
