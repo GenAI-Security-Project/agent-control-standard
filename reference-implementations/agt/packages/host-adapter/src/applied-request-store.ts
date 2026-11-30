@@ -12,9 +12,9 @@
  * acts on is then the retry's. A result that still named the derived id
  * would resolve against the first ask: a denied first ask and an allowed
  * retry would read as a host that ignored a DENY, and the reverse would hide
- * a denial (issue #351). `hooks.md` says `request_id_ref` names the request
- * whose decision the host applied, so the retry's id has to reach the result
- * gate, which on one host runs in a process that never saw the retry.
+ * a denial (issue #351). `request_id_ref` names the request whose decision
+ * the host applied, the wording PR #738 gives `hooks.md` and the schema for
+ * 0.2, so the retry's id has to reach the result gate, which on one host runs in a process that never saw the retry.
  *
  * Keyed by the derived id, holding the one the host acted on. Only a retried
  * call is recorded: for every other call the applied request IS the derived

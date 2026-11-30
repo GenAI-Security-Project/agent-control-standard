@@ -757,7 +757,7 @@ export async function governStep({
     //
     // Whatever answers the retry -- a decision, or the posture answering its
     // absence -- is what this host acts on, so the retry's id is the one the
-    // result for this call has to name (hooks.md's `request_id_ref`). The
+    // result for this call has to name (`request_id_ref`, PR #738). The
     // result hook runs on its own, so the record goes into the applied
     // request store for it to find; recorded after the retry's answer, so a
     // record always describes a request that was actually sent. Without a
