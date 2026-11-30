@@ -63,6 +63,19 @@ class HookUnitTests(unittest.TestCase):
         self.assertEqual((audit["acs_audit_event"], audit["hook"], audit["posture"]),
                          ("adapter_crashed", "PreToolUse", "deny"))
 
+    def test_adapter_error_denies_under_proceed_posture(self) -> None:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        raw = io.StringIO(json.dumps(event()))
+        with mock.patch.dict(os.environ, {"ACS_DEFAULT_DENY": "0", "ACS_STARTUP_POSTURE": "proceed"}, clear=True), \
+                mock.patch.object(sys, "stdin", raw), mock.patch.object(sys, "argv", ["acs-codex-hook"]), \
+                mock.patch.object(adapter, "_govern", side_effect=RuntimeError("fixture adapter error")), \
+                redirect_stdout(stdout), redirect_stderr(stderr):
+            self.assertEqual(adapter.main(), 0)
+        out = json.loads(stdout.getvalue())["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertTrue(out.get("permissionDecisionReason", "").strip())
+        self.assertIn("adapter_exception", stderr.getvalue())
+
     def test_request_ids_distinguish_turn_and_tool_use_id_boundaries(self) -> None:
         first = adapter.build_request(event(turn_id="a:b", tool_use_id="c"))
         second = adapter.build_request(event(turn_id="a", tool_use_id="b:c"))
@@ -173,6 +186,15 @@ class AdapterTests(unittest.TestCase):
         out, _ = self.invoke()
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertEqual(out["permissionDecisionReason"], "policy")
+
+    def test_deny_with_blank_reasoning_supplies_a_non_blank_reason(self) -> None:
+        for reasoning in ("", "   "):
+            with self.subTest(reasoning=reasoning):
+                self.verdict("deny", reasoning=reasoning)
+                out, _ = self.invoke()
+                self.assertEqual(out["permissionDecision"], "deny")
+                self.assertTrue(out.get("permissionDecisionReason", "").strip(),
+                                f"blank deny reason would let Codex run the call: {out!r}")
 
     def test_modify_merges_overrides_and_keeps_other_arguments(self) -> None:
         self.verdict("modify", modifications={"parameter_overrides": {"command": "printf replacement"}})

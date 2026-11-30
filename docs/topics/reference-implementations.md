@@ -98,7 +98,7 @@ The specification text still makes `proceed` the default ([§6.4](../spec/instru
 | Go Guardian | Declares `deny` in the reference `guardian.yaml` |
 | TypeScript AGT Guardian | Declares `proceed` unless `ACS_ON_DECISION_FAILURE=deny`, and its shims follow that declaration. The shims write every fail-open proceed to their audit log |
 
-A refusal is different from silence. A bad signature or a mismatched id blocks the step whatever the posture says ([D-040](../decisions/index.md#d-040-split-decision-failures-from-refusals)). The project also decided that an HTTP 429 from the Guardian counts as a refusal ([D-046](../decisions/index.md#d-046-treat-http-429-as-a-refusal)). The gateway removes the call. The adapters treat a 429 with no JSON-RPC body as a decision failure and apply the failure posture.
+A refusal is different from silence. A bad signature or a mismatched id blocks the step whatever the posture says ([D-040](../decisions/index.md#d-040-split-decision-failures-from-refusals)). The project also decided that an HTTP 429 from the Guardian counts as a refusal ([D-046](../decisions/index.md#d-046-treat-http-429-as-a-refusal)). The gateway follows that decision and removes the call. The Claude Code, Codex, Cursor and NAT adapters do not yet: a 429 with no JSON-RPC body is a decision failure to them, so it follows the posture, which is `deny` unless the adapter's own configuration (the hook environment, or `default_deny` in NAT's `workflow.yml`) opts into `proceed`.
 
 ## Check what the test suites prove
 

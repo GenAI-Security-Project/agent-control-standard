@@ -83,6 +83,10 @@ def _check_event(event: dict[str, Any]) -> None:
 
 def _response(decision: str, reason: str = "", updated_input: dict | None = None) -> dict[str, Any]:
     hso: dict[str, Any] = {"hookEventName": "PreToolUse", "permissionDecision": decision}
+    if decision == "deny":
+        # Codex trims permissionDecisionReason and treats a blank deny reason as a failed hook,
+        # which lets the tool call run.
+        reason = reason.strip() or "denied by the ACS Guardian (no reasoning given)"
     if reason:
         hso["permissionDecisionReason"] = reason
     if updated_input is not None:
