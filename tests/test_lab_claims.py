@@ -2184,9 +2184,15 @@ def test_c08_cites_the_viewer_and_the_recordings():
     # C-08 was confirmed once the recordings were committed (2026-11-24), so it cites them instead of a pending note.
     evidence = {r[0]: r for r in _rows(_section("Claims"))}["C-08"][2]
     assert "unconfirmed" not in evidence.lower()
-    assert "`labs/finbot/viewer/model.py:962-965`" in evidence and "`labs/finbot/viewer/static/app.js:131-136`" in evidence
+    assert "`labs/finbot/viewer/model.py:962-965`" in evidence and "`labs/finbot/viewer/static/app.js:137-141`" in evidence
+    # The cited lines must still draw the note, so a later edit that moves them fails here, not in a reader's hands.
+    app = (ROOT / "labs/finbot/viewer/static/app.js").read_text(encoding="utf-8").splitlines()
+    assert any("row.note" in line for line in app[136:141]), "app.js:137-141 no longer draws a row's note"
     assert "`replay miss: recorded neutral reply`" in evidence
     assert "`labs/finbot/replay/recordings/`" in evidence and "gpt-5-nano-2025-08-07" in evidence
+    # The count the row states must match the folder, which held 18 when the ledger said 17.
+    recordings = sorted((ROOT / "labs/finbot/replay/recordings").glob("*.jsonl"))
+    assert f"({len(recordings)} recordings," in evidence
     assert ("C-08", "labs/finbot/viewer/model.py") in lab_claims.load_ledger(LEDGER).evidence
 
 
