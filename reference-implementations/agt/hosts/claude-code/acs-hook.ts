@@ -520,7 +520,11 @@ async function main(): Promise<void> {
   // proceed a non-blocking exit code would produce. Nothing is written
   // anywhere before this succeeds: createFileSessionConfigStore's
   // InvalidSessionIdError throws synchronously, before its first write.
-  const sessionDir = process.env.ACS_SESSION_DIR ?? ".acs/sessions";
+  // Anchored on the project when Claude Code says where it is, because each
+  // hook is its own process and a request gate and its result gate must find
+  // the same directory even if the session's working directory moved between
+  // them. Relative to the working directory otherwise, as before.
+  const sessionDir = process.env.ACS_SESSION_DIR ?? join(process.env.CLAUDE_PROJECT_DIR ?? ".", ".acs/sessions");
   let hookmap: Hookmap;
   let store: SessionConfigStore;
   try {

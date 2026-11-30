@@ -77,7 +77,14 @@
  * different wire shape (see render-decision.ts).
  */
 import type { AppliedRequestStore } from "./applied-request-store.ts";
-import { buildEnvelope, modificationDocumentOf, outputsFor, type AcsRequestEnvelope, type Hookmap } from "./build-envelope.ts";
+import {
+  buildEnvelope,
+  hostDerivedRequestId,
+  modificationDocumentOf,
+  outputsFor,
+  type AcsRequestEnvelope,
+  type Hookmap,
+} from "./build-envelope.ts";
 import type { AuditSink } from "./audit-sink.ts";
 import {
   applyFailurePosture,
@@ -745,6 +752,20 @@ export async function governStep({
     // from the envelope it just built.
     const modificationDocument = modificationDocumentOf(envelope);
 
+    // The applied request record for this call (issue #351). A request gate
+    // clears it before it sends anything: a record that survived from an
+    // earlier ask would otherwise outlive a later ask whose own retry failed
+    // to write, or that threw on the way. Clearing first also orders it
+    // against a parallel ask about the same call, since that ask can only
+    // retry, and so write, after this ask's request reached the Guardian. A
+    // result gate has already read the record into `request_id_ref`, so it
+    // consumes it and leaves nothing behind. Only a call the host identified
+    // can have a record, so a random id touches nothing.
+    const derivedRequestId = hostDerivedRequestId(hookEventName, payload, hookmap);
+    if (derivedRequestId !== undefined) {
+      appliedRequests?.clear(derivedRequestId);
+    }
+
     let answer = await guardian.requestDecision(envelope, { timeoutMs });
     // A request id derived from the host's call id (see buildEnvelope's
     // `call_id`) repeats if the host ever asks twice about one call, and a
@@ -764,10 +785,9 @@ export async function governStep({
     // record the result names the derived id, which resolves against the
     // first ask: a DENY there and an allow here would read as a host that
     // ignored the deny, and the reverse would hide one (issue #351). An ask
-    // answered without a retry clears any record an earlier ask about this
-    // call left, since the host now acts on the derived request.
-    const derivedRequestId = envelope.params.request_id;
-    let retried = false;
+    // that is not retried leaves no record, since the host acts on the
+    // derived request, or under `proceed` on the posture's answer to it, the
+    // last request it sent for this call.
     if (
       answer.decisionArrived === false &&
       isReplayDetected(answer.failure) &&
@@ -777,12 +797,10 @@ export async function governStep({
       if (remainingMs > 0) {
         envelope = buildEnvelope(hookEventName, payload, hookmap, { pairWithHostCall: false });
         answer = await guardian.requestDecision(envelope, { timeoutMs: remainingMs });
-        appliedRequests?.set(derivedRequestId, envelope.params.request_id);
-        retried = true;
+        if (derivedRequestId !== undefined) {
+          appliedRequests?.set(derivedRequestId, envelope.params.request_id);
+        }
       }
-    }
-    if (!retried && envelope.params.payload.outputs === undefined) {
-      appliedRequests?.clear(derivedRequestId);
     }
     const elapsedMs = performance.now() - startedAt;
 

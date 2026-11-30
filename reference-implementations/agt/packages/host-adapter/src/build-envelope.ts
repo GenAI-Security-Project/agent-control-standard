@@ -1358,6 +1358,23 @@ function invocationIdOf(event: string, entry: HookmapHookEntry, payload: Record<
  * `hookmap.hooks` throws, and so does an entry naming no single payload shape --
  * there is no default method, no default shape, and no partial envelope.
  */
+/**
+ * The `request_id` a request gate derives from the host's call id, or
+ * undefined when the hookmap names no call id or the payload carries none
+ * (the request then gets a random id). `governStep` uses it to find the
+ * applied request record for the call, and `buildEnvelope` derives the same
+ * value, so the two cannot disagree.
+ */
+export function hostDerivedRequestId(event: string, payload: Record<string, unknown>, hookmap: Hookmap): string | undefined {
+  const entry = hookmap.hooks[event];
+  const rawSessionId = payload.session_id;
+  if (!entry || typeof rawSessionId !== "string" || rawSessionId.length === 0) {
+    return undefined;
+  }
+  const invocationId = invocationIdOf(event, entry, payload);
+  return invocationId === undefined ? undefined : toInvocationRequestId(toSessionUuid(rawSessionId), invocationId);
+}
+
 export function buildEnvelope(
   event: string,
   payload: Record<string, unknown>,

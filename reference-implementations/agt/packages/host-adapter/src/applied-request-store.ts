@@ -14,16 +14,17 @@
  * retry would read as a host that ignored a DENY, and the reverse would hide
  * a denial (issue #351). `request_id_ref` names the request whose decision
  * the host applied, the wording PR #738 gives `hooks.md` and the schema for
- * 0.2, so the retry's id has to reach the result gate, which on one host runs in a process that never saw the retry.
+ * 0.2. The v0.1.0 text says "the originating toolCallRequest", which leaves
+ * a retried call open. So the retry's id has to reach the result gate, which on one host runs in a process that never saw the retry.
  *
  * Keyed by the derived id, holding the one the host acted on. Only a retried
  * call is recorded: for every other call the applied request IS the derived
  * one, so an absent record means "the derived id is right" and the result
  * gate falls back to it. That keeps the common path free of writes and
- * leaves nothing behind for a call that was asked about once. A later ask
- * about the same call that is answered without a retry clears the record,
- * because the host now acts on the derived request, and a record left in
- * place would send its result to the earlier retry's decision.
+ * leaves nothing behind for a call that was asked about once. `governStep`
+ * clears a call's record before each ask about it, so a record left by an
+ * earlier retry can never send a later result to that retry's decision, and
+ * the result gate clears the record once it has named the retry.
  *
  * Two implementations behind one interface, for the reason the session
  * config store has two: the OpenCode plugin is one object for the whole

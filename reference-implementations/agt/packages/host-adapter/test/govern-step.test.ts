@@ -1307,9 +1307,9 @@ describe("governStep: a request id derived from the host's call id", () => {
     const { guardian, sent } = scripted([REPLAY, ALLOW]);
 
     await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+    expect(store.get(sent[0]!)).toBe(sent[1]!);
     const result = await governResult(store);
 
-    expect(store.get(sent[0]!)).toBe(sent[1]!);
     expect(result.params.payload.request_id_ref).toBe(sent[1]!);
     expect(result.params.payload.request_id_ref).not.toBe(sent[0]!);
   });
@@ -1339,6 +1339,53 @@ describe("governStep: a request id derived from the host's call id", () => {
     expect(second.sent).toEqual([first.sent[0]!]);
     expect(store.get(first.sent[0]!)).toBeUndefined();
     expect(result.params.payload.request_id_ref).toBe(first.sent[0]!);
+  });
+
+  it("leaves no stale record when a later retry fails to write its own", async () => {
+    // A record that survived would send the result to the first retry's decision.
+    const { sink } = recordingSink();
+    const inner = createMemoryAppliedRequestStore();
+    let writes = 0;
+    const store: AppliedRequestStore = {
+      get: (id) => inner.get(id),
+      clear: (id) => inner.clear(id),
+      set: (id, applied) => {
+        writes += 1;
+        if (writes === 1) inner.set(id, applied);
+      },
+    };
+    const first = scripted([REPLAY, ALLOW]);
+    await govern(first.guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+    const second = scripted([REPLAY, ALLOW]);
+    await govern(second.guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+
+    expect(writes).toBe(2);
+    expect(store.get(first.sent[0]!)).toBeUndefined();
+  });
+
+  it("consumes the record at the result gate, so nothing is left behind", async () => {
+    const { sink } = recordingSink();
+    const store = createMemoryAppliedRequestStore();
+    const { guardian, sent } = scripted([REPLAY, ALLOW]);
+    await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+
+    const result = await governResult(store);
+
+    expect(result.params.payload.request_id_ref).toBe(sent[1]!);
+    expect(store.get(sent[0]!)).toBeUndefined();
+  });
+
+  it("never touches the store for a request with a random id", async () => {
+    const { sink } = recordingSink();
+    const touched: string[] = [];
+    const store: AppliedRequestStore = {
+      get: (id) => (touched.push(`get ${id}`), undefined),
+      set: (id) => void touched.push(`set ${id}`),
+      clear: (id) => void touched.push(`clear ${id}`),
+    };
+    await govern(scripted([ALLOW]).guardian, sink, undefined, { appliedRequests: store });
+
+    expect(touched).toEqual([]);
   });
 
   it("records nothing when the first ask is decided, so the result names the derived id", async () => {
