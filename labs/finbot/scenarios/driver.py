@@ -638,12 +638,17 @@ class Run:
         sent = self.logs.lines_from(self.logs.inputs_path, self.capture_inputs_start)
         return max(0, sent - self.logs.lines_from(self.capture_path))
 
-    def wait_ended(self, start: int) -> list[str]:
-        """Waits for sessionEnd on every session negotiated since start. Returns the ones still open at the bound."""
+    def wait_ended(self, start: int, late_since: int | None = None) -> list[str]:
+        """Waits for sessionEnd on every session negotiated since start. Returns the ones still open at the bound.
+        With late_since, an audit offset taken before an epoch bump, it also returns at once, with the open sessions,
+        when a session negotiated after that bump, since no bump after it has run to end it."""
         deadline = time.monotonic() + self.settings.end_wait_s
         while True:
-            open_ids = _awaiting_end(self.logs.audit_since(start))
+            events = self.logs.audit_since(start)
+            open_ids = _awaiting_end(events)
             if not open_ids or time.monotonic() >= deadline:
+                return sorted(open_ids)
+            if late_since is not None and _opened_after_bump(self.logs.audit_since(late_since)):
                 return sorted(open_ids)
             time.sleep(self.settings.poll_s)
 
@@ -1005,7 +1010,9 @@ class Run:
             for extra in range(SETUP_EXTRA_BUMPS + 1):
                 offset, _ = self.logs.offsets()
                 epoch_before = self._bump_to_end_sessions(a0, epoch_before)
-                self.wait_ended(a0)
+                # Stops on the first late session instead of sitting out end_wait_s: no later bump ends it, so the
+                # wait could only run to its bound.
+                self.wait_ended(a0, late_since=offset)
                 if not _opened_after_bump(self.logs.audit_since(offset)):
                     break
                 if extra == SETUP_EXTRA_BUMPS:

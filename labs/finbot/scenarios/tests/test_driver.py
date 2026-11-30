@@ -964,6 +964,36 @@ def test_a_session_opened_after_the_setup_bump_gets_one_more_bump(harness, capsy
     assert record["sessions_unended"] == []
 
 
+def test_a_late_session_cuts_the_end_wait_short(harness, capsys, monkeypatch):
+    """The late session is never ended by the bump that came before it, so waiting out end_wait_s for it is the
+    stall. The driver sees it on a poll and starts the extra cycle at once."""
+    import time
+    waits: list[float] = []
+    real = driver.Run.wait_ended
+
+    def timed(self, start, **kw):
+        t0 = time.monotonic()
+        try:
+            return real(self, start, **kw)
+        finally:
+            waits.append(time.monotonic() - t0)
+
+    monkeypatch.setattr(driver.Run, "wait_ended", timed)
+    harness.lab.late_sessions_after_bumps = 1
+    code, lines = harness.run(capsys, "s3", end_wait_s=20.0)
+    assert code == 0, lines
+    assert harness.lab.epoch_calls == 4
+    # the setup bump's wait stopped on the late session, far inside the 20 s bound
+    assert max(waits) < 5.0, waits
+
+
+def test_sessions_open_before_the_bump_still_get_the_whole_end_wait(harness, capsys):
+    """A session that was open before the bump and never ends is no late session: the bound applies, not a cycle."""
+    harness.lab.never_end_sessions = True
+    code, lines = harness.run(capsys, "s3", end_wait_s=0.6)
+    assert not any("after the setup bump" in line for line in lines)
+
+
 def test_no_session_after_the_setup_bump_means_no_extra_bump(harness, capsys):
     code, lines = harness.run(capsys, "s3", end_wait_s=0.5)
     assert code == 0, lines

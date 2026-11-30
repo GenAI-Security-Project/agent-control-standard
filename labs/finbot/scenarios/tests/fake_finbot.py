@@ -138,6 +138,8 @@ class FakeLab:
     # the orchestrator does when a frozen FinBot read as quiet and the setup bump landed mid-workflow (2026-11-29 m5).
     # No later bump ends that session until the driver bumps again.
     late_sessions_after_bumps: int = 0
+    # A gateway that never sends sessionEnd for the sessions a bump drops, so they stay open past the end wait.
+    never_end_sessions: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     # -- the gateway's logs, written by the gateway's own code ---------------------------------------------------
@@ -193,7 +195,7 @@ class FakeLab:
         def end() -> None:
             # The gateway sends sessionEnd after the bump answers, so the lines land a moment later (app.py:295-301).
             time.sleep(0.05)
-            for session_id in dropped:
+            for session_id in ([] if self.never_end_sessions else dropped):
                 self.transcript(session_id, "steps/sessionEnd")
                 self.audit("session_ended", session_id=session_id, reason="cancelled", cause=None,
                            request_id=str(uuid.uuid4()))
