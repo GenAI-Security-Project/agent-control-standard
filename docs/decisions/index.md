@@ -140,11 +140,13 @@ A pull request gets reviewed when it references an issue carrying `status:accept
 
 A step ends one of three ways. A verified decision is honored. A step with no usable answer follows `on_decision_failure`: the Guardian is silent past the timeout, the connection or TLS handshake fails, an HTTP `408`, `429` or `5xx` arrives with no JSON-RPC body, or the Guardian answers with a signed `-32603`. A refusal or an integrity failure blocks the step whatever the posture: any other HTTP `4xx`, any unsigned error, any other signed error, a bad signature, an unknown `key_id`, a mismatched id, or a response that fails `response-envelope.json`, an `allow` included.
 
+This summary was corrected on 2026-11-29 to match [its source](https://github.com/GenAI-Security-Project/agent-control-standard/issues/32#issuecomment-6639119175). The first version let any HTTP error with no JSON-RPC body follow the posture and left out the schema rule.
+
 **Source:** [Issue #32](https://github.com/GenAI-Security-Project/agent-control-standard/issues/32), building on [issue #308](https://github.com/GenAI-Security-Project/agent-control-standard/issues/308).
 
 ### D-039: Sign every request and response
 
-**Date:** 2026-11-04 · **Decided by:** Spec lead · **Status:** decided, spec change pending. Partly superseded by D-055.
+**Date:** 2026-11-04 · **Decided by:** Spec lead · **Status:** decided. Signed errors are in release 0.2.0, and the ServerHello signature is a spec change pending. Partly superseded by D-055.
 
 Every request and every response is signed, errors and the ServerHello included. The one exception besides `system/ping` is the `SIGNATURE_INVALID` error for an unknown `key_id`, and the Observed Agent blocks it like any unsigned error. A ServerHello signature matters more under a default deny, because a rewritten ServerHello declaring `proceed` is the remaining way to fail open.
 

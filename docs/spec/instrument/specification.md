@@ -9,7 +9,7 @@ A deployment that implements **ACS-Core** (this section's mandatory baseline) is
 !!! note "Decided, not yet in this text"
     This page is the normative text of specification v0.1.0. The project has settled two changes that this text does not carry yet:
 
-    - The ServerHello is signed too ([D-039](../../decisions/index.md#d-039-sign-every-request-and-response)). Errors are signed already (§17.1).
+    - The ServerHello is signed, as errors are in §17.1 ([D-039](../../decisions/index.md#d-039-sign-every-request-and-response)).
     - Shared-secret signing serves one trust domain, and public-key signing serves agents that cross trust domains ([D-047](../../decisions/index.md#d-047-use-symmetric-keys-inside-a-trust-domain-and-asymmetric-keys-across-trust-domains)).
 
     Notes headed "In release 0.1.5" say what the reference implementations do today. [What runs in release 0.1.5](./README.md#what-runs-in-release-015) lists them.
@@ -225,11 +225,11 @@ A step ends in one of three ways:
     - a response whose JSON-RPC `id` or `result.request_id` does not match the request;
     - a response that fails `response-envelope.json`, an `allow` included.
 
-A §17.1 recovery is a new request with a new `request_id`, judged on its own. Until a request gets a verified decision, a refused step stays blocked and a failed step follows the posture.
+A §17.1 recovery is a new request with a new `request_id`, judged on its own, and it runs within the time left of the step's negotiated timeout. A recovery that gets a verified decision in that time settles the step. Otherwise a refused step stays blocked, and a failed step follows the posture.
 
 **Failure posture.** The posture is `deny` (fail-closed) unless the Observed Agent's own deployment configuration opts into `proceed` (fail-open). The Guardian's `on_decision_failure` (§4) can only make it stricter: `deny` overrides the agent's opt-in, and `proceed` or an absent field leaves the agent's setting in force. A Guardian serves many agents and is the party a denial of service targets, so the agent's own deployment decides whether disrupting the Guardian may let actions through. The negotiated timeout bounds every failure mode, and an unambiguous failure, such as a refused connection, MAY resolve immediately rather than waiting out the clock.
 
-**A late answer.** A decision that arrives after the negotiated timeout changes nothing: the step MUST settle when the timeout elapses, under the posture, and the Observed Agent MUST keep that outcome and discard the late answer, for that request and for any other. Under `proceed`, the action runs even when a `DENY` arrives after the timeout but before the action has started, so no race between the answer and the action decides the outcome. The Guardian still records its late decision with the step's `request_id` ([Trace Events](../trace/events.md)), which joins it to the Observed Agent's decision-failure record. The negotiated timeout SHOULD be shorter than the host framework's own hook timeout, so that the Observed Agent, not the host, settles the step and writes that record.
+**A late answer.** A decision that arrives after the negotiated timeout changes nothing: the step MUST settle when the timeout elapses, blocked if it was refused and under the posture otherwise, and the Observed Agent MUST keep that outcome and discard the late answer, for that request and for any other. Under `proceed`, the action runs even when a `DENY` arrives after the timeout but before the action has started, so no race between the answer and the action decides the outcome. The Guardian still records its late decision with the step's `request_id` ([Trace Events](../trace/events.md)), which joins it to the Observed Agent's decision-failure record. The negotiated timeout SHOULD be shorter than the host framework's own hook timeout, so that the Observed Agent, not the host, settles the step and writes that record.
 
 **A broken hook.** The posture governs what the Observed Agent does when the Guardian gives no usable answer. A hook that fails before it can act (it cannot start, crashes, times out, or prints output the host cannot read) leaves the outcome to the host framework, and most hosts then let the action run, including when an agent broke the hook on purpose by editing the project. A deployment SHOULD configure every hook that gates an action so that the host blocks the action when the hook fails, where the host offers that setting: for example `"onFailure": "block"` in Claude Code and `"failClosed": true` in Cursor.
 
@@ -243,7 +243,9 @@ Under `deny` the record shows why the step was blocked, and under `proceed` it m
     The reference implementations in release 0.1.5 predate parts of this section:
 
     - The adapters deny a step that gets no usable decision unless the adapter's own configuration opts into `proceed`: `ACS_DEFAULT_DENY=0` in the hook environment for Claude Code and Cursor, or `default_deny: false` in NAT's `workflow.yml`. A ServerHello that declares `deny` overrides that opt-in, so the Guardian can only tighten the posture.
-    - The adapters treat an HTTP 429 with no JSON-RPC body as a decision failure, so it follows the posture. The gateway denies it.
+    - The adapters treat four of the refusals above as decision failures, so these follow the posture: an HTTP `4xx` with no JSON-RPC body other than `400`, `408` and `413`, such as `401`, `403` or `429`; a signed error outside the six codes in `acs.core.GUARDIAN_REFUSAL_CODES`, such as `-32007`; a body that is not a JSON-RPC 2.0 answer; and a signed `allow` that fails `response-envelope.json`. Under the default `deny` these block too.
+    - The adapters judge an answer that carries a JSON-RPC body by that body under any HTTP status, so they carry out a signed decision that arrives under an HTTP `4xx`.
+    - The Go host adapter behind the Codex and OpenCode example hooks takes the posture the ServerHello declares, so it follows a Guardian's `proceed`. It treats any HTTP status other than `200` as a decision failure.
     - The gateway in enforce mode always denies, and no ServerHello can loosen it.
     - The example Guardian and the Go Guardian declare `on_decision_failure: deny` by default.
     - The TypeScript Guardian (AGT) declares `proceed`.

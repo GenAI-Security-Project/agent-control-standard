@@ -44,6 +44,8 @@ def test_a_decision_failure_follows_the_posture_and_a_refusal_never_does():
     assert "which covers every §17.1 code and any code added later" in honoring
     assert "fails `response-envelope.json`, an `allow` included" in honoring
     assert "The Observed Agent MUST block the step whatever the posture." in honoring
+    assert "it runs within the time left of the step's negotiated timeout" in honoring, "a recovery has no time bound"
+    assert "Otherwise a refused step stays blocked" in honoring, "a recovery that times out could release a refused step"
 
 
 def test_only_the_agents_own_configuration_opts_into_proceed():
@@ -64,9 +66,9 @@ def test_a_handshake_with_no_usable_answer_refuses_the_session_by_default():
 
 def test_no_page_still_says_the_default_is_proceed():
     stale = re.compile(r"default(?:s|ing)? (?:to |is )?`proceed`|`proceed` by default|'proceed' \(default\)|\"default\": \"proceed\""
-                       r"|defaults \([^)]*: proceed|time(?:s|d)? out to `?allow|`proceed`, the specification's default|not yet in the spec text|still names `proceed`")
+                       r"|defaults \([^)]*: proceed|time(?:s|d)? out to `?allow|`proceed`, the specification's default|not yet in the spec text|still names `proceed`|fail-open with audit")
     pages = [*(ROOT / "docs" / "spec").rglob("*.md"), ROOT / "docs" / "topics" / "faq.md",
-             ROOT / "docs" / "topics" / "reference-implementations.md", *(page for page in (ROOT / "adapters").rglob("*.md")
+             ROOT / "docs" / "topics" / "reference-implementations.md", *(ROOT / "docs" / "identity").rglob("*.md"), *(page for page in (ROOT / "adapters").rglob("*.md")
                if not any(part.startswith(".") or part == "node_modules" for part in page.relative_to(ROOT).parts)),
              *SPEC.rglob("*.json")]
     found = [f"{page.relative_to(ROOT)}: {match.group(0)}"
@@ -137,6 +139,9 @@ def test_trace_records_the_posture_the_agent_applied():
     assert "the posture the Observed Agent applied" in values
     assert "A refusal is always fail_closed" in values
     assert "fail_open for on_decision_failure proceed" not in values, "the Guardian's proceed no longer sets the posture"
+    record = "MUST record every decision failure and every refusal, under either posture"
+    assert record in mapping["properties"]["decision_failure_event"]["description"]
+    assert record in (ROOT / "docs" / "spec" / "trace" / "events.md").read_text(encoding="utf-8")
 
 
 def test_a_guardian_reports_only_the_posture_it_can_know():
@@ -161,6 +166,7 @@ def test_a_decision_that_arrives_after_the_timeout_changes_nothing():
     honoring = _section("### 6.4 Honoring decisions (normative)", "### 6.5")
     assert "A decision that arrives after the negotiated timeout changes nothing" in honoring
     assert "MUST keep that outcome and discard the late answer, for that request and for any other" in honoring
+    assert "settle when the timeout elapses, blocked if it was refused and under the posture otherwise" in honoring
     assert "Under `proceed`, the action runs even when a `DENY` arrives after the timeout but before the action has started" in honoring
     assert "SHOULD be shorter than the host framework's own hook timeout" in honoring
     conformance = (ROOT / "docs" / "spec" / "conformance.md").read_text(encoding="utf-8")
