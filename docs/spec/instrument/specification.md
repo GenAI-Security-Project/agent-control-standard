@@ -7,7 +7,9 @@ The Instrument pillar covers real-time interception, evaluation, and enforcement
 A deployment that implements **ACS-Core** (this section's mandatory baseline) is v0.1.0-conformant. Additional capabilities (Trace event emission, AgBOM serialization, field-level provenance, cryptographic signatures, strengthened audit chains) are organized as **conformance profiles** (see [Conformance](../conformance.md)).
 
 !!! note "Decided, not yet in this text"
-    This page is the normative text of specification v0.1.0. The project has settled one change that this text does not carry yet: the ServerHello is signed too ([D-039](../../decisions/index.md#d-039-sign-every-request-and-response)). Errors are signed already (§17.1).
+    This page is the normative text of specification v0.1.0. The project has settled two changes that this text does not carry yet:
+
+    - The ServerHello is signed too ([D-039](../../decisions/index.md#d-039-sign-every-request-and-response)). Errors are signed already (§17.1).
     - Shared-secret signing serves one trust domain, and public-key signing serves agents that cross trust domains ([D-047](../../decisions/index.md#d-047-use-symmetric-keys-inside-a-trust-domain-and-asymmetric-keys-across-trust-domains)).
 
     Notes headed "In release 0.1.5" say what the reference implementations do today. [What runs in release 0.1.5](./README.md#what-runs-in-release-015) lists them.
@@ -365,7 +367,7 @@ ASK approvers MAY be human, agent, or service. `ask_details.approver = { type, i
 
 Single-hop only in v0.1. Approvers MUST NOT return ASK. Quorum and recursive ASK deferred to v0.2.
 
-An ASK whose `timeout_seconds` elapse with no approval resolves as `DENY`: the Observed Agent never proceeds on an ASK on its own. A Guardian that cannot be reached while an ASK is pending leaves the step blocked whatever the failure posture (§6.4), because the Guardian has already answered.
+An ASK whose `timeout_seconds` elapse with no approval resolves as `DENY`: the Observed Agent never proceeds on an ASK on its own. A Guardian that cannot be reached while an ASK is pending leaves the step blocked whatever the failure posture (§6.4), because the Guardian has already answered. Its `timeout_seconds` still apply: when they elapse, the Observed Agent resolves the step as `DENY` and records it as an audit event with its cause, as §6.4 requires for a decision failure.
 
 ### 9.1 Intent extension via ASK (normative)
 

@@ -26,7 +26,7 @@ The Guardian signs every error it has a key for. It has none for a `key_id` it c
 
 **Date:** 2026-11-29 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0
 
-A Guardian that cannot be reached while an ASK is pending leaves the step blocked, whatever the failure posture. The Guardian has already answered that the step needs an approver. Treating the outage as a decision failure would let a deployment that opted into `proceed` run the step with no approval. This supersedes the last sentence of [D-043](#d-043-treat-ask-as-a-soft-deny), which made the outage an ordinary decision failure.
+A Guardian that cannot be reached while an ASK is pending leaves the step blocked, whatever the failure posture. The Guardian has already answered that the step needs an approver. Treating the outage as a decision failure would let a deployment that opted into `proceed` run the step with no approval. The ASK's `timeout_seconds` still apply: when they elapse, the Observed Agent resolves the step as deny and records it with its cause, as it records a decision failure. This supersedes the last sentence of [D-043](#d-043-treat-ask-as-a-soft-deny), which made the outage an ordinary decision failure.
 
 **Source:** [PR #603](https://github.com/GenAI-Security-Project/agent-control-standard/pull/603).
 

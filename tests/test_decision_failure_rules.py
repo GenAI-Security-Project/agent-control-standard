@@ -64,9 +64,11 @@ def test_a_handshake_with_no_usable_answer_refuses_the_session_by_default():
 
 def test_no_page_still_says_the_default_is_proceed():
     stale = re.compile(r"default(?:s|ing)? (?:to |is )?`proceed`|`proceed` by default|'proceed' \(default\)|\"default\": \"proceed\""
-                       r"|defaults \([^)]*: proceed|time(?:s|d)? out to `?allow|`proceed`, the specification's default")
+                       r"|defaults \([^)]*: proceed|time(?:s|d)? out to `?allow|`proceed`, the specification's default|not yet in the spec text|still names `proceed`")
     pages = [*(ROOT / "docs" / "spec").rglob("*.md"), ROOT / "docs" / "topics" / "faq.md",
-             ROOT / "docs" / "topics" / "reference-implementations.md", *SPEC.rglob("*.json")]
+             ROOT / "docs" / "topics" / "reference-implementations.md", *(page for page in (ROOT / "adapters").rglob("*.md")
+               if not any(part.startswith(".") or part == "node_modules" for part in page.relative_to(ROOT).parts)),
+             *SPEC.rglob("*.json")]
     found = [f"{page.relative_to(ROOT)}: {match.group(0)}"
              for page in pages for match in stale.finditer(page.read_text(encoding="utf-8"))]
     assert not found, "\n".join(found)
@@ -101,6 +103,7 @@ def test_an_ask_never_times_out_into_an_allow():
     approver = _section("## 9. Approver Model", "## 10.")
     assert "resolves as `DENY`: the Observed Agent never proceeds on an ASK on its own" in approver
     assert "leaves the step blocked whatever the failure posture" in approver, "an outage must not release a pending ASK"
+    assert "Its `timeout_seconds` still apply: when they elapse, the Observed Agent resolves the step as `DENY`" in approver
 
 
 def test_every_registry_error_is_a_refusal_and_only_a_signed_internal_error_follows_the_posture():

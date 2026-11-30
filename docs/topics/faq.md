@@ -232,8 +232,8 @@ The default is fail-closed with mandatory audit: if the Guardian times out or th
 ┌──────────────────┐  ┌──────────────────────────────┐  ┌──────────────────────┐
 │  Apply decision  │  │  Decision failure            │  │  Blocked             │
 │                  │  │                              │  │  + audit event       │
-│  allow / deny /  │  │  deny (decided default,      │  │                      │
-│  modify / ask /  │  │  not yet in the spec text)   │  │  whatever the        │
+│  allow / deny /  │  │  deny (the default, §6.4)    │  │                      │
+│  modify / ask /  │  │                              │  │  whatever the        │
 │  defer           │  │                              │  │  posture says        │
 │                  │  │  proceed only when the       │  │                      │
 │                  │  │  agent's own config says so  │  │                      │
