@@ -10,8 +10,8 @@ history, because that result is what publishes:
   `main`'s whole tree must equal `integration`'s. That also catches a change reverted on
   `integration` after it reached `main` some other way, because the merge would keep it.
 - A single pull request promotion, from a `promote/*` branch. Every path the merge
-  changes must equal `integration`, and release files are refused, because a release goes
-  through a full promotion.
+  changes must equal `integration`. Release files, `.gitattributes`, `.gitmodules` and
+  `.lfsconfig` are refused, because they go through a full promotion.
 
 A release is a pull request into `integration` that bumps the version, then a full
 promotion, so no `release/*` branch targets `main`.
@@ -32,7 +32,8 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 
 PUBLISHING_BRANCH = "main"
 
@@ -43,6 +44,11 @@ SINGLE_PREFIX = "promote/"
 # A release bumps these together, and tag-release.yml tags main when version.txt changes.
 # Promoting them alone would tag a main that lacks the release's other work.
 RELEASE_FILES = frozenset({"version.txt", "pyproject.toml", "uv.lock"})
+# Checking one of these out runs filters, submodule logic, or LFS configuration on the
+# lead's machine, so they go through a full promotion. tools/promote_pr.py refuses the
+# same files, and this check holds a branch built without that tool to the same rule. A
+# .gitattributes counts at any depth.
+CHECKOUT_SENSITIVE = frozenset({".gitmodules", ".lfsconfig"})
 
 GitRunner = Callable[[list[str]], tuple[int, bytes]]
 
@@ -82,6 +88,7 @@ class Verdict:
     conflicted: bool
     differing: list[str]
     release_files: list[str]
+    checkout_files: list[str] = field(default_factory=list)
 
 
 def check(kind: str, main: str, head: str, integration: str, run: GitRunner) -> Verdict:
@@ -108,7 +115,9 @@ def check(kind: str, main: str, head: str, integration: str, run: GitRunner) -> 
     if code != 0:
         raise RuntimeError("git diff against main failed")
     changed = set(_nul_paths(out))
-    return Verdict(False, sorted(changed & against_integration), sorted(changed & RELEASE_FILES))
+    checkout_files = sorted(p for p in changed
+                            if p in CHECKOUT_SENSITIVE or PurePosixPath(p).name == ".gitattributes")
+    return Verdict(False, sorted(changed & against_integration), sorted(changed & RELEASE_FILES), checkout_files)
 
 
 RETARGET = (
@@ -154,6 +163,12 @@ def decide(
         return 1, (
             "A single pull request promotion may not change release files, because a release "
             f"goes through a full promotion:\n{listing(result.release_files)}"
+        )
+    if result.checkout_files:
+        return 1, (
+            "A single pull request promotion may not change files that alter how a checkout "
+            "behaves, because they go through a full promotion "
+            f"(`uv run python tools/promote_pr.py --full`):\n{listing(result.checkout_files)}"
         )
     if result.differing:
         if kind == "full":

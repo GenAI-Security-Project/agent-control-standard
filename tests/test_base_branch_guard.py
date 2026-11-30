@@ -15,6 +15,8 @@ import pytest
 # Matches the import style the other tools tests use, in test_publish_schemas.py:12.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
+import base_branch_guard  # noqa: E402
+import promote_pr  # noqa: E402
 from base_branch_guard import (  # noqa: E402
     PUBLISHING_BRANCH,
     Verdict,
@@ -178,6 +180,24 @@ def test_a_single_promotion_may_not_carry_release_files(repo):
     git(repo, "checkout", "-q", "main")
     head = promote_branch(repo, {"version.txt": "0.1.5\n"})
     assert verdict(repo, "single", head).release_files == ["version.txt"]
+
+
+@pytest.mark.parametrize("path", [".gitattributes", "docs/.gitattributes", ".gitmodules", ".lfsconfig"])
+def test_a_single_promotion_may_not_carry_checkout_files(repo, path):
+    """These change how a checkout behaves on the lead's machine, so they go through a full
+    promotion. The CLI refuses them, and the required check must refuse a hand-built branch too."""
+    git(repo, "checkout", "-q", "integration")
+    write(repo, {path: "* text=auto\n"}, "checkout file")
+    git(repo, "checkout", "-q", "main")
+    head = promote_branch(repo, {path: "* text=auto\n"})
+    result = verdict(repo, "single", head)
+    assert result.checkout_files == [path]
+    status, message = base_branch_guard.decide("main", head, "o/r", "o/r", lambda kind: result)
+    assert status == 1 and path in message and "full promotion" in message
+
+
+def test_the_guard_and_the_cli_refuse_the_same_checkout_files():
+    assert base_branch_guard.CHECKOUT_SENSITIVE == promote_pr.CHECKOUT_SENSITIVE
 
 
 def test_a_promotion_behind_main_is_judged_on_the_merge_result(repo):
