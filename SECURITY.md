@@ -1,12 +1,12 @@
 # Security Policy
 
-ACS is a specification. Most of what lives here is prose and JSON Schema, so the security surface is narrower than a typical software project. Report anything you find anyway. A flaw in the specification propagates into every implementation that follows it.
+ACS is a specification, and this repository also ships code people install and run: hook adapters, three Guardians, and a gateway that sits between an agent and its model. Report anything you find. A flaw in the specification propagates into every implementation that follows it, and a flaw in the code reaches every developer who wires it into an agent.
 
 ## Report a vulnerability
 
 **Do not open a public issue.**
 
-Use GitHub's [private vulnerability reporting](https://github.com/GenAI-Security-Project/agent-control-standard/security/advisories/new). Reports land with the maintainers and stay private until we publish an advisory together.
+Use GitHub's [private vulnerability reporting](https://github.com/GenAI-Security-Project/agent-control-standard/security/advisories/new). Reports land with the maintainers and stay private until a fix ships.
 
 Include what you have:
 
@@ -25,47 +25,45 @@ Rock Lambros ([rock.lambros@owasp.org](mailto:rock.lambros@owasp.org)) is the pr
 
 | In scope | Out of scope |
 | --- | --- |
-| Flaws in the ACS specification that lead implementers into insecure designs | The marketing site at agentcontrolstandard.org, which is built and deployed from a separate repository |
+| Flaws in the ACS specification that lead implementers into insecure designs | Any website other than owaspacs.org |
 | Errors in the JSON Schemas under `specification/` | Findings against third-party agent frameworks that happen to implement ACS |
 | The build and publish tooling in `tools/` and the GitHub Actions workflows in `.github/workflows/` | Automated scanner output with no demonstrated impact |
 | Hook or event definitions that leak sensitive data by design | Missing security headers on sites we do not operate |
 | Supply-chain issues in this repository's dependencies | Social engineering of maintainers or contributors |
-| The published site at genai-security-project.github.io/agent-control-standard, including the landing page, the documentation, and the schema endpoints | Missing security response headers on the Pages site, which GitHub Pages does not allow us to set |
-| The reference implementation under `reference-implementations/`, which is runnable code people install and wire into a live development environment | Gaps the reference implementation documents about itself, which are tracked as issues rather than handled as reports |
+| The published site at owaspacs.org, including the landing page, the documentation, and the schema endpoints | Missing security response headers on the Pages site, which GitHub Pages does not allow us to set |
+| The code under `adapters/` and `reference-implementations/`: the hook adapters, the example Guardian, the gateway, `acs-verify`, and the TypeScript and Go Guardians, all runnable code people install and wire into a live development environment | Gaps an implementation documents about itself, which are tracked as issues rather than handled as reports |
 
-A specification flaw counts. If a hook definition forces implementers to log secrets, or an event schema makes an authorization bypass easy to write, that is a finding even though no code here executes.
+Specification flaws are welcome here too. If a hook definition forces implementers to log secrets, or an event schema makes an authorization bypass easy to write, please tell us, even though no code here executes.
 
-Code here does now execute. The reference implementation under `reference-implementations/`
-runs a Guardian process and installs hooks into a coding agent, so a report against it is
-in scope on the same terms as everything else above. Read that tree's own README first. It
-states plainly which ACS-Core requirements it does not yet meet, including request signing
-and replay protection, and a report that restates a documented gap is better filed as an
-issue where the discussion is public.
+Code here does execute. The adapters under `adapters/` install hooks into a coding agent,
+the gateway there listens on the network and can hold a model API key, and the Guardians
+under `adapters/` and `reference-implementations/` run as their own processes. A report
+against any of them is in scope on the same terms as everything else above. Read the
+documents that state each one's limits first. `adapters/SECURITY.md` is the threat model for
+everything under `adapters/`. `reference-implementations/README.md` lists the expectations
+each Guardian does not meet yet, among them that the TypeScript Guardian under
+`reference-implementations/agt/` neither signs nor rejects replayed requests. A report that
+restates a documented gap is better filed as an issue where the discussion is public.
 
-## Response commitments
+## Response times
 
-| Stage | Target |
-| --- | --- |
-| Acknowledge your report | 3 business days |
-| Initial triage and severity assessment | 10 business days |
-| Fix or documented mitigation for high and critical findings | 90 days from triage |
-| Public advisory | Coordinated with you, at or before day 90 |
+We try to acknowledge reports within about a week, and we work with you on timing from there. We will publish response SLAs with version 1.0.
 
-We use [CVSS v3.1](https://www.first.org/cvss/calculator/3.1) for severity. Specification flaws get scored against a reference implementation, since the specification itself has no runtime.
+We use [CVSS v3.1](https://www.first.org/cvss/calculator/3.1) for severity.
 
 ## Coordinated disclosure
 
-We publish an advisory once a fix ships, or at 90 days from triage, whichever comes first. If a fix needs longer, we tell you why and agree a new date rather than letting the clock run out quietly.
+We fix reports in a public pull request, and we agree the timing with you first. Starting at version 1.0, we publish an advisory when a finding needs one. If a fix takes longer than expected, we tell you why.
 
-Tell us how you want to be credited, including if you prefer not to be. We credit reporters in the advisory by default.
+Tell us if you want credit and how. If you say nothing, we leave your name out.
 
-If you believe a finding is being actively exploited, say so in the report. That moves it to the front of the queue and shortens every window above.
+If you believe a finding is being actively exploited, say so in the report. That moves it to the front of the queue.
 
 ## Safe harbor
 
 We will not pursue or support legal action against research conducted under this policy, provided you:
 
-- Report through the private channel above and give us a chance to fix the issue before disclosing it
+- Report through the private channel above and give us a reasonable chance to fix the issue before disclosing it. If we stop replying, you have given us that chance.
 - Avoid privacy violations, data destruction, and interruption of any service
 - Access only the minimum data needed to demonstrate the finding, and delete it once you have reported
 - Do not exploit a finding beyond what proving it requires

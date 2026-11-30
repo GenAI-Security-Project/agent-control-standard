@@ -15,7 +15,7 @@ ACS is an OWASP project. This file records who leads the work, which workstream 
 Each workstream owns a slice of the standard and runs its own review. Two leads per
 workstream keeps decisions moving when one is unavailable.
 
-Reference Implementation and Documentation run with one lead each so far. The work in each
+AgBOM, Reference Implementation, and Documentation run with one lead each so far. The work in each
 continues, but it carries a single point of failure until somebody takes the second seat.
 
 There is no Testing and Validation workstream for now. Whoever reviews a change checks it
@@ -23,6 +23,7 @@ against the conformance requirements it touches.
 
 | Workstream | Leads |
 | --- | --- |
+| AgBOM | Helen Oakley ([@e2hln](https://github.com/e2hln)) |
 | Coding Agents | Almog Langleben ([@almogbhl](https://github.com/almogbhl)), Stefano Amorelli ([@stefanoamorelli](https://github.com/stefanoamorelli)) |
 | Development (SDK) | Kyriakos Lambros (Rock) ([@rocklambros](https://github.com/rocklambros)), Fred Wilmot ([@fewdisc](https://github.com/fewdisc)) |
 | Documentation | Lance Dye ([@Lrd0036](https://github.com/Lrd0036)) |
@@ -30,6 +31,9 @@ against the conformance requirements it touches.
 | Outreach | Eva Benn ([@evabenn](https://github.com/evabenn)), Aruneesh Salhotra ([@aruneeshsalhotra](https://github.com/aruneeshsalhotra)) |
 | Reference Implementation | Evgeniy Kokuykin ([@artmaro](https://github.com/artmaro)) |
 | Spec | Bar Kaduri ([@bar-capsule](https://github.com/bar-capsule)), Ariel Fogel ([@afogel](https://github.com/afogel)) |
+
+Eva Benn, Richard Bird, and Aruneesh Salhotra hold no write access, so a project lead
+assigns, labels, and owns review for Identity and Outreach.
 
 ## Triage authority
 
@@ -47,7 +51,9 @@ repository's `triage` role and write access to the
 [project board](https://github.com/orgs/GenAI-Security-Project/projects/9), and lists them
 under Triage volunteers below.
 
-An issue counts as delivered when the change that closed it is on `main`. A close with no
+An issue counts as delivered when the commit that closed it is on `main`, which happens at a
+full promotion. A single pull request promotion publishes the content sooner and does not
+count, because it copies files rather than commits. A close with no
 pull request or commit behind it counts as delivered only when a project lead made it.
 Anyone else's such close waits for a project lead to confirm it.
 
@@ -59,11 +65,13 @@ is how a taxonomy stops getting used in month two.
 the mandatory floor decision, the adapters, the installable Guardian, and the
 interoperability benchmark. It does not mean important.
 
-Triage runs on the weekly call. Promotion from `integration` to `main` is a standing item
-on the same call, and a project lead opens and merges it.
+Issues get triaged as they come in. A project lead opens each promotion from `integration`
+to `main`, full or for a single pull request, and it merges with a merge commit. Whoever
+pushed a promotion's branch last cannot approve it, so a different code owner of the
+changed paths does.
 
-The pinned "Roadmap health" issue, rewritten nightly by the roadmap sweep, is the weekly
-call's triage agenda.
+The pinned "Roadmap health" issue, rewritten nightly by the roadmap sweep, lists what
+needs attention.
 
 Repository admins can bypass the rulesets on `main`, `integration`, and `release/*`. The
 health issue reports every bypassed merge and every direct push.
