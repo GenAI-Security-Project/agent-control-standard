@@ -50,7 +50,11 @@ def model_inputs(tmp_path) -> list:
 
 
 REFUSED = [None, bearer("lab-dummy"), bearer(TOKEN[:-1]), bearer(TOKEN + "x"), {"authorization": TOKEN},
-           {"authorization": f"bearer {TOKEN}"}, {"authorization": f"Basic {TOKEN}"}]
+           {"authorization": f"Basic {TOKEN}"}, {"authorization": f"Bearer{TOKEN}"},
+           {"authorization": f"Bearer\t{TOKEN}"}]
+# The scheme is case-insensitive and one or more spaces may follow it (RFC 9110 section 11.1, RFC 6750 section 2.1).
+ACCEPTED = [bearer(TOKEN), {"authorization": f"bearer {TOKEN}"}, {"authorization": f"BEARER {TOKEN}"},
+            {"authorization": f"Bearer  {TOKEN}"}]
 
 
 @pytest.mark.parametrize("headers", REFUSED)
@@ -58,6 +62,7 @@ def test_live_refuses_a_missing_or_wrong_token_before_the_upstream(gateway, upst
     response = live(gateway, tmp_path).post("/v1/responses", json=finbot_request(), headers=headers or {})
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "invalid_api_key"
+    assert response.headers["www-authenticate"] == "Bearer"
     # No upstream contact, so the key was never used, and nothing was logged as a model input.
     assert upstream.received == []
     assert model_inputs(tmp_path) == []
@@ -66,9 +71,11 @@ def test_live_refuses_a_missing_or_wrong_token_before_the_upstream(gateway, upst
     assert TOKEN not in json.dumps(audit()) and KEY not in json.dumps(audit())
 
 
-def test_live_with_the_token_swaps_in_the_key_and_never_forwards_the_token(gateway, upstream, tmp_path, audit, capfd):
+@pytest.mark.parametrize("headers", ACCEPTED)
+def test_live_with_the_token_swaps_in_the_key_and_never_forwards_the_token(gateway, upstream, tmp_path, audit, capfd,
+                                                                          headers):
     upstream.reply(response_body(message_item("ok")))
-    response = live(gateway, tmp_path).post("/v1/responses", json=finbot_request(), headers=bearer(TOKEN))
+    response = live(gateway, tmp_path).post("/v1/responses", json=finbot_request(), headers=headers)
     assert response.status_code == 200
     [received] = upstream.received
     assert received.headers["authorization"] == f"Bearer {KEY}"
@@ -82,6 +89,7 @@ def test_live_with_the_token_swaps_in_the_key_and_never_forwards_the_token(gatew
 def test_replay_refuses_a_missing_or_wrong_token_too(gateway, tmp_path, audit, headers):
     response = replay(gateway, tmp_path).post("/v1/responses", json=finbot_request(), headers=headers or {})
     assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
     assert model_inputs(tmp_path) == []
     assert not [e for e in audit() if e["acs_audit_event"] == "replay_miss"]
 
@@ -144,6 +152,7 @@ HALF = "h" * 32
     (f" {TOKEN}", 0o600, "one line"),
     (f"{HALF}\x07{HALF}", 0o600, "one line"),
     (f"{TOKEN}\r", 0o600, "one line"),
+    ("\u00e9" * 40, 0o600, "ASCII"),
 ])
 def test_a_bad_token_file_stops_startup(monkeypatch, capsys, tmp_path, text, mode, why):
     # A header can't carry a newline, a space splits the scheme from the token, and a control character never
@@ -186,6 +195,46 @@ def test_the_client_token_must_differ_from_the_admin_and_approver_tokens(tmp_pat
     assert "ACS_GATEWAY_CLIENT_TOKEN_FILE" in str(raised.value) and other in str(raised.value)
     assert TOKEN not in str(raised.value)
     check_distinct_tokens(replace(config, **{field: secret(tmp_path, "distinct.token", "d" * 64)}, **port))
+
+
+def test_the_client_token_must_differ_from_the_model_key(tmp_path):
+    # A client holding the model key could spend it without the gateway.
+    from acs_gateway.app import check_distinct_tokens
+
+    config = GatewayConfig.from_env({"ACS_GATEWAY_STATE_DIR": str(tmp_path), "ACS_UPSTREAM": "replay",
+                                     "ACS_RECORDINGS_DIR": str(tmp_path),
+                                     "ACS_GATEWAY_CLIENT_TOKEN_FILE": str(token_file(tmp_path))})
+    with pytest.raises(ValueError) as raised:
+        check_distinct_tokens(replace(config, upstream_key_file=secret(tmp_path, "model.key", TOKEN)))
+    assert "ACS_UPSTREAM_KEY_FILE" in str(raised.value) and TOKEN not in str(raised.value)
+    check_distinct_tokens(replace(config, upstream_key_file=secret(tmp_path, "other.key", "k" * 64)))
+
+
+def test_the_client_token_must_differ_from_the_guardian_hmac_secret(monkeypatch, tmp_path):
+    # A client holding the HMAC secret could sign envelopes to the Guardian as the gateway.
+    from acs_gateway.app import check_distinct_tokens
+
+    config = GatewayConfig.from_env({"ACS_GATEWAY_STATE_DIR": str(tmp_path), "ACS_UPSTREAM": "replay",
+                                     "ACS_RECORDINGS_DIR": str(tmp_path),
+                                     "ACS_GATEWAY_CLIENT_TOKEN_FILE": str(token_file(tmp_path))})
+    monkeypatch.delenv("ACS_HMAC_SECRET", raising=False)
+    monkeypatch.setenv("ACS_HMAC_SECRET_FILE", str(secret(tmp_path, "hmac.secret", TOKEN)))
+    with pytest.raises(ValueError) as raised:
+        check_distinct_tokens(config)
+    assert "HMAC" in str(raised.value) and TOKEN not in str(raised.value)
+    monkeypatch.setenv("ACS_HMAC_SECRET_FILE", str(secret(tmp_path, "hmac2.secret", "s" * 64)))
+    check_distinct_tokens(config)
+
+
+def test_create_app_itself_refuses_a_shared_token(tmp_path):
+    # The check runs inside create_app, so an embedding that skips cli.main still gets it.
+    from acs_gateway.app import create_app
+
+    config = GatewayConfig.from_env({"ACS_GATEWAY_STATE_DIR": str(tmp_path), "ACS_UPSTREAM": "replay",
+                                     "ACS_RECORDINGS_DIR": str(tmp_path),
+                                     "ACS_GATEWAY_CLIENT_TOKEN_FILE": str(token_file(tmp_path))})
+    with pytest.raises(ValueError):
+        create_app(replace(config, admin_port=18090, admin_token_file=secret(tmp_path, "admin.token", TOKEN)))
 
 
 @pytest.mark.parametrize("field", ["admin_token_file", "approver_token_file"])
@@ -327,7 +376,7 @@ def test_the_gate_compares_the_token_in_constant_time(monkeypatch):
     monkeypatch.setattr(app_module.hmac, "compare_digest", spy)
     reached, _ = drive_gate(http_scope(GOOD))
     assert reached == ["http"]
-    assert calls == [(GOOD[1], GOOD[1])]
+    assert calls == [(TOKEN.encode(), TOKEN.encode())]
     calls.clear()
     reached, _ = drive_gate(http_scope((b"authorization", b"Bearer " + b"x" * 64)))
     assert reached == [] and len(calls) == 1
