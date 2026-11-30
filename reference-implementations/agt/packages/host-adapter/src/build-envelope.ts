@@ -10,8 +10,10 @@
  * bridge behind it: it talks to the Guardian over the wire, never in-process.
  */
 import { createHash, randomUUID } from "node:crypto";
+import type { AppliedRequestStore } from "./applied-request-store.ts";
 import { readFileSync } from "node:fs";
 import { pathSegments, resolvePath } from "./hookmap-path.ts";
+import { isReservedSegment } from "./reserved-segments.ts";
 
 /**
  * A hookmap value the host sent no field for: the constant this hook always
@@ -30,7 +32,28 @@ export type HookmapLiteral = { literal: string };
  * resolved the same way `outputs.from` is -- against the raw hook payload, at
  * the same seam.
  */
-export type HookmapFieldRead = { from: string };
+export type HookmapFieldRead = { from: string; timeout_when?: HookmapTimeoutSignal };
+
+/**
+ * How one host says it cut a step off at its own timeout -- declared beside
+ * `exit_status.from`, because each host reports it differently and no shared
+ * rule fits all of them (#466).
+ *
+ * When `from` does not map to `success`, the adapter reads `path` and answers
+ * `timeout` if that value is a string containing `contains`; otherwise the
+ * answer stays `failure`. A step that exited 0 is `success` whatever `path`
+ * holds: the signal can only narrow a failure, never overturn a success.
+ *
+ * `timeout` says the host stopped waiting; it does not say whether the step's
+ * effect already happened. That question is Discussion #128's, not this
+ * field's.
+ */
+export type HookmapTimeoutSignal = {
+  /** JSONPath-lite (`$.foo.bar`) into the raw hook payload. */
+  path: string;
+  /** Substring of the value at `path` that only the host's timeout produces. */
+  contains: string;
+};
 
 /** One tool's own output paths under `HookmapOutputs.by_tool` -- see `outputsFor`. */
 export type HookmapToolOutputs = { from: string; within: string };
@@ -64,6 +87,18 @@ export type HookmapOutputs = {
    * to say where the copies are; nothing here could infer it.
    */
   mirrors?: string[];
+  /**
+   * Further paths inside `within` that hold text the model also reads, different
+   * text from the leaf's. A mirror holds a copy of the leaf. A companion does not.
+   *
+   * The policy evaluates the leaf alone, so a redaction leaves a companion as the
+   * host produced it. A withholding does not: when the output is withheld, every
+   * companion that holds text is replaced too, because withholding the leaf while a
+   * neighbour still carries what the tool printed withholds nothing. A companion the
+   * payload does not carry is skipped. One that holds something other than text
+   * throws, the way a leaf of another type does.
+   */
+  companions?: string[];
   /** Output paths for tools whose result has another shape -- see `outputsFor`. */
   by_tool?: Record<string, HookmapToolOutputs>;
 };
@@ -109,7 +144,10 @@ type HookmapHookEntryCommon = {
    * carries the same value as `request_id_ref`, so the Guardian can pair the
    * two without the shim keeping any state. When it does not resolve, the
    * request gets a random `request_id` and the result no `request_id_ref`,
-   * which is what every hookmap without this key gets.
+   * which is what every hookmap without this key gets. The one exception is
+   * a call `governStep` had to retry under a fresh id: the result then
+   * names the retry, read from the applied request store (see
+   * applied-request-store.ts).
    */
   call_id?: string;
   /**
@@ -266,8 +304,8 @@ export type AcsToolCallResultPayload = {
    * exclusive union stays exclusive and `raw_command` reads as `string |
    * undefined` on either payload shape without a cast. */
   raw_command?: never;
-  /** The originating request's `request_id`, present when the hookmap's
-   * `call_id` resolved (see HookmapHookEntryCommon). */
+  /** The `request_id` of the request the host acted on for this call,
+   * present when the hookmap's `call_id` resolved (see HookmapHookEntryCommon). */
   request_id_ref?: string;
   exit_status: string;
   outputs: AcsOutput[];
@@ -340,6 +378,14 @@ const ACS_VERSION = "0.1.0";
  * this module names none, and test/invariants.test.ts gates that -- so the
  * check is that the rule is renderable, not that it renders anything in
  * particular.
+ *
+ * It also means the block's paths can be written into one object together.
+ * `renderDecision` throws on a path with an empty or reserved segment, and on
+ * two paths where one is the other or sits under it. It throws only when a
+ * decision for that entry arrives, and the delivery posture answers that
+ * throw. Under `proceed` the decision is dropped and the step runs as though
+ * it had never been made. `assertOutputPathsPlaceable` asks the same question
+ * here, at load time.
  */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -403,6 +449,51 @@ function assertRenderableDecisions(hookmap: Hookmap, path: string): void {
           );
         }
       }
+      assertOutputPathsPlaceable(Object.keys(output), `${path}'s ${named}`);
+    }
+  }
+}
+
+/**
+ * Rejects an `output` block whose paths cannot be written into one object, at
+ * load time. Two things make that so: a path with an empty or reserved
+ * segment, and two paths where one is the other or sits under it. These are
+ * the cases `renderDecision`'s writer throws on, and it throws only when a
+ * decision for the entry arrives. The delivery posture answers that throw, so
+ * under `proceed` the decision is dropped and the step runs unmodified.
+ * Measured: a `modify` entry declaring both `a.b` and `a.b.c` loaded clean,
+ * the `modify` arrived, and the step ran as originally requested.
+ *
+ * Compared by segment, so `a.b` and `a.bc` do not collide. A key written
+ * twice in the YAML is not caught here: the parser keeps the last one before
+ * this function sees the map, so there is nothing left to compare.
+ */
+function assertOutputPathsPlaceable(paths: string[], where: string): void {
+  const split = paths.map((outputPath) => ({ outputPath, segments: outputPath.split(".") }));
+  for (const { outputPath, segments } of split) {
+    for (const segment of segments) {
+      if (segment.length === 0 || isReservedSegment(segment)) {
+        throw new Error(
+          `loadHookmap: ${where} output path ${JSON.stringify(outputPath)} names the segment ` +
+            `${JSON.stringify(segment)}, which addresses no field`,
+        );
+      }
+    }
+  }
+  for (let i = 0; i < split.length; i += 1) {
+    for (let j = i + 1; j < split.length; j += 1) {
+      const first = split[i] as { outputPath: string; segments: string[] };
+      const second = split[j] as { outputPath: string; segments: string[] };
+      const shorter = first.segments.length <= second.segments.length ? first.segments : second.segments;
+      const longer = first.segments.length <= second.segments.length ? second.segments : first.segments;
+      if (shorter.every((segment, index) => segment === longer[index])) {
+        throw new Error(
+          `loadHookmap: ${where} output paths ${JSON.stringify(first.outputPath)} and ` +
+            `${JSON.stringify(second.outputPath)} collide: one is the other or sits under it, so no single ` +
+            `output can hold both. A decision for this entry could not be rendered, and the delivery ` +
+            `posture would answer it`,
+        );
+      }
     }
   }
 }
@@ -433,6 +524,42 @@ function assertMirrorsWellFormed(hookmap: Hookmap, path: string): void {
         throw new Error(
           `loadHookmap: ${path}'s "hooks.${hookEventName}.outputs.mirrors" entry ${JSON.stringify(mirror)} is ` +
             `not a field inside "outputs.within" ${JSON.stringify(within)} -- a mirror is a further path into ` +
+            `the same object the leaf lives in, the same relation "outputs.from" has to it`,
+        );
+      }
+    }
+  }
+}
+
+function assertCompanionsWellFormed(hookmap: Hookmap, path: string): void {
+  for (const [hookEventName, entry] of Object.entries(hookmap.hooks ?? {})) {
+    const outputs = isPlainObject(entry) ? (entry as { outputs?: unknown }).outputs : undefined;
+    if (!isPlainObject(outputs)) {
+      continue;
+    }
+    const rawCompanions = outputs.companions ?? undefined;
+    if (rawCompanions === undefined) {
+      continue;
+    }
+    if (
+      !Array.isArray(rawCompanions) ||
+      rawCompanions.some((companion) => typeof companion !== "string" || companion.length === 0)
+    ) {
+      throw new Error(
+        `loadHookmap: ${path}'s "hooks.${hookEventName}.outputs.companions" is ${JSON.stringify(rawCompanions)} -- ` +
+          `when present, "companions" must be a list of non-empty JSONPath-lite strings, each a further path ` +
+          `inside "outputs.within"`,
+      );
+    }
+    const within = typeof outputs.within === "string" ? outputs.within : "";
+    if (within.length === 0) {
+      continue;
+    }
+    for (const companion of rawCompanions as string[]) {
+      if (!companion.startsWith(`${within}.`) || companion.length <= within.length + 1) {
+        throw new Error(
+          `loadHookmap: ${path}'s "hooks.${hookEventName}.outputs.companions" entry ${JSON.stringify(companion)} is ` +
+            `not a field inside "outputs.within" ${JSON.stringify(within)} -- a companion is a further path into ` +
             `the same object the leaf lives in, the same relation "outputs.from" has to it`,
         );
       }
@@ -643,6 +770,50 @@ function assertExitStatusNotBothForms(hookmap: Hookmap, path: string): void {
 }
 
 /**
+ * Rejects a malformed `exit_status.timeout_when`, at load time, for the same
+ * reason `assertExitStatusNotBothForms` does: a shape visible from the hookmap
+ * alone, which a throw at `buildEnvelope` time would hand to the negotiated
+ * posture instead of refusing.
+ *
+ * `timeout_when` refines a field read, so it is refused beside a `literal`
+ * (a literal has no failure for it to narrow). When present it is exactly
+ * `{path, contains}`: `path` a usable JSONPath-lite string, `contains` a
+ * non-empty string. An unknown key is refused rather than ignored, so a typo
+ * (`contain:`) cannot silently switch the detection off.
+ */
+function assertExitStatusTimeoutWellFormed(hookmap: Hookmap, path: string): void {
+  for (const [hookEventName, entry] of Object.entries(hookmap.hooks ?? {})) {
+    const exitStatus = isPlainObject(entry) ? (entry as { exit_status?: unknown }).exit_status : undefined;
+    if (!isPlainObject(exitStatus) || !("timeout_when" in exitStatus)) {
+      continue;
+    }
+    const where = `${path}'s "hooks.${hookEventName}.exit_status.timeout_when"`;
+    if (typeof exitStatus.from !== "string" || exitStatus.from.length === 0) {
+      throw new Error(`loadHookmap: ${where} is declared without "exit_status.from" -- it refines a field read only`);
+    }
+    const signal = exitStatus.timeout_when;
+    if (!isPlainObject(signal)) {
+      throw new Error(`loadHookmap: ${where} must be {path, contains}`);
+    }
+    const unknown = Object.keys(signal).filter((key) => key !== "path" && key !== "contains");
+    if (unknown.length > 0) {
+      throw new Error(`loadHookmap: ${where} declares unknown key(s) ${unknown.map((k) => JSON.stringify(k)).join(", ")} -- it is exactly {path, contains}`);
+    }
+    if (typeof signal.path !== "string" || !signal.path.startsWith("$.") || signal.path.length <= 2) {
+      throw new Error(`loadHookmap: ${where}.path is ${JSON.stringify(signal.path)} -- it must be one JSONPath-lite string such as "$.result.metadata.output"`);
+    }
+    try {
+      pathSegments(signal.path);
+    } catch (failure) {
+      throw new Error(`loadHookmap: ${where}.path is not a usable path: ${failure instanceof Error ? failure.message : String(failure)}`);
+    }
+    if (typeof signal.contains !== "string" || signal.contains.length === 0) {
+      throw new Error(`loadHookmap: ${where}.contains must be a non-empty string`);
+    }
+  }
+}
+
+/**
  * Rejects a hookmap entry that declares `arguments` (a request-gate shape)
  * and also declares `outputs` (a result gate's own output/mirror
  * declaration), at load time.
@@ -734,14 +905,18 @@ function normalizeTools(hookmap: Hookmap): Hookmap {
 
 /** Loads and parses a hookmap YAML file (e.g. claude-code.hookmap.yaml).
  * Throws if any hook's `decisions` block is absent or missing `allow` or
- * `deny`, or if any declared entry is not a renderable rule -- see
+ * `deny`, or if any declared entry is not a renderable rule, including one
+ * whose output paths cannot be written together -- see
  * assertRenderableDecisions. Also throws if any entry's `outputs.mirrors` is
  * malformed or names a field outside `outputs.within` -- see
- * assertMirrorsWellFormed. Also throws if any entry's `outputs.by_tool` holds
+ * assertMirrorsWellFormed. Also throws if any entry's `outputs.companions` is
+ * malformed or names a field outside `outputs.within` -- see
+ * assertCompanionsWellFormed. Also throws if any entry's `outputs.by_tool` holds
  * anything but `from` and `within`, or a `from` outside its own `within` --
  * see assertByToolWellFormed. Also throws if any entry's `tools` is malformed --
  * see assertToolsWellFormed. Also throws if any entry's `exit_status`
- * declares both `literal` and `from` -- see assertExitStatusNotBothForms.
+ * declares both `literal` and `from` -- see assertExitStatusNotBothForms --
+ * or a malformed `timeout_when` -- see assertExitStatusTimeoutWellFormed.
  * Also throws if a request-gate entry (one declaring `arguments`) also
  * declares `outputs` -- see assertRequestGateDeclaresNoOutputs.
  *
@@ -753,9 +928,11 @@ export function loadHookmap(path: string): Hookmap {
   const hookmap = Bun.YAML.parse(readFileSync(path, "utf8")) as Hookmap;
   assertRenderableDecisions(hookmap, path);
   assertMirrorsWellFormed(hookmap, path);
+  assertCompanionsWellFormed(hookmap, path);
   assertByToolWellFormed(hookmap, path);
   assertToolsWellFormed(hookmap, path);
   assertExitStatusNotBothForms(hookmap, path);
+  assertExitStatusTimeoutWellFormed(hookmap, path);
   assertRequestGateDeclaresNoOutputs(hookmap, path);
   assertPairingPathWellFormed(hookmap, path);
   return normalizeTools(hookmap);
@@ -832,8 +1009,10 @@ export function modificationDocumentOf(envelope: AcsRequestEnvelope): Record<str
 }
 
 /**
- * `success` / `failure`, per ACS's own enum -- from whichever form this
- * hook's `exit_status` declares.
+ * `success` / `failure` / `timeout`, per ACS's own enum -- from whichever form
+ * this hook's `exit_status` declares. `timeout` is reachable only through a
+ * field read's `timeout_when` (see HookmapTimeoutSignal); `blocked` is not
+ * produced here.
  *
  * A host that reports a numeric exit code is mapped here, in the adapter,
  * rather than in the hookmap: the hookmap is data, and "0 means success" is a
@@ -873,7 +1052,20 @@ function exitStatusOf(event: string, rawExitStatus: unknown, payload: Record<str
           `no value in this payload, so this gate cannot say whether the step succeeded`,
       );
     }
-    return raw === 0 || raw === "0" || raw === "success" ? "success" : "failure";
+    if (raw === 0 || raw === "0" || raw === "success") {
+      return "success";
+    }
+    // A failure the host attributes to its own timeout is reported as one.
+    // An unresolved or non-string signal path is not a fault: the signal is
+    // evidence of a timeout, and its absence just leaves the step a failure.
+    const signal = (rawExitStatus as { timeout_when?: HookmapTimeoutSignal }).timeout_when;
+    if (signal !== undefined) {
+      const evidence = resolvePath(payload, signal.path);
+      if (typeof evidence === "string" && evidence.includes(signal.contains)) {
+        return "timeout";
+      }
+    }
+    return "failure";
   }
 
   throw new Error(
@@ -1166,11 +1358,38 @@ function invocationIdOf(event: string, entry: HookmapHookEntry, payload: Record<
  * `hookmap.hooks` throws, and so does an entry naming no single payload shape --
  * there is no default method, no default shape, and no partial envelope.
  */
+/**
+ * The `request_id` a request gate derives from the host's call id, or
+ * undefined when the hookmap names no call id or the payload carries none
+ * (the request then gets a random id). `governStep` uses it to find the
+ * applied request record for the call, and `buildEnvelope` derives the same
+ * value, so the two cannot disagree.
+ */
+export function hostDerivedRequestId(event: string, payload: Record<string, unknown>, hookmap: Hookmap): string | undefined {
+  const entry = hookmap.hooks[event];
+  const rawSessionId = payload.session_id;
+  if (!entry || typeof rawSessionId !== "string" || rawSessionId.length === 0) {
+    return undefined;
+  }
+  const invocationId = invocationIdOf(event, entry, payload);
+  return invocationId === undefined ? undefined : toInvocationRequestId(toSessionUuid(rawSessionId), invocationId);
+}
+
 export function buildEnvelope(
   event: string,
   payload: Record<string, unknown>,
   hookmap: Hookmap,
-  options: { pairWithHostCall?: boolean } = {},
+  options: {
+    /** False only on `governStep`'s retry after REPLAY_DETECTED: that one request gets a fresh random id. */
+    pairWithHostCall?: boolean;
+    /**
+     * Where a result gate learns that the host acted on a retry rather than
+     * on the derived request. Read only when building a result for a call
+     * the host identified; a request gate never consults it, since the
+     * derived id is what the host sends first every time.
+     */
+    appliedRequests?: AppliedRequestStore;
+  } = {},
 ): AcsRequestEnvelope {
   const entry = hookmap.hooks[event];
   if (!entry) {
@@ -1194,19 +1413,19 @@ export function buildEnvelope(
   const sessionUuid = toSessionUuid(rawSessionId);
   // `pairWithHostCall: false` is governStep's retry after a REPLAY_DETECTED
   // answer. Only this request gets a fresh random id. The host's result hook
-  // runs on its own and still names the derived id, so the result resolves
-  // against the earlier request that carried it: the first time the host
-  // asked about this call.
+  // runs on its own, so it names the retry only if the request gate recorded
+  // it in the applied request store; with no record it names the derived id,
+  // which is right for every call the host asked about once.
   const invocationId = options.pairWithHostCall === false ? undefined : invocationIdOf(event, entry, payload);
   const invocationRequestId = invocationId === undefined ? undefined : toInvocationRequestId(sessionUuid, invocationId);
   // The request gate takes the derived id as its request_id. The result gate
-  // names it as the request it answers and keeps a fresh id of its own.
+  // names the request the host acted on and keeps a fresh id of its own.
   let requestId: string = randomUUID();
   if (invocationRequestId !== undefined) {
     if (acsPayload.outputs === undefined) {
       requestId = invocationRequestId;
     } else {
-      acsPayload.request_id_ref = invocationRequestId;
+      acsPayload.request_id_ref = options.appliedRequests?.get(invocationRequestId) ?? invocationRequestId;
     }
   }
   // The JSON-RPC id stays random even when request_id is derived. The
