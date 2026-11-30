@@ -318,3 +318,33 @@ def test_a_deleted_fork_does_not_break_the_promotion_read(monkeypatch):
     snapshot = roadmap_sync._snapshot(Pulls(), None, roadmap_sync.date(2026, 11, 1), failed)
     assert "promotion" not in failed
     assert snapshot["promotion"] == ["2026-09-28", 2, 9, True]
+
+
+def test_an_open_replacement_outranks_the_original_promotion(monkeypatch):
+    """While the --full replacement is reviewed, the original integration pull request may stay
+    open with a lower number. The report names the replacement and drops the --full advice."""
+    import roadmap_sync
+
+    repo = {"full_name": "GenAI-Security-Project/agent-control-standard"}
+
+    class Pulls:
+        call_list = None
+
+        def get(self, path):
+            return [
+                {"number": 9, "head": {"repo": repo, "ref": "integration"}},
+                {"number": 12, "head": {"repo": repo, "ref": "promote/full-abc"}},
+            ]
+
+        def paginate(self, path):
+            return []
+
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "fetch", lambda *a: {"status": "ok", "milestones": []})
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "attach_facts", lambda fetched, *a: fetched)
+    monkeypatch.setattr(roadmap_sync, "promotion_pending", lambda git: ["2026-09-28", 2])
+    monkeypatch.setattr(roadmap_sync, "bypasses", lambda gh, git, today: [])
+    monkeypatch.setattr(roadmap_sync, "site_monitor_failure", lambda gh: [])
+    snapshot = roadmap_sync._snapshot(Pulls(), None, roadmap_sync.date(2026, 11, 1), [])
+    assert snapshot["promotion"] == ["2026-09-28", 2, 12, True]
+    body = health({"promotion": snapshot["promotion"]})
+    assert "Promotion pull request #12 is open." in body and "promote_pr.py --full" not in body

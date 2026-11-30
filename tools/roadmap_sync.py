@@ -670,7 +670,11 @@ def _snapshot(gh: GitHub, git, today: date, failed: list[str]) -> dict:
                 and ((pull.get("head") or {}).get("ref") == "integration"
                      or str((pull.get("head") or {}).get("ref") or "").startswith("promote/full-"))
             )
-            number, built = found[0] if found else (None, False)
+            # A lead runs --full when the plain promotion conflicts, and the original may stay
+            # open while the replacement is reviewed. Name the replacement, so the report does
+            # not send the lead to build another one.
+            built_first = sorted(found, key=lambda item: (not item[1], item[0]))
+            number, built = built_first[0] if built_first else (None, False)
             snapshot["promotion"] = [pending[0], pending[1], number, built]
     except (SyncError, ValueError, TypeError):
         failed.append("promotion")
