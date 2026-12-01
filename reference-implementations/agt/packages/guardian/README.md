@@ -67,7 +67,9 @@ Each step the Guardian trusted becomes one span, named by [`trace/otel-mapping.j
 
 Every span also carries `acs.session.id`, and `acs.request_id` whenever the envelope has one, so a session can be rebuilt from the trace alone. When an argument, an output, a message content item or the session Intent carries a Provenance object, the span carries `acs.provenance.origin` as an array, one element per Provenance object in wire order. `acs.provenance.source_id` is the matching array, with `""` where an object has no `source_id`, and it is left out when no object has one. Both stop at 64 objects, and `acs.content.types` on a message span stops at 64 entries. `acs.provenance.lineage_depth` is not emitted: `provenance.json` defines no such field.
 
-Every string attribute is cut at 4096 characters, a long `acs.reasoning` included. One span also holds at most 32 KiB of text, counted in UTF-8 bytes over its attributes and its events' attributes together. When a span would hold more, its longest request values are each cut to the same number of bytes, between characters, until it fits. The session and request ids, the decision event and any failure event are never cut to fit, and no array loses an element, so the policy and provenance columns still line up by position. If they alone pass 32 KiB, the span keeps them whole and goes over, with every request value cut to nothing. With both limits, one large request cannot grow the export queue without bound.
+Every string attribute is cut at 4096 characters, a long `acs.reasoning` included. One span also holds at most 32 KiB of text, counted in UTF-8 bytes over its attributes and its events' attributes together. When a span would hold more, its longest request values are each cut to the same number of bytes, between characters, until it fits.
+
+The session and request ids, the decision event and any failure event are never cut to fit, and no array loses an element, so the policy and provenance columns still line up by position. If they alone pass 32 KiB, the span keeps them whole and goes over, with every request value cut to nothing. With both limits, one large request cannot grow the export queue without bound.
 
 The sampler and span limits are set in code, so `OTEL_TRACES_*`, `OTEL_SPAN_*`, `OTEL_ATTRIBUTE_*` and `OTEL_BSP_*` variables in the environment do not change what is exported, and the endpoint output is never compressed. `OTEL_EXPORTER_OTLP_*HEADERS` still add headers to the endpoint's requests, and a loopback endpoint is added to `NO_PROXY` so an `HTTP_PROXY` cannot route it.
 
@@ -108,7 +110,9 @@ flowchart LR
     stop -->|"close open spans, flush, 3 s limit"| bspend
 ```
 
-Each processor sends a batch about every five seconds. At shutdown, the exporter first ends any span still open with an `acs.decision.failure` event, then flushes both processors. An output that hasn't finished within three seconds is reported on stderr and its unexported spans are dropped. An output that is failing when a flush or the shutdown begins is not tried again then, so closing does not wait on a collector that is already known to be down. Its spans are dropped and counted.
+Each processor sends a batch about every five seconds. At shutdown, the exporter first ends any span still open with an `acs.decision.failure` event, then flushes both processors. An output that hasn't finished within three seconds is reported on stderr and its unexported spans are dropped.
+
+An output that is failing when a flush or the shutdown begins is not tried again then, so closing does not wait on a collector that is already known to be down. Its spans are dropped and counted.
 
 Use synthetic sessions for lab runs. The envelope log holds raw envelopes before any redaction, a span's `acs.reasoning` repeats the Guardian's explanation of them, and `acs.provenance.source_id` goes out as the host sent it: by `provenance.json` it can be a URL or a file path, so a signed URL or a home-directory path would too.
 
