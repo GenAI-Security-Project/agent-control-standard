@@ -76,7 +76,7 @@
  * it returns, which is what lets the same function serve a second host with a
  * different wire shape (see render-decision.ts).
  */
-import type { AppliedRequestStore } from "./applied-request-store.ts";
+import { pinFirstReads, type AppliedRequestStore } from "./applied-request-store.ts";
 import {
   buildEnvelope,
   hostDerivedRequestId,
@@ -460,6 +460,12 @@ export async function governStep({
   scopedTool,
   appliedRequests,
 }: GovernStepInput): Promise<GovernedStep> {
+  // Pin the applied request record's first read for this ask, so a request
+  // built a second time below, such as PR #229's result request rebuilt after
+  // a -32003 re-handshake, names the same request even though the record was
+  // cleared before the first send (issue #351). Reassigning the parameter
+  // keeps every reader of `appliedRequests` in this function on the view.
+  appliedRequests = appliedRequests === undefined ? undefined : pinFirstReads(appliedRequests);
   // Every render below -- the arriving decision's and the posture's -- goes
   // through the hook's own decisions block, so a hook this hookmap does not map
   // has nothing to express either answer through. Checked before this step is
