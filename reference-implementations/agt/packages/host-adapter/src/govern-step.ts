@@ -76,7 +76,15 @@
  * it returns, which is what lets the same function serve a second host with a
  * different wire shape (see render-decision.ts).
  */
-import { buildEnvelope, modificationDocumentOf, type AcsRequestEnvelope, type Hookmap } from "./build-envelope.ts";
+import { pinFirstReads, type AppliedRequestStore } from "./applied-request-store.ts";
+import {
+  buildEnvelope,
+  hostDerivedRequestId,
+  modificationDocumentOf,
+  outputsFor,
+  type AcsRequestEnvelope,
+  type Hookmap,
+} from "./build-envelope.ts";
 import type { AuditSink } from "./audit-sink.ts";
 import {
   applyFailurePosture,
@@ -152,8 +160,8 @@ export type GovernStepInput = {
    * Optional because a gate can decline to scope at all: host #1 declares no
    * `tools` at either of its gates -- each has its own settings.json matcher
    * already scoping it, and the two are no longer the same matcher: the
-   * request gate's matcher names two tools, the result gate's matcher still
-   * names one -- so it has nothing to tell and nothing is checked. A caller
+   * request gate's matcher names three tools, the result gate's matcher
+   * names two -- so it has nothing to tell and nothing is checked. A caller
    * whose gate does declare a list and does not tell is refused outright,
    * before anything is asked or audited -- see the guard in `governStep`
    * below, which is what makes this structural rather than a convention a
@@ -167,6 +175,16 @@ export type GovernStepInput = {
    * into a silent skip any more.
    */
   scopedTool?: string;
+  /**
+   * Where the request gate records that the host acted on a retry rather
+   * than on the request it derived from the host's call id, and where the
+   * result gate reads it back (issue #351). Optional because a host that
+   * never asks twice about one call never retries, and a caller that wires
+   * no store gets the derived id at every result, as before. A host whose
+   * Guardian can answer REPLAY_DETECTED wires one, file-backed where the
+   * two gates run in separate processes.
+   */
+  appliedRequests?: AppliedRequestStore;
 };
 
 /**
@@ -291,7 +309,8 @@ export type GovernedStep =
  * `HookmapHookEntryCommon.tools`'s own contract (build-envelope.ts) and
  * host #1's own case: its hookmap declares no `tools` at either gate,
  * because each has its own settings.json matcher already scoping it --
- * `^(Bash|WebFetch)$` at the request gate, `^Bash$` at the result gate.
+ * `^(Bash|WebFetch|Read)$` at the request gate, `^(Bash|Read)$` at the
+ * result gate.
  *
  * `tools` is shared hookmap vocabulary that build-envelope.ts shape-checks at
  * load time (`assertToolsWellFormed`) and normalises (`normalizeTools`), but
@@ -439,7 +458,14 @@ export async function governStep({
   sessionId,
   audit,
   scopedTool,
+  appliedRequests,
 }: GovernStepInput): Promise<GovernedStep> {
+  // Pin the applied request record's first read for this ask, so a request
+  // built a second time below, such as PR #229's result request rebuilt after
+  // a -32003 re-handshake, names the same request even though the record was
+  // cleared before the first send (issue #351). Reassigning the parameter
+  // keeps every reader of `appliedRequests` in this function on the view.
+  appliedRequests = appliedRequests === undefined ? undefined : pinFirstReads(appliedRequests);
   // Every render below -- the arriving decision's and the posture's -- goes
   // through the hook's own decisions block, so a hook this hookmap does not map
   // has nothing to express either answer through. Checked before this step is
@@ -567,9 +593,10 @@ export async function governStep({
   // an entry declaring `arguments` is a gate that decides whether a step runs,
   // and has no output to replace.
   //
-  // `?? undefined` because a hookmap is YAML: a key written with nothing after
-  // it parses to null, which is a key present and unusable, not a key absent.
-  const outputs = entry?.outputs ?? undefined;
+  // `outputsFor` picks this tool's own `by_tool` paths when the hookmap names
+  // any, through the same function `buildPayload` uses, so the leaf a
+  // replacement is patched into is the leaf that went on the wire.
+  const outputs = entry === undefined ? undefined : outputsFor(entry, payload);
   const outputLocation: HostOutputLocation | undefined = outputs === undefined ? undefined : { payload, outputs };
 
   /**
@@ -663,7 +690,7 @@ export async function governStep({
   // `buildEnvelope` can fail still lands here.
   let envelope: AcsRequestEnvelope;
   try {
-    envelope = buildEnvelope(hookEventName, payload, hookmap);
+    envelope = buildEnvelope(hookEventName, payload, hookmap, { appliedRequests });
   } catch (failure) {
     return resolveByPosture(failure, "request", undefined);
   }
@@ -731,6 +758,20 @@ export async function governStep({
     // from the envelope it just built.
     const modificationDocument = modificationDocumentOf(envelope);
 
+    // The applied request record for this call (issue #351). A request gate
+    // clears it before it sends anything: a record that survived from an
+    // earlier ask would otherwise outlive a later ask whose own retry failed
+    // to write, or that threw on the way. Clearing first also orders it
+    // against a parallel ask about the same call, since that ask can only
+    // retry, and so write, after this ask's request reached the Guardian. A
+    // result gate has already read the record into `request_id_ref`, so it
+    // consumes it and leaves nothing behind. Only a call the host identified
+    // can have a record, so a random id touches nothing.
+    const derivedRequestId = hostDerivedRequestId(hookEventName, payload, hookmap);
+    if (derivedRequestId !== undefined) {
+      appliedRequests?.clear(derivedRequestId);
+    }
+
     let answer = await guardian.requestDecision(envelope, { timeoutMs });
     // A request id derived from the host's call id (see buildEnvelope's
     // `call_id`) repeats if the host ever asks twice about one call, and a
@@ -738,9 +779,21 @@ export async function governStep({
     // REPLAY_DETECTED. That code carries no decision, so under `proceed` it
     // would run the step ungoverned. §17.1's recovery is to regenerate the id
     // and retry, so this does that once, with a random id, inside whatever is
-    // left of the timeout. The result hook still names the derived id, which
-    // resolves against the first request the host sent for this call. Only
-    // the request gate derives its own id, so only it can hit this.
+    // left of the timeout. Only the request gate derives its own id, so only
+    // it can hit this.
+    //
+    // Whatever answers the retry -- a decision, or the posture answering its
+    // absence -- is what this host acts on, so the retry's id is the one the
+    // result for this call has to name (`request_id_ref`, PR #738). The
+    // result hook runs on its own, so the record goes into the applied
+    // request store for it to find; recorded after the retry's answer, so a
+    // record always describes a request that was actually sent. Without a
+    // record the result names the derived id, which resolves against the
+    // first ask: a DENY there and an allow here would read as a host that
+    // ignored the deny, and the reverse would hide one (issue #351). An ask
+    // that is not retried leaves no record, since the host acts on the
+    // derived request, or under `proceed` on the posture's answer to it, the
+    // last request it sent for this call.
     if (
       answer.decisionArrived === false &&
       isReplayDetected(answer.failure) &&
@@ -750,6 +803,9 @@ export async function governStep({
       if (remainingMs > 0) {
         envelope = buildEnvelope(hookEventName, payload, hookmap, { pairWithHostCall: false });
         answer = await guardian.requestDecision(envelope, { timeoutMs: remainingMs });
+        if (derivedRequestId !== undefined) {
+          appliedRequests?.set(derivedRequestId, envelope.params.request_id);
+        }
       }
     }
     const elapsedMs = performance.now() - startedAt;
