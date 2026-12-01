@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 import { buildPublicData, publicDir, root } from '../../tools/agbom-viewer/build.mjs';
 import { compareSnapshots, corroborateDiff, inspectModelIdentity, modelEntries, reportedEvent, sameBomReference } from '../../tools/agbom-viewer/src/local-evidence.mjs';
+import { assertPairSemantics, assertRuleBindings } from './mapping-semantics.mjs';
+import { mappingPairs, mappingRules } from './mapping-support.mjs';
 
 const text = (path) => readFile(join(root, path), 'utf8');
 const json = async (path) => JSON.parse(await text(path));
@@ -23,12 +25,6 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
-async function mappingRules(csv) {
-  const src = await publicText('viewer.js');
-  return vm.runInNewContext(src.slice(0, src.indexOf('const questions')) + '\nrules',
-    { agbomViewerData: { csv } });
-}
-
 test('54 unique links survive reordering the CSV', async () => {
   const csv = await text('data/mapping.csv');
   const rules = await mappingRules(csv);
@@ -40,55 +36,17 @@ test('54 unique links survive reordering the CSV', async () => {
   assert.equal(rules.map(({id}) => id).join(' '), reversed.map(({id}) => id).reverse().join(' '));
 });
 
-test('primary and minimal fixtures preserve identities, hashes, kinds, lineage and directed edges', async () => {
-  const rules = await mappingRules(await text('data/mapping.csv'));
-  const examples = await example('index.json');
-  const pairs = [
-    ...examples.map(({acs, cdx}) => [example, acs, acs, cdx]),
-    ...['minimal', 'all-kinds', 'startup', 'runtime'].map((name) => [fixture, name, name + '.acs.json', name + '.cdx.json']),
-  ];
-  for (const [load, label, a, c] of pairs) {
-    const acs = await load(a);
-    const cdx = await load(c);
-    const [{subject, components}] = cdx.inventories;
-    assert.equal(subject.refId, acs.agent.agent_id);
-    const nameFallback = subject.properties?.some(({name,value}) => name === 'acs:name-is-id' && value === 'true');
-    if (acs.agent.name === undefined) assert.equal(nameFallback, true);
-    else assert.equal(subject.name, acs.agent.name);
-    assert.equal(components.length, acs.components.length);
-    const {agbom_hash, ...rest} = acs;
-    if (agbom_hash) {
-      assert.equal(hash(canonical(rest)), agbom_hash, label);
-      assert.equal(cdx.properties.find(({name}) => name === 'acs:agbom_hash').value, agbom_hash);
-    }
-    const ids = new Map(acs.components.map((component) => [component.id, component]));
-    assert.equal(ids.size, acs.components.length);
-    const nodes = new Set(acs.components.map((component) => component.registration_provenance?.provenance_id).filter(Boolean));
-    for (const component of acs.components) {
-      const mapped = components.find(({refId}) => refId === component.id);
-      assert.ok(mapped);
-      assert.equal(mapped.version, component.version);
-      assert.equal(mapped.type === 'machine-learning-model' ? 'model' : mapped.properties.find(({name}) => name === 'acs:kind').value, component.type);
-      const parents = component.registration_provenance?.derived_from;
-      if (parents) {
-        assert.ok(parents.every((id) => nodes.has(id)));
-        assert.deepEqual(JSON.parse(mapped.properties.find(({name}) => name === 'acs:provenance:derived_from').value), parents);
-      }
-      for (const rule of rules.filter(({kind, edge}) => kind === component.type && edge)) {
-        const targets = rule.path.reduce((value, field) => value?.[field], component);
-        const edges = (cdx.blueprints ?? []).flatMap(({relationships}) => relationships)
-          .filter(({ref}) => ref === component.id).flatMap(({custom}) => custom).filter(({type}) => type === rule.edge);
-        if (targets?.length) {
-          const targetKind = { tools: 'tool', mcp_servers: 'mcp_server', a2a_peers: 'a2a_peer', models: 'model', composed_skills: 'skill' }[rule.field];
-          assert.ok(targets.every((id) => ids.get(id)?.type === targetKind));
-          assert.deepEqual(edges.flatMap((edge) => edge.targets), targets);
-        } else {
-          assert.equal(edges.length, 0);
-          if (targets) assert.ok(mapped.properties.some(({name,value}) => name === rule.edge.replace('acs:', 'acs:empty:') && value === 'true'));
-        }
-      }
-    }
-  }
+test('mapping rule semantics preserve source facts in the public and regression fixtures', async (t) => {
+  const [rules, pairs] = await Promise.all([mappingRules(), mappingPairs()]);
+  const ids = Array.from(rules, ({ id }) => id).sort();
+  t.diagnostic('Mapping rule inventory (' + ids.length + '): ' + ids.join(', '));
+  assertRuleBindings(rules);
+  const covered = new Set();
+  for (const pair of pairs) assertPairSemantics(pair, (value) => hash(canonical(value)), covered);
+  const uncovered = ids.filter((id) => !covered.has(id));
+  t.diagnostic('Semantic fixture coverage (' + covered.size + '): ' + [...covered].sort().join(', '));
+  t.diagnostic('Uncovered mapping rule IDs: ' + (uncovered.join(', ') || 'none'));
+  assert.deepEqual([...covered].sort(), ids, 'Each mapping rule must have an independently asserted fixture value');
 });
 
 test('comparison uses stable IDs and typed relationships and preserves value distinctions', async () => {
@@ -163,6 +121,47 @@ test('CycloneDX stage diff compares stable references, typed edges and order-ins
   model.version = '2';
   assert.deepEqual(compareCycloneDx(discovery, reorder).rows,
     [{ kind: 'Component field changed', id: model.refId, field: 'version', before: '1', after: '2' }]);
+});
+
+test('ACS startup and runtime capture the Ledger Search tool and its outgoing MCP relationship', async () => {
+  const rules = await mappingRules(await text('data/mapping.csv'));
+  const startup = await fixture('startup.acs.json');
+  const runtime = await fixture('runtime.acs.json');
+  const summarize = ({ id, edge, path, before, after }) => ({ id, edge, path, before, after });
+  const expected = {
+    id: 'ledger-mcp-server', edge: 'acs:exposes-tool', path: ['mcp_server_fields', 'tools'],
+    before: ['balance-tool'], after: ['balance-tool', 'search-tool'],
+  };
+  for (const [before, after, membership, relationship] of [
+    [startup, runtime, 'added', expected],
+    [runtime, startup, 'removed', { ...expected, before: expected.after, after: expected.before }],
+  ]) {
+    const result = compareSnapshots(before, after, rules);
+    assert.deepEqual(result[membership].map(({ value: { id, name, type } }) => ({ id, name, type })),
+      [{ id: 'search-tool', name: 'Search', type: 'tool' }]);
+    assert.deepEqual(result[membership === 'added' ? 'removed' : 'added'], []);
+    assert.deepEqual(result.relationships.map(summarize), [relationship]);
+    assert.deepEqual(result.changed, []);
+    assert.deepEqual(result.issues, []);
+  }
+});
+
+test('an added or removed block reports its ordinary field and typed relationship once', async () => {
+  const rules = await mappingRules(await text('data/mapping.csv'));
+  const server = { id: 'ledger', type: 'mcp_server' };
+  const snapshot = (component) => ({ agent: { agent_id: 'agent' }, components: [component] });
+  const absent = snapshot(server);
+  const present = snapshot({ ...server, mcp_server_fields: { protocol_version: '2025-03-26', tools: ['search'] } });
+  const project = ({ path, before, after, edge }) => [path.join('.'), before, after, edge];
+  const diffs = [compareSnapshots(absent, present, rules), compareSnapshots(present, absent, rules)];
+  assert.deepEqual(diffs.map(({ relationships }) => relationships.map(project)), [
+    [['mcp_server_fields.tools', undefined, ['search'], 'acs:exposes-tool']],
+    [['mcp_server_fields.tools', ['search'], undefined, 'acs:exposes-tool']],
+  ]);
+  assert.deepEqual(diffs.map(({ changed }) => changed.map(project)), [
+    [['mcp_server_fields.protocol_version', undefined, '2025-03-26', undefined]],
+    [['mcp_server_fields.protocol_version', '2025-03-26', undefined, undefined]],
+  ]);
 });
 
 test('public model references identify the bundled sample file and resolve the Ledger document revision', async () => {
@@ -320,6 +319,150 @@ test('BOM references fold only the hexadecimal UUID', () => {
   assert.equal(sameBomReference(document, upperUuid + '/1#Model-A'), false);
   assert.equal(sameBomReference(document, upperUuid + '/2'), false);
   assert.equal(sameBomReference('Model-A', 'model-a'), false);
+});
+
+const model = { name: 'Example/Model', version: 'abc1234' };
+const componentRef = 'pkg:huggingface/Example/Model@abc1234';
+const entry = { type: 'machine-learning-model', version: model.version, purl: componentRef, 'bom-ref': componentRef };
+const matching = 'Matching recorded identifier and revision';
+
+function identity(aibom, aibomComponentRef, observedModel = model) {
+  const record = { aibom: 'model.json' };
+  if (aibomComponentRef !== undefined) record.aibomComponentRef = aibomComponentRef;
+  return inspectModelIdentity(observedModel, { record, aibom });
+}
+
+test('one top-level model resolves with an omitted, empty or exact selector', () => {
+  const aibom = { components: [entry] };
+  assert.deepEqual(modelEntries(aibom), [{ entry, path: ['components', 0] }]);
+  for (const selector of [undefined, '', componentRef]) {
+    const result = identity(aibom, selector);
+    assert.equal(result.status, matching);
+    assert.deepEqual(result.path, ['components', 0]);
+  }
+  assert.equal(identity(aibom, 'unmatched').status, 'Mismatch');
+});
+
+test('one metadata model resolves with or without its explicit reference', () => {
+  const aibom = { metadata: { component: entry } };
+  const results = [undefined, componentRef].map((selector) => identity(aibom, selector));
+  const expected = { status: matching, path: ['metadata', 'component'] };
+  assert.deepEqual(results.map(({ status, path }) => ({ status, path })), [expected, expected]);
+  assert.deepEqual(modelEntries(aibom), [{ entry, path: ['metadata', 'component'] }]);
+});
+
+test('one non-empty BOM reference deduplicates a model repeated across both locations', () => {
+  const aibom = { metadata: { component: { ...entry } }, components: [entry] };
+  assert.deepEqual(modelEntries(aibom), [{ entry, path: ['components', 0] }]);
+  for (const selector of [undefined, componentRef]) {
+    const result = identity(aibom, selector);
+    assert.equal(result.status, matching);
+    assert.strictEqual(result.entry, entry);
+    assert.deepEqual(result.path, ['components', 0]);
+  }
+});
+
+test('a shared BOM reference preserves different model identity fields with their source paths', () => {
+  const entryWithCommit = {
+    ...entry,
+    name: 'Model',
+    group: 'Example',
+    externalReferences: [{url: 'https://huggingface.co/Example/Model/commit/abc1234' + '0'.repeat(33)}],
+  };
+  for (const change of [
+    {name: 'Other model'},
+    {group: 'Other'},
+    {purl: 'pkg:huggingface/Example/Other@abc1234'},
+    {version: 'abc1235'},
+    {externalReferences: [{url: 'https://huggingface.co/Example/Model/commit/abc1234' + '1'.repeat(33)}]},
+  ]) {
+    const subject = { ...entryWithCommit, ...change };
+    const aibom = { metadata: { component: subject }, components: [entryWithCommit] };
+    for (const selector of [undefined, componentRef]) {
+      const result = identity(aibom, selector);
+      assert.equal(result.status, 'Mismatch');
+      assert.deepEqual(result.candidates.map(({entry, path}) => [entry, path]), [
+        [subject, ['metadata', 'component']], [entryWithCommit, ['components', 0]],
+      ]);
+    }
+  }
+});
+
+test('metadata duplicates compare identity and BOM-Link references in nested and draft inventories', () => {
+  const lower = 'urn:cdx:abcdef01-2345-6789-abcd-ef0123456789/1#Model-A';
+  const upper = 'urn:cdx:ABCDEF01-2345-6789-ABCD-EF0123456789/1#Model-A';
+  const subject = { ...entry, 'bom-ref': lower };
+  const shapes = [
+    [(listed) => ({components: [{type: 'library', components: [listed]}]}), ['components', 0, 'components', 0]],
+    [(listed) => ({inventories: [{components: [listed]}]}), ['inventories', 0, 'components', 0]],
+  ];
+  for (const [shape, path] of shapes) {
+    const listed = { ...entry, 'bom-ref': undefined, refId: upper, version: 'ABC1234' };
+    const bom = (candidate) => ({metadata: {component: subject}, ...shape(candidate)});
+    assert.deepEqual(modelEntries(bom(listed)), [{entry: listed, path}]);
+    assert.equal(identity(bom(listed), lower).status, matching);
+    const conflict = identity(bom({ ...listed, version: 'abc1235' }), lower);
+    assert.equal(conflict.status, 'Mismatch');
+    assert.deepEqual(conflict.candidates.map((candidate) => candidate.path), [['metadata', 'component'], path]);
+    const differentFragment = bom({ ...listed, refId: upper.replace('#Model-A', '#model-a') });
+    assert.equal(modelEntries(differentFragment).length, 2);
+    assert.equal(identity(differentFragment).status, 'Insufficient evidence');
+    assert.deepEqual(identity(differentFragment, lower).path, ['metadata', 'component']);
+  }
+});
+
+test('distinct, omitted or empty BOM references in both locations preserve ambiguous lookup', () => {
+  const observed = {};
+  for (const [label, refs] of [
+    ['distinct', ['metadata-model', 'listed-model']], ['omitted', []], ['empty', ['', '']],
+  ]) {
+    const candidates = refs.length ? refs.map((ref) => ({ ...entry, 'bom-ref': ref })) :
+      Array.from({ length: 2 }, () => ({ type: entry.type, version: entry.version, purl: entry.purl }));
+    const aibom = { metadata: { component: candidates[0] }, components: [candidates[1]] };
+    observed[label] = [undefined, '', 'unmatched', ...refs.filter(Boolean)].map((selector) => {
+      const { status, detail, path } = identity(aibom, selector);
+      return status === 'Insufficient evidence' ? [status, detail] : [status, path];
+    });
+  }
+  const insufficient = ['Insufficient evidence', 'Multiple machine-learning-model entries match.'];
+  const ambiguous = [insufficient, insufficient, ['Mismatch', undefined]];
+  assert.deepEqual(observed, {
+    distinct: [...ambiguous, [matching, ['metadata', 'component']], [matching, ['components', 0]]],
+    omitted: ambiguous,
+    empty: ambiguous,
+  });
+});
+
+test('distinct hexadecimal revisions and case-sensitive tags differ', () => {
+  const aibom = { components: [entry] };
+  assert.equal(identity(aibom, undefined, { ...model, version: 'abc1235' }).status, 'Mismatch');
+  const tagged = { components: [{ type: entry.type, version: 'Release-A', purl: 'pkg:huggingface/Example/Model' }] };
+  assert.equal(identity(tagged, undefined, { ...model, version: 'Release-A' }).status, matching);
+  assert.equal(identity(tagged, undefined, { ...model, version: 'release-a' }).status, 'Mismatch');
+});
+
+test('mixed-case hexadecimal revisions and upstream commit prefixes agree', () => {
+  const revision = 'ABC1234' + '0'.repeat(33);
+  const aibom = { components: [{ ...entry, externalReferences: [{ url: 'https://huggingface.co/Example/Model/commit/' + revision }] }] };
+  const result = identity(aibom, componentRef, { ...model, version: 'AbC1234' });
+  assert.equal(result.status, matching);
+  assert.deepEqual(result.upstreamCommits, [{ id: model.name, revision, path: ['components', 0, 'externalReferences', 0, 'url'] }]);
+});
+
+const bomLink = 'urn:cdx:12345678-abcd-4321-9876-abcdef123456/1';
+const equivalentBomLink = 'urn:cdx:12345678-ABCD-4321-9876-ABCDEF123456/1';
+const linkedModel = { components: [{ ...entry, 'bom-ref': bomLink + '#Model' }] };
+
+test('BOM-Link lookup preserves document ID, document revision and fragment case', () => {
+  assert.equal(identity(linkedModel, bomLink + '#Model').status, matching);
+  for (const different of [bomLink.replace('12345678', '87654321') + '#Model', bomLink.slice(0, -1) + '2#Model', bomLink + '#model']) {
+    assert.equal(identity(linkedModel, different).status, 'Mismatch', different);
+  }
+});
+
+test('BOM-Link lookup folds UUID case while keeping fragments case sensitive', () => {
+  assert.equal(identity(linkedModel, equivalentBomLink + '#Model').status, matching);
+  assert.equal(identity(linkedModel, equivalentBomLink + '#model').status, 'Mismatch');
 });
 
 test('the checked-in bundle matches its inputs and only uses indexed public examples', async () => {

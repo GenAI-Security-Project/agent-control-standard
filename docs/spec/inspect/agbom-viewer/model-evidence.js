@@ -1,0 +1,254 @@
+const agbomModelEvidence = (() => {
+  const items = (value) => Array.isArray(value) ? value : [];
+
+  function modelEntries(bom) {
+    function visitEntry(entry, path) {
+      return [
+        ...(entry?.type === 'machine-learning-model' ? [{entry, path}] : []),
+        ...visit(entry?.components, [...path, 'components']),
+      ];
+    }
+
+    function visit(entries, prefix) {
+      return items(entries).flatMap((entry, i) => visitEntry(entry, [...prefix, i]));
+    }
+
+    const subject = bom.metadata?.component;
+    const subjectPath = ['metadata', 'component'];
+    const listed = [
+      ...visit(subject?.components, [...subjectPath, 'components']),
+      ...visit(bom.components, ['components']),
+      ...items(bom.inventories).flatMap((inventory, i) => visit(inventory?.components, ['inventories', i, 'components'])),
+    ];
+    if (subject?.type !== 'machine-learning-model') return listed;
+    const duplicates = listed.filter(({entry}) => shareModelReference(subject, entry));
+    return duplicates.length && duplicates.every(({entry}) => sameModelIdentity(subject, entry))
+      ? listed : [{entry: subject, path: subjectPath}, ...listed];
+  }
+
+  const uuidPattern = '[\\da-f]{8}(?:-[\\da-f]{4}){3}-[\\da-f]{12}';
+  const bomLinkPattern = new RegExp('^(urn:cdx:)(' + uuidPattern + ')/([1-9]\\d*)(?:#(.*))?$', 'i');
+  const serialPattern = new RegExp('^urn:uuid:(' + uuidPattern + ')$', 'i');
+
+  function parseBomLink(reference) {
+    const match = typeof reference === 'string' && bomLinkPattern.exec(reference);
+    if (!match) return undefined;
+    const [, , uuid, revision, fragment] = match;
+    return { reference, uuid, revision, fragment, document: 'urn:cdx:' + uuid + '/' + revision };
+  }
+
+  function aibomDocumentLink(bom) {
+    const serial = typeof bom?.serialNumber === 'string' && serialPattern.exec(bom.serialNumber);
+    if (serial && Number.isInteger(bom.version) && bom.version > 0) return 'urn:cdx:' + serial[1] + '/' + bom.version;
+  }
+
+  function bomReferenceKey(value) {
+    if (typeof value !== 'string') return value;
+    return value.replace(bomLinkPattern, (_, prefix, uuid, revision, fragment) =>
+      prefix + uuid.toLowerCase() + '/' + revision + (fragment === undefined ? '' : '#' + fragment));
+  }
+
+  function sameBomReference(before, after) {
+    return bomReferenceKey(before) === bomReferenceKey(after);
+  }
+
+  const gitSha1 = /^[\da-f]{7,40}$/i;
+  const revisionKey = (value) => typeof value === 'string' && (gitSha1.test(value) || /^[\da-f]{64}$/i.test(value))
+    ? value.toLowerCase() : value;
+
+  function packageIdentity(value) {
+    if (typeof value !== 'string') return {};
+    const match = /^pkg:huggingface\/([^@?#]+)(?:@([^?#]+))?(?:[?#].*)?$/i.exec(value);
+    if (match) return { id: match[1], revision: match[2], source: 'Hugging Face' };
+    const packageRef = /^(pkg:[a-z][a-z0-9.+-]*\/[^@?#]+)(?:@([^?#]+))?(?:[?#].*)?$/i.exec(value);
+    return packageRef ? { id: packageRef[1], revision: packageRef[2] } : {};
+  }
+
+  function repositoryName(value) {
+    return typeof value === 'string' && /^[\w.-]+\/[\w.-]+$/.test(value) ? value : undefined;
+  }
+
+  function modelReferences(entry) {
+    return [entry['bom-ref'], entry.refId].filter((value) => typeof value === 'string' && value !== '');
+  }
+
+  function hasModelReference(entry, target) {
+    return modelReferences(entry).some((reference) => sameBomReference(reference, target));
+  }
+
+  function matchesComponentLink(entry, {fragment, reference}) {
+    return !!fragment && (hasModelReference(entry, fragment) || hasModelReference(entry, reference));
+  }
+
+  function shareModelReference(left, right) {
+    return modelReferences(left).some((reference) => hasModelReference(right, reference));
+  }
+
+  function upstreamEvidence(entry, path) {
+    return items(entry.externalReferences).flatMap((reference, i) => {
+      if (typeof reference?.url !== 'string') return [];
+      const match = /^https:\/\/huggingface\.co\/([^/]+\/[^/]+)\/commit\/([\da-f]{40})\/?$/i.exec(reference.url);
+      return match ? [{ id: match[1], revision: match[2], path: [...path, 'externalReferences', i, 'url'] }] : [];
+    });
+  }
+
+  function purlKey(value) {
+    return packageIdentity(value).revision
+      ? value.replace(/@([^?#]+)(?=[?#]|$)/, (_, revision) => '@' + revisionKey(revision))
+      : value;
+  }
+
+  const identityFact = (source, label, value, path) => ({source, label, value, path});
+  const aibomFact = (label, value, path) => identityFact('aibom', label, value, path);
+  const associationFact = (label, value, field) => identityFact('association', label, value, [field]);
+  const acsFact = (label, value, field) => identityFact('acs', label, value, [field]);
+
+  const identityFields = [
+    ['name', 'Model name', (value) => value],
+    ['group', 'Model group', (value) => value],
+    ['purl', 'Model PURL', purlKey],
+    ['version', 'Model revision', revisionKey],
+  ];
+  const commitKeys = (commits) => new Set(commits.map(({id, revision}) => id + '@' + revisionKey(revision)));
+  function sameCommits(left, right) {
+    const a = commitKeys(left);
+    const b = commitKeys(right);
+    return a.size === b.size && [...a].every((commit) => b.has(commit));
+  }
+
+  function sameModelIdentity(left, right) {
+    return identityFields.every(([field, , key]) => key(left[field]) === key(right[field])) &&
+      sameCommits(upstreamEvidence(left, []), upstreamEvidence(right, []));
+  }
+
+  function upstreamCommitFact(aibom, {path}) {
+    return aibomFact('Upstream commit URL', path.reduce((value, key) => value[key], aibom), path);
+  }
+
+  function distinctIdentityEvidence(aibom, candidates) {
+    const facts = identityFields.flatMap(([field, label, key]) =>
+      new Set(candidates.map(({entry}) => key(entry[field]))).size > 1
+        ? candidates.map(({entry, path}) => aibomFact(label, entry[field], [...path, field])) : []);
+    if (candidates.some(({upstreamCommits}) => !sameCommits(upstreamCommits, candidates[0].upstreamCommits))) {
+      facts.push(...candidates.flatMap(({path, upstreamCommits}) => upstreamCommits.length
+        ? upstreamCommits.map((commit) => upstreamCommitFact(aibom, commit))
+        : [aibomFact('Upstream commit URL', undefined, [...path, 'externalReferences'])]));
+    }
+    return facts;
+  }
+
+  function componentReferenceEvidence({entry, path}) {
+    return ['bom-ref', 'refId'].flatMap((field) => entry[field]
+      ? [aibomFact('Model ' + field, entry[field], [...path, field])] : []);
+  }
+
+  const linkFact = ({reference, path}) => identityFact('cdx', 'Component BOM-Link', reference, path);
+
+  function inspectModelIdentity(model, association, componentLinks = []) {
+    const {record, aibom} = association;
+    if (!record.aibom && !association.aibomFile) return { status: 'No AIBOM supplied' };
+    if (!aibom) return { status: 'AIBOM reference supplied but unavailable' };
+    const selector = record.aibomComponentRef;
+    const entries = modelEntries(aibom);
+    const document = aibomDocumentLink(aibom);
+    const links = componentLinks.filter((link) => sameBomReference(document, link.document));
+    if (componentLinks.length && !links.length) {
+      return { status: 'Mismatch', detail: 'The component BOM-Link points to a different document UUID or BOM revision.' };
+    }
+    const matches = entries.filter(({entry}) => links.length
+      ? links.some((link) => matchesComponentLink(entry, link))
+      : !selector || hasModelReference(entry, selector));
+    const conflicts = new Set();
+    for (const match of matches) {
+      for (const candidate of entries) {
+        if (match !== candidate && shareModelReference(match.entry, candidate.entry) && !sameModelIdentity(match.entry, candidate.entry)) {
+          conflicts.add(match);
+          conflicts.add(candidate);
+        }
+      }
+    }
+    if (conflicts.size) {
+      const candidates = entries.filter((candidate) => conflicts.has(candidate)).map(({entry, path}) =>
+        ({entry, path, upstreamCommits: upstreamEvidence(entry, path)}));
+      return { status: 'Mismatch', detail: 'Model entries share a BOM reference but record different identity fields.',
+        candidates, disagreements: distinctIdentityEvidence(aibom, candidates) };
+    }
+    const selectorFact = associationFact('Association component reference', selector, 'aibomComponentRef');
+    if (matches.length > 1 || (!matches.length && !selector && !links.length)) {
+      return { status: 'Insufficient evidence', detail: matches.length
+        ? 'Multiple machine-learning-model entries match.' : 'No matching machine-learning-model entry.' };
+    }
+    if (!matches.length) {
+      return { status: 'Mismatch', detail: links.length
+        ? 'The BOM-Link fragment does not identify a machine-learning-model entry.' : 'No matching machine-learning-model entry.',
+        disagreements: [
+          ...(links.length ? links.map(linkFact) : [selectorFact]),
+          ...(entries.length === 1 ? componentReferenceEvidence(entries[0]) : []),
+        ] };
+    }
+    const {entry, path} = matches[0];
+    if (links.length && selector && !hasModelReference(entry, selector) &&
+        !links.some((link) => sameBomReference(link.reference, selector) && matchesComponentLink(entry, link))) {
+      return { status: 'Mismatch', detail: 'The BOM-Link fragment and the local association identify different model components.',
+        disagreements: [selectorFact, ...links.filter((link) => matchesComponentLink(entry, link)).map(linkFact)] };
+    }
+    const refField = entry['bom-ref'] == null ? 'refId' : 'bom-ref';
+    const ref = packageIdentity(entry[refField]);
+    const purl = packageIdentity(entry.purl);
+    const declared = typeof record.identifier === 'string' ? packageIdentity(record.identifier).id ?? record.identifier : undefined;
+    const acsName = repositoryName(model.name);
+    const expected = declared ?? acsName;
+    const identifier = purl.id ?? ref.id;
+    const upstreamCommits = upstreamEvidence(entry, path);
+    const facts = { entry, path, expected, identifier, source: purl.source ?? ref.source, upstreamCommits };
+    const acsNameFact = acsFact('Model identifier', acsName, 'name');
+    const declaredFact = associationFact('Model identifier', declared, 'identifier');
+    const observed = [
+      aibomFact('Model identifier in PURL', purl.id, [...path, 'purl']),
+      aibomFact('Model identifier in ' + refField, ref.id, [...path, refField]),
+    ].filter(({value}) => value);
+    const recordedRevisions = [
+      acsFact('Model revision', model.version, 'version'),
+      associationFact('Model revision', record.revision, 'revision'),
+    ].filter(({value}) => typeof value === 'string' && value);
+    const observedRevisions = [
+      aibomFact('Model revision', entry.version, [...path, 'version']),
+      aibomFact('Model revision in PURL', purl.revision, [...path, 'purl']),
+      aibomFact('Model revision in ' + refField, ref.revision, [...path, refField]),
+    ].filter(({value}) => typeof value === 'string' && value);
+    const disagreements = new Set();
+    if (declared && acsName && declared !== acsName) {
+      disagreements.add(acsNameFact);
+      disagreements.add(declaredFact);
+    }
+    const identifierEvidence = [declared == null ? acsNameFact : declaredFact, ...observed].filter(({value}) => value);
+    if (new Set(identifierEvidence.map(({value}) => value)).size > 1) {
+      identifierEvidence.forEach((fact) => disagreements.add(fact));
+    }
+    const revisionEvidence = [...recordedRevisions, ...observedRevisions];
+    if (new Set(revisionEvidence.map(({value}) => revisionKey(value))).size > 1) {
+      revisionEvidence.forEach((fact) => disagreements.add(fact));
+    }
+    for (const commit of upstreamCommits) {
+      const observedId = observed[0];
+      const observedRevision = observedRevisions[0];
+      const differentId = observedId && commit.id !== observedId.value;
+      const differentRevision = observedRevision && gitSha1.test(observedRevision.value) &&
+        !revisionKey(commit.revision).startsWith(revisionKey(observedRevision.value));
+      if (differentId) disagreements.add(observedId);
+      if (differentRevision) disagreements.add(observedRevision);
+      if (differentId || differentRevision) disagreements.add(upstreamCommitFact(aibom, commit));
+    }
+    if (disagreements.size) {
+      return { ...facts, status: 'Mismatch', detail: 'Recorded model identifiers or revisions disagree.', disagreements: [...disagreements] };
+    }
+    if (!expected || !observed.length || !recordedRevisions.length || !entry.version) {
+      return { ...facts, status: 'Insufficient evidence', detail: 'A comparable repository identifier and recorded model revision are needed on both sides.' };
+    }
+    return { ...facts, status: 'Matching recorded identifier and revision' };
+  }
+
+  return { aibomDocumentLink, inspectModelIdentity, modelEntries, parseBomLink, sameBomReference };
+})();
+
+if (typeof module === 'object' && module.exports) module.exports = agbomModelEvidence;

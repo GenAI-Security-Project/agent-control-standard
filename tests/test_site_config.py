@@ -51,7 +51,7 @@ def test_agbom_viewer_source_matches_public_package():
     assert viewer.is_dir() and not viewer.is_symlink(), f"Expected a directory at {viewer_path.as_posix()}"
     index_path = "examples/index.json"
     allowed = {
-        "index.html", "viewer.css", "viewer.js", "use-cases.js", "viewer-data.js",
+        "index.html", "viewer.css", "viewer.js", "use-cases.js", "viewer-data.js", "model-evidence.js",
         "assets/InterVariable.woff2", "assets/OFL.txt", "assets/CHECKSUMS.txt", index_path,
     }
     files = set()
@@ -208,8 +208,8 @@ REVIEWED_SCRIPT_HOSTS = {
     # Schema links open on demand. Reserved example hosts appear as values in the bundled BOMs.
     "spec/inspect/agbom-viewer/viewer.js": {"github.com"},
     "spec/inspect/agbom-viewer/viewer-data.js": {
-        "example.org", "kb.example.com", "ledger.example.com", "models.example.com",
-        "peer.example.com", "skills.example.com",
+        "cyclonedx.org", "example.org", "huggingface.co", "kb.example.com", "ledger.example.com",
+        "models.example.com", "peer.example.com", "skills.example.com",
     },
 }
 # A URL built at runtime, such as `https://${e}`, names no host this scan can read. The
