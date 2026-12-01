@@ -325,8 +325,9 @@ export type CreateOtelTraceExporterOptions = {
   exportTimeoutMs?: number;
   /** Defaults to RETRY_BACKOFF_MS. Tests pass a short one. */
   retryBackoffMs?: number;
-  /** Called with the cause of each outage of an output, once for an output
-   * that cannot be built, and at most once more for a failure of the
+  /** Called with the cause of each outage of an output, with the failure
+   * that opens its breaker, with its failed shutdown, once for an
+   * output that cannot be built, and at most once more for a failure of the
    * exporter as a whole. Defaults to one stderr line each. An output's other
    * lines (still failing, recovered, total) always go to stderr. */
   onError?: (error: unknown) => void;
@@ -386,6 +387,15 @@ function isolated({ label, exporter }: Output, { exportTimeoutMs, retryBackoffMs
   let saidAt = 0;
   let droppedAtLastDelivery = 0;
 
+  const reasonOf = (cause: unknown): string => {
+    try {
+      return String(cause instanceof Error ? cause.message : cause);
+    } catch {
+      // String() throws on some values. The failure is still reported.
+      return "an error that cannot be printed";
+    }
+  };
+
   // `cause` marks an outage's first drop, or the failure that opens the
   // breaker after a full queue began it. Both are reported at once. Other
   // drops are reported at most once a minute.
@@ -395,13 +405,7 @@ function isolated({ label, exporter }: Output, { exportTimeoutMs, retryBackoffMs
     if (cause !== undefined) {
       failing = true;
       saidAt = now;
-      let reason = "an error that cannot be printed";
-      try {
-        reason = String(cause instanceof Error ? cause.message : cause);
-      } catch {
-        // String() throws on some values. The drop is still reported.
-      }
-      say(`${to} failed: ${reason}. Dropping spans until it recovers, ${dropped} dropped so far.`, cause);
+      say(`${to} failed: ${reasonOf(cause)}. Dropping spans until it recovers, ${dropped} dropped so far.`, cause);
     } else if (now - saidAt >= DROP_REPORT_INTERVAL_MS) {
       saidAt = now;
       say(`${to} is still failing, ${dropped} span(s) dropped so far.`);
@@ -500,14 +504,16 @@ function isolated({ label, exporter }: Output, { exportTimeoutMs, retryBackoffMs
       try {
         await exporter.shutdown();
       } catch (error) {
-        failed(0, error);
+        say(`${to} could not shut down: ${reasonOf(error)}.`, error);
       }
     },
+    // The SDK's batch processor never calls this. A failed flush would drop
+    // no span by itself, so this only reports.
     async forceFlush(): Promise<void> {
       try {
         await exporter.forceFlush?.();
       } catch (error) {
-        failed(0, error);
+        say(`${to} could not flush: ${reasonOf(error)}.`, error);
       }
     },
   };
@@ -603,7 +609,8 @@ export function createOtelTraceExporter({
 
   // Set once shutdown has printed the totals, so a later timeout stays quiet.
   let finished = false;
-  /** An outage's cause goes to onError when there is one, else to stderr. */
+  /** A cause, of an outage or a failed shutdown, goes to onError when there
+   * is one, else to stderr. */
   const say = (line: string, cause?: unknown): void => {
     if (finished) {
       return;

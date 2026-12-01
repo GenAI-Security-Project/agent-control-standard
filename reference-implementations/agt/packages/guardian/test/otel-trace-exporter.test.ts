@@ -2715,6 +2715,29 @@ describe("createOtelTraceExporter -- issue #282: failed and stalled outputs", ()
     ]);
   });
 
+  it("prints its own line when a healthy output's shutdown rejects, and counts no drop for it", async () => {
+    const lines = stderrLines();
+    const exported: ReadableSpan[] = [];
+    const refusing: SpanExporter = {
+      export(spans, resultCallback): void {
+        exported.push(...spans);
+        resultCallback({ code: ExportResultCode.SUCCESS });
+      },
+      async shutdown(): Promise<void> {
+        throw new Error("refused");
+      },
+    };
+    const exporter = createOtelTraceExporter({ spanExporter: refusing, methodsEvaluated: METHODS_EVALUATED });
+
+    endSteps(exporter, 3);
+    await exporter.shutdown();
+
+    expect(exported).toHaveLength(3);
+    expect(lines).toEqual(["otel trace export to span exporter could not shut down: refused."]);
+    const quoted = lines[0]!.replace("span exporter", "<path or URL>").replace("refused", "<reason>");
+    expect(GUARDIAN_README.includes(`\`${quoted}\``)).toBe(true);
+  });
+
   it("writes every span, in order, when a flush hands a healthy file more than one batch at once", async () => {
     const lines = stderrLines();
     const dir = mkdtempSync(join(tmpdir(), "acs-otel-file-burst-"));

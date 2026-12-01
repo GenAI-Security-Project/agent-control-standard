@@ -151,6 +151,7 @@ These are the messages export can print, with what each one means. None of them 
 - `otel trace export to <path or URL> is still failing, <N> span(s) dropped so far.` At most once a minute, while that output keeps dropping spans.
 - `otel trace export to <path or URL> recovered, <N> span(s) dropped so far.` The output took a batch again, and spans that end from here on reach it. The `<N>` dropped ones are not sent later.
 - `otel trace export to <path or URL> dropped <N> of <M> span(s).` at shutdown, only for an output that dropped any. `<M>` spans ended, and `<N>` of them never reached that output.
+- `otel trace export to <path or URL> could not shut down: <reason>.` at shutdown. That output's own shutdown failed. It drops no span by itself, so no count changes.
 - `otel trace export to <path or URL> disabled after failure: <reason>`. That output could not be set up, for example a file path that cannot be created or an endpoint that is not a URL. It is off until the Guardian restarts with a value that works. The other output keeps running.
 - `otel trace exporter disabled after failure: <reason>`, with no output named. The exporter as a whole stopped, for example because `otel-mapping.json` didn't load. No spans reach either output for the rest of the process.
 - `otel trace exporter shutdown disabled after failure: did not finish within 3000 ms; unexported spans were dropped`. An output stalled at shutdown. The spans still in its queue are lost.
