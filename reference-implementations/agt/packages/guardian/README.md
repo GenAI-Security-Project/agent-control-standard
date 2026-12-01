@@ -89,7 +89,7 @@ When a write or send fails, or has not answered within three seconds, the Guardi
 
 A span that ends while an output's queue already holds 2048 is dropped and counted the same way. A dropped span is not sent later.
 
-The Guardian prints each output's count on stderr at the first drop, at most once a minute while drops go on, when the output recovers, and at shutdown. [Troubleshooting](#troubleshooting) quotes the lines.
+The Guardian prints each output's count on stderr at the first drop, again if a full queue caused that drop and a write or send then fails or times out, at most once a minute while drops go on, when the output recovers, and at shutdown. [Troubleshooting](#troubleshooting) quotes the lines.
 
 The diagram shows the exporter's inside. Look for the split after a span ends: each output gets its own batch processor and its own failure switch, so nothing on one side can stop the other.
 

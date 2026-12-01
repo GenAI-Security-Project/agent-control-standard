@@ -2693,7 +2693,7 @@ describe("createOtelTraceExporter -- issue #282: failed and stalled outputs", ()
     ]);
   }, 15_000);
 
-  it("reports one first drop for an outage that a full queue began and a stalled export continued", async () => {
+  it("prints the timeout after a full queue began the outage, so the real cause is shown", async () => {
     const lines = stderrLines();
     const never: SpanExporter = {
       export(): void {},
@@ -2710,6 +2710,7 @@ describe("createOtelTraceExporter -- issue #282: failed and stalled outputs", ()
 
     expect(lines).toEqual([
       `otel trace export to span exporter failed: its queue of ${QUEUE} spans is full. Dropping spans until it recovers, 1 dropped so far.`,
+      `otel trace export to span exporter failed: no answer within 50 ms. Dropping spans until it recovers, ${BATCH + 10} dropped so far.`,
       `otel trace export to span exporter dropped ${BATCH + QUEUE + 10} of ${BATCH + QUEUE + 10} span(s).`,
     ]);
   });

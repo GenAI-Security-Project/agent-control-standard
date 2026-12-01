@@ -386,8 +386,9 @@ function isolated({ label, exporter }: Output, { exportTimeoutMs, retryBackoffMs
   let saidAt = 0;
   let droppedAtLastDelivery = 0;
 
-  // `cause` marks an outage's first drop, reported at once. Later drops are
-  // reported at most once a minute.
+  // `cause` marks an outage's first drop, or the failure that opens the
+  // breaker after a full queue began it. Both are reported at once. Other
+  // drops are reported at most once a minute.
   const drop = (count: number, cause?: unknown): void => {
     dropped += count;
     const now = performance.now();
@@ -416,7 +417,7 @@ function isolated({ label, exporter }: Output, { exportTimeoutMs, retryBackoffMs
     }
     open = true;
     retryAt = performance.now() + backoffMs;
-    drop(count, opening && !failing ? (error ?? new Error("span export failed")) : undefined);
+    drop(count, opening ? (error ?? new Error("span export failed")) : undefined);
   };
 
   const output: SpanExporter = {
