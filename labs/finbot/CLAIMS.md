@@ -185,4 +185,4 @@ The signer fills in the row with a name, an ISO date, the full commit SHA the le
 
 | Signed by | Date | Commit | Ledger sha256 |
 |---|---|---|---|
-| Rock Lambros | 2026-11-30 | 2bbdf73918cee0d9c0f9e81a0a7eafc6eb708f25 | 8b79dfe772bfa616ed04e078fceabf9efc31d45559693deb826c107101e23b95 |
+| Rock Lambros | 2026-12-01 | ab066b78b9d15b4c880c199903f02fc8a7072385 | 4451c02f26fbc1d4c5bd9ce1a487296cafcce02675ac06f29bea841ea3ef778c |
