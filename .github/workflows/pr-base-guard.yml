@@ -1,10 +1,13 @@
 # Lets only promotions reach the branch that publishes on merge. tools/base_branch_guard.py
 # says what counts as a promotion and why.
 #
-# pull_request_target runs this workflow and the guard as they stand on main, so a pull
-# request cannot rewrite the check that judges it. That trigger is dangerous only when a
-# job runs code from the pull request, and this one never does: it checks out main, fetches
-# the pull request's head as git objects, and compares trees with git plumbing. The token is
+# pull_request_target runs this workflow file as it stands on integration, the default
+# branch, and the job below runs the guard script as it stands on main. So the pull request
+# being judged cannot rewrite the check that judges it. A change to this file that merges
+# into integration does change how pull requests into main are judged, and code-owner
+# review on /.github/ is what covers that. The trigger is dangerous only when a job runs
+# code from the pull request, and this one never does: it checks out main, fetches the
+# pull request's head as git objects, and compares trees with git plumbing. The token is
 # read-only and is not persisted.
 #
 # The job id below is the check run name the protect-main ruleset requires. Renaming the
