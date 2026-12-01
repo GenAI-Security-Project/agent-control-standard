@@ -141,11 +141,14 @@ const QUEUE_SIZE = 2048;
  * this is cut to it. */
 const ATTRIBUTE_VALUE_LENGTH_LIMIT = 4096;
 
-/** The most UTF-8 bytes of text across one span and its events. The limit
- * above bounds one string, not the sum: 64 Provenance objects made a span of
- * about half a megabyte, and a queue holds 2048 spans. The ids are never cut
- * to fit: two 4096-character ids take at most 24 576 bytes, and 32 KiB is
- * the first power of two that holds them. */
+/** The most UTF-8 bytes of text across one span and its events, unless its
+ * ids, decision and failure event alone are more. The limit above bounds one
+ * string, not the sum: 64 Provenance objects made a span of about half a
+ * megabyte, and a queue holds 2048 spans. The ids, the decision and a failure
+ * event are never cut to fit, so when they alone pass this limit every
+ * request string is cut to nothing.
+ * Two 4096-character ids take at most 24 576 bytes, and 32 KiB is the first
+ * power of two that holds them. */
 export const SPAN_BYTE_LIMIT = 32 * 1024;
 
 /** The `service.name` every span carries. The literal key rather than the
@@ -198,8 +201,8 @@ function cutTexts(attributes: Attributes, cut: (value: string) => string): Attri
 
 /** Cuts the strings in `sets` so the span stays within SPAN_BYTE_LIMIT, next
  * to `whole`, which is never cut. A string shorter than an even share keeps
- * all its bytes and the longer ones share the rest, so a decision or a tool
- * name survives and only long values are cut. */
+ * all its bytes and the longer ones share the rest. When `whole` alone passes
+ * the limit, every string in `sets` is cut to nothing. */
 function fitSpanBytes(whole: Attributes[], sets: Attributes[]): Attributes[] {
   const bytes = (value: string): number => Buffer.byteLength(value, "utf8");
   const clipped = sets.map((attributes) => cutTexts(attributes, (value) => clip(value)));
@@ -811,8 +814,10 @@ export function createOtelTraceExporter({
         failure = failureAttributes(stepSpan, "timeout", { timeoutMs });
       }
     }
-    // The step's attributes and its decision event share one SPAN_BYTE_LIMIT.
-    const [held, decided = {}] = fitSpanBytes([stepSpan.claimed, failure ?? {}], [stepSpan.held, attributes]);
+    // Only request values are cut to fit. A cut decision value, such as a
+    // short chain hash, would be wrong in the trace and look right.
+    const decided = cutTexts(attributes, (value) => clip(value));
+    const [held = {}] = fitSpanBytes([stepSpan.claimed, failure ?? {}, decided], [stepSpan.held]);
     span.setAttributes({ ...stepSpan.claimed, ...held });
     if (decided["acs.decision"] !== undefined) {
       span.addEvent(mapping.decisionEventName, decided);

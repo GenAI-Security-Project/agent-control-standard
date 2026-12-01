@@ -2772,6 +2772,36 @@ describe("createOtelTraceExporter -- issue #282: failed and stalled outputs", ()
     expect(decision?.attributes?.["acs.reason_codes"]).toEqual(["dangerous_command"]);
   });
 
+  it("cuts only request values to fit, so a full chain hash survives long ids", async () => {
+    const { exporter, spans } = memoryExporter();
+    exporter.end(
+      exporter.start(
+        largestRequest("é".repeat(4096), "\u{1F600}".repeat(2048), { sessionId: "€".repeat(4096), requestId: "€".repeat(4096) }),
+        "steps/toolCallRequest",
+        TRUSTED,
+      ),
+      decisionResponse(1, { ...DENY, chain_hash: "a".repeat(64) }),
+    );
+    await exporter.flush();
+
+    const event = spans()[0]?.events.find((candidate) => candidate.name === MAPPING.decisionEventName);
+    expect(event?.attributes?.["acs.chain_hash"]).toBe("a".repeat(64));
+  });
+
+  it("counts a long acs.reasoning at the character limit, so a request with short ids keeps its values", async () => {
+    const { exporter, spans } = memoryExporter();
+    exporter.end(
+      exporter.start(toolCallEnvelope("ls", { id: 1 }), "steps/toolCallRequest", TRUSTED),
+      decisionResponse(1, { ...DENY, reasoning: "x".repeat(100_000) }),
+    );
+    await exporter.flush();
+
+    const span = spans()[0]!;
+    expect(span.attributes["gen_ai.tool.name"]).toBe("run_shell");
+    const event = span.events.find((candidate) => candidate.name === MAPPING.decisionEventName);
+    expect(event?.attributes?.["acs.reasoning"]).toBe("x".repeat(4096));
+  });
+
   it("leaves out a character that the 4096-character limit would split", async () => {
     const { exporter, spans } = memoryExporter();
     const sessionId = `${"a".repeat(4095)}\u{1F600}z`;
@@ -2781,9 +2811,9 @@ describe("createOtelTraceExporter -- issue #282: failed and stalled outputs", ()
     expect(spans()[0]?.attributes["acs.session.id"]).toBe("a".repeat(4095));
   });
 
-  // Three long values share what the ids and the failure event leave, so
-  // the span comes within two bytes of the limit. A failure event left out
-  // of the count, or an id counted before it is cut, would show.
+  // Two long values share what the ids, the decision and the failure event
+  // leave, so the span comes within two bytes of the limit. A failure event
+  // left out of the count, or an id counted before it is cut, would show.
   it("counts a late decision's failure event, and an id only after cutting it to the character limit", async () => {
     const { exporter, spans } = memoryExporter({ timeoutConfig: { default_ms: 50 } });
     const request = makeEnvelope(
