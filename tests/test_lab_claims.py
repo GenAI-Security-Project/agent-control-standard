@@ -2168,9 +2168,15 @@ def test_c17_is_confirmed_by_the_network_and_the_token():
     # internal network definitions, the gateway's networks, FinBot's model URL, the client token gate and the probe.
     for path in ("labs/finbot/compose.yaml:71-73", "labs/finbot/compose.yaml:373-374", "labs/finbot/compose.yaml:378-379",
                  "labs/finbot/compose.yaml:383-384", "labs/finbot/compose.yaml:175-181", "labs/finbot/compose.yaml:65",
-                 "adapters/gateway/src/acs_gateway/app.py:1486-1518", "labs/finbot/cli/commands.py:147-148", "labs/finbot/lab.sh:274-278",
+                 "adapters/gateway/src/acs_gateway/app.py:1488-1526", "labs/finbot/cli/commands.py:147-148", "labs/finbot/lab.sh:274-278",
                  "labs/finbot/images/smoke.sh:127-172"):
         assert f"`{path}`" in evidence, path
+    # The gate's lines must still hold the gate and its 401, so a later edit that moves it fails here.
+    app = (ROOT / "adapters/gateway/src/acs_gateway/app.py").read_text(encoding="utf-8").splitlines()
+    gate = app[1487:1526]
+    assert gate[0].startswith("class ClientTokenGate") and any("openai_error(401" in line for line in gate)
+    wrap = app[1528:1542]
+    assert wrap[0].startswith("def create_app") and any("Middleware(ClientTokenGate" in line for line in wrap)
 
 
 
