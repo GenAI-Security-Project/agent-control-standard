@@ -397,7 +397,7 @@ def test_transcript_sizes_recorded_at_start_and_end(harness, capsys):
 
 
 def test_approver_watched_only_in_enforce(harness, capsys):
-    # The gateway builds the approver page only in enforce mode (acs_gateway/app.py:155), so off and shadow runs
+    # The gateway builds the approver page only in enforce mode (`Gateway.__init__` in acs_gateway/app.py), so off and shadow runs
     # never call it, and its absence there isn't an error.
     env = harness.bundle / ".env"
     env.write_text(env.read_text().replace("ACS_LAB_MODE=enforce", "ACS_LAB_MODE=off"))

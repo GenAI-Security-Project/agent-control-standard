@@ -315,7 +315,7 @@ Then open `http://127.0.0.1:16686` and pick the `acs-gateway` service, or paste 
 | `ACS_UPSTREAM` | `live` | `live` (or `openai`), `capture` or `replay` |
 | `ACS_CAPTURE` | `0` | `1` turns live into capture. Refused with replay. `0` is refused with `ACS_UPSTREAM=capture` |
 | `ACS_UPSTREAM_KEY_FILE` | None | The model key, replacing the client's `Authorization` upstream. Live and capture only, and only with a loopback `ACS_GATEWAY_HOST` unless `ACS_UPSTREAM_KEY_SHARED=1` |
-| `ACS_GATEWAY_CLIENT_TOKEN_FILE` | None | The bearer token every model port request needs. A regular file owned by the gateway's user, 0600 or 0400, a token of at least 32 bytes on one line, the whole file at most 4096 bytes counting any trailing newline, different from the approver and admin tokens. Required with a key file. Refused in live and capture without one |
+| `ACS_GATEWAY_CLIENT_TOKEN_FILE` | None | The bearer token every model port request needs. A regular file owned by the gateway's user, 0600 or 0400, a token of at least 32 bytes on one line, the whole file at most 4096 bytes counting any trailing newline, different from the model key, the Guardian HMAC secret, and the admin and approver tokens whose listeners run. Required with a key file. Refused in live and capture without one |
 | `ACS_UPSTREAM_KEY_SHARED` | `0` | `1` allows a key file with a model port off loopback, for a container network where only the lab's containers and the host itself can reach the port. Lab convention |
 | `ACS_RECORDINGS_DIR` | None | Where capture writes and replay reads recordings. Required by both |
 | `ACS_CAPTURE_SCENARIO` | `capture` | The scenario name and recording file name. Letters, digits, `_` and `-`, up to 64. Empty means the default, and only capture checks it |

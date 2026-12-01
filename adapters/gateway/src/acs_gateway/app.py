@@ -1526,11 +1526,12 @@ class ClientTokenGate:
         await response(scope, receive, send)
 
 
-def create_app(config: GatewayConfig) -> Starlette:
+def create_app(config: GatewayConfig, *, admin_token: str | None = None,
+               approver_token: str | None = None) -> Starlette:
     # Read first, so a bad token file stops startup before anything else is built.
     token = load_client_token(config.client_token_file) if config.client_token_file is not None else None
     # Checked here, with the token the gate serves, so every caller of create_app gets the check.
-    check_distinct_tokens(config, token)
+    check_distinct_tokens(config, token, admin_token=admin_token, approver_token=approver_token)
     gateway = Gateway(config)
     routes = [
         Route("/v1/responses", gateway.responses, methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]),
@@ -1584,31 +1585,39 @@ def load_client_token(path: Path) -> str:
     return token
 
 
-def check_distinct_tokens(config: GatewayConfig, token: str | None = None) -> None:
+def check_distinct_tokens(config: GatewayConfig, token: str | None = None, *, admin_token: str | None = None,
+                          approver_token: str | None = None) -> None:
     """Refuses a client token equal to another secret the gateway holds. The model port's client is the governed
     agent. With the approver secret it could release its own held calls, with the admin secret reset the epoch,
     with the model key spend it directly, and with the Guardian HMAC secret sign envelopes as the gateway. The error
     names the two settings, never the values.
 
-    token is the client token create_app already loaded, so the check and the gate judge the same read. Each admin
-    or approver file is read only when its listener runs, as cli.main reads it: the admin token with an admin port,
-    the approver token with an approver port in enforce. A file left set for an unused listener never stops startup."""
+    token, admin_token and approver_token are the values the caller already loaded, so the check judges the same read
+    the gate and the listeners serve. A file is read here only when no value is passed and its component runs: the
+    admin token with an admin port, the approver token with an approver port in enforce, and the Guardian HMAC secret
+    outside off mode, where the Guardian client exists. A file left set for an unused component never stops
+    startup."""
     if config.client_token_file is None:
         return
     client = (token if token is not None else load_client_token(config.client_token_file)).encode("utf-8")
     approver_runs = config.mode == "enforce" and config.approver_port is not None
-    others = [("ACS_GATEWAY_ADMIN_TOKEN_FILE", config.admin_token_file if config.admin_port is not None else None),
-              ("ACS_GATEWAY_APPROVER_TOKEN_FILE", config.approver_token_file if approver_runs else None)]
-    for name, path in others:
+    others = [("ACS_GATEWAY_ADMIN_TOKEN_FILE", config.admin_token_file if config.admin_port is not None else None,
+               admin_token),
+              ("ACS_GATEWAY_APPROVER_TOKEN_FILE", config.approver_token_file if approver_runs else None, approver_token)]
+    for name, path, loaded in others:
         if path is None:
             continue
-        if hmac.compare_digest(client, load_secret_file(path, name).encode("utf-8")):
+        value = loaded if loaded is not None else load_secret_file(path, name)
+        if hmac.compare_digest(client, value.encode("utf-8")):
             raise ValueError(f"ACS_GATEWAY_CLIENT_TOKEN_FILE and {name} hold the same token. The model port's "
                              "clients must not hold a secret that governs the gateway, so give each its own token")
     if config.upstream_key_file is not None and hmac.compare_digest(
             client, read_key_file(config.upstream_key_file).encode("utf-8")):
         raise ValueError("ACS_GATEWAY_CLIENT_TOKEN_FILE and ACS_UPSTREAM_KEY_FILE hold the same value. The model "
                          "port's clients must never hold the model key, so give the client its own token")
+    if config.mode == "off":
+        # Off mode builds no Guardian client, so the HMAC secret is unused and its file must not stop startup.
+        return
     try:
         signing = load_hmac_secret()
     except (SecretFilePermissionsError, SecretFileUnreadableError) as e:

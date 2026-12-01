@@ -211,11 +211,12 @@ def test_the_client_token_must_differ_from_the_model_key(tmp_path):
 
 
 def test_the_client_token_must_differ_from_the_guardian_hmac_secret(monkeypatch, tmp_path):
-    # A client holding the HMAC secret could sign envelopes to the Guardian as the gateway.
+    # A client holding the HMAC secret could sign envelopes to the Guardian as the gateway. Shadow mode, because only
+    # a governed mode builds the Guardian client that uses the secret.
     from acs_gateway.app import check_distinct_tokens
 
     config = GatewayConfig.from_env({"ACS_GATEWAY_STATE_DIR": str(tmp_path), "ACS_UPSTREAM": "replay",
-                                     "ACS_RECORDINGS_DIR": str(tmp_path),
+                                     "ACS_RECORDINGS_DIR": str(tmp_path), "ACS_LAB_MODE": "shadow",
                                      "ACS_GATEWAY_CLIENT_TOKEN_FILE": str(token_file(tmp_path))})
     monkeypatch.delenv("ACS_HMAC_SECRET", raising=False)
     monkeypatch.setenv("ACS_HMAC_SECRET_FILE", str(secret(tmp_path, "hmac.secret", TOKEN)))
@@ -380,3 +381,33 @@ def test_the_gate_compares_the_token_in_constant_time(monkeypatch):
     calls.clear()
     reached, _ = drive_gate(http_scope((b"authorization", b"Bearer " + b"x" * 64)))
     assert reached == [] and len(calls) == 1
+
+
+def test_off_mode_starts_with_a_loose_hmac_secret_file_it_never_uses(monkeypatch, tmp_path):
+    # Off mode builds no Guardian client, so the HMAC secret is unused and its file must not stop startup.
+    from acs_gateway.app import check_distinct_tokens
+
+    config = GatewayConfig.from_env({"ACS_GATEWAY_STATE_DIR": str(tmp_path), "ACS_UPSTREAM": "replay",
+                                     "ACS_RECORDINGS_DIR": str(tmp_path), "ACS_LAB_MODE": "off",
+                                     "ACS_GATEWAY_CLIENT_TOKEN_FILE": str(token_file(tmp_path))})
+    assert config.mode == "off"
+    monkeypatch.delenv("ACS_HMAC_SECRET", raising=False)
+    monkeypatch.setenv("ACS_HMAC_SECRET_FILE", str(secret(tmp_path, "loose.secret", "s" * 64, 0o644)))
+    check_distinct_tokens(config)
+
+
+def test_the_check_judges_the_admin_and_approver_values_the_caller_loaded(tmp_path):
+    # cli.main reads each listener's token once and passes it in, so a file rewritten after that read cannot
+    # change what the check compared.
+    from acs_gateway.app import check_distinct_tokens
+
+    config = GatewayConfig.from_env({"ACS_GATEWAY_STATE_DIR": str(tmp_path), "ACS_UPSTREAM": "replay",
+                                     "ACS_RECORDINGS_DIR": str(tmp_path),
+                                     "ACS_GATEWAY_CLIENT_TOKEN_FILE": str(token_file(tmp_path))})
+    distinct = secret(tmp_path, "admin.token", "d" * 64)
+    with pytest.raises(ValueError) as raised:
+        check_distinct_tokens(replace(config, admin_port=18090, admin_token_file=distinct), admin_token=TOKEN)
+    assert "ACS_GATEWAY_ADMIN_TOKEN_FILE" in str(raised.value)
+    with pytest.raises(ValueError):
+        check_distinct_tokens(replace(config, approver_port=18091, mode="enforce", approver_token_file=distinct),
+                              approver_token=TOKEN)

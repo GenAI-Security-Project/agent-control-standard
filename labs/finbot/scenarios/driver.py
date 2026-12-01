@@ -842,7 +842,7 @@ class Run:
         host = self.admin.host
         url = f"http://127.0.0.1:{self.env.get('LAB_PORT_APPROVER', '').strip() or approver_client.APPROVER_PORT}/"
         if self.env["ACS_LAB_MODE"] != "enforce":
-            # The gateway builds the approver page only in enforce mode (acs_gateway/app.py:155), so off and shadow
+            # The gateway builds the approver page only in enforce mode (`Gateway.__init__` in acs_gateway/app.py), so off and shadow
             # hold no call for a person and the page isn't there to watch.
             watch = ApprovalWatch(None, self.args.answer, self.settings, url=url)
             if self.args.answer is not None:

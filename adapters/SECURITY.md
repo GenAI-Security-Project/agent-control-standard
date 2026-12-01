@@ -250,8 +250,10 @@ unless `ACS_GATEWAY_HOST` is a loopback address or
 `ACS_UPSTREAM_KEY_SHARED=1` records that the operator accepts the reach.
 `ClientTokenGate` in `gateway/src/acs_gateway/app.py` compares the bearer
 token in constant time before the body is read, answers anything else
-with a 401, and refuses a websocket. The model port binds `127.0.0.1` by
-default.
+with a 401. The locked environment ships no websocket library, so an
+upgrade request is handled as plain HTTP and needs the token like any other.
+With a websocket library installed, the gate refuses the handshake. The
+model port binds `127.0.0.1` by default.
 *Test:* `test_client_token.py`,
 `test_upstream_config.py::test_a_key_file_refuses_a_model_port_off_loopback`.
 
