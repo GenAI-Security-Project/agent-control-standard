@@ -471,6 +471,7 @@ The Go Guardian replays this Guardian's recorded answers. A change to a path in 
 - An expired `ask` or `defer` falls to its own timeout default. Malformed `modifications` fail closed. (`packages/host-adapter/test/validate-decision.test.ts`)
 - A proceed that cannot be audited is a block. (`packages/host-adapter/test/failure-posture.test.ts`)
 - A bridge built in a process with no `opa` on its `PATH` still evaluates policy. An explicit `ACS_OPA_PATH` that names nothing stops construction. (`packages/agt-bridge/test/opa-path.test.ts`)
+- A manifest whose bundle would disable policy stops construction: a `.` or `..` spelling, a bundle with no `data.json` at its root, or either one reached through `extends`. An `extends` URL stops it too. (`packages/agt-bridge/test/bundle-path.test.ts`)
 
 **The wire itself**
 
@@ -527,7 +528,7 @@ These findings are open on this tree. They are recorded here so a reader does no
 - The Guardian's decision type has no `ask_details`, so every `ask` fails the response schema. It is listed under operational debt above.
 - A `steps/skillLoad` hook that drives AGT's `content_hash` gate is planned, not built. No code for it exists in the tree, and the ServerHello does not name it.
 - Two AGT intervention points, `pre_model_call` and `post_model_call`, have no ACS v0.1.0 method. Whether this project proposes `steps/modelCall` for ACS v0.2 is open.
-- Whether to report a fail-open to AGT upstream is open: a `./`-prefixed `bundle:` path silently disables all policy and returns `allow`. This tree throws on that path as a backstop.
+- Whether to report a fail-open to AGT upstream is open: a `./`-prefixed `bundle:` path silently disables all policy and returns `allow`. So does a bundle with no `data.json` at its root, and so does a `./` bundle reached through `extends`. This tree throws on all of them as a backstop.
 - A finding is recorded on the step's own entry in the hash chain (`session-context.jsonl`), as `findings` plus the unresolved `request_id_ref`, and the entry's hash covers both. Entries with no findings hash exactly as before. A readable copy goes to the envelope log, or, when there is no envelope log or it has disabled itself, to stderr as `acs-finding ` followed by one JSON object with the same fields plus `recorded_at`, `method` and `rpc_id`. Findings don't reach the OTel export. The chain is tamper-evident only as far as §8.6 allows, since this Guardian publishes no chain head.
 - A reference fails to resolve for three ordinary reasons as well as a suspicious one: the request was recorded before a Guardian restart, its session was evicted, or the request never reached this Guardian and the host proceeded under its posture. The finding doesn't say which. Run one Guardian per session, or route by session, or every result that lands on a different Guardian is a finding.
 - A reference to a request the Guardian denied counts as resolved, so a result for a denied tool call gets no finding.
