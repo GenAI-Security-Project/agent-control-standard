@@ -37,9 +37,14 @@ AGT's native core spawns `opa`. The SDK ships it as a per-platform optional depe
 
 ## The manifest path
 
-`createBridge` refuses a manifest path that contains `/./`. AGT joins the path verbatim, and OPA's bundle loader then drops the bundle's data document, which disables every rule while still answering `allow`. The refusal is a backstop for that fail-open. A `./`-prefixed path is the usual way to hit it.
+`createBridge` refuses a manifest path that contains `/./`. AGT joins the path verbatim. Measured with `rm -rf /` as the step, a `/./` in the manifest path did not disable policy, so the refusal is a precaution and not a fix for a measured fail-open.
 
-A manifest's `bundle:` value can also disable policy. `createBridge` reads the manifest (`src/bundle-path.ts`) and refuses a `bundle` with a `.` or `..` segment or a path that is not normalized. Measured with `rm -rf /` as the step: `./lib`, `lib/.`, `./lib/`, `lib/./`, `lib/../lib`, `sub/../lib`, `../policy/lib`, `.//lib`, `lib//` and `sub//lib` returned `allow`. `.` and `lib/..` denied every step. `lib`, `lib/`, `sub/lib` and an absolute path denied the step, as expected.
+A manifest's `bundle:` value can disable policy. `createBridge` reads the manifest (`src/bundle-path.ts`) and refuses a `bundle` in two cases.
+
+- **Spelling.** A `bundle` with a `.` or `..` segment, or a path that is not normalized. Measured with `rm -rf /` as the step: `./lib`, `lib/.`, `./lib/`, `lib/./`, `lib/../lib`, `sub/../lib`, `../policy/lib`, `.//lib`, `lib//` and `sub//lib` returned `allow`. `lib`, `lib/`, `sub/lib` and an absolute path denied the step, as expected. `.` depends on what the manifest's directory holds. With no policy files in it, every step is denied. With rego files or a `lib/` folder in it, the step is allowed, also when `data.json` sits beside the rego. `lib/..` denied every step.
+- **No `data.json`.** A `bundle` whose root holds no `data.json`. AGT then falls back to an empty policy config and allows the step. This covers a copy of `lib` with the file deleted, a `bundle` that names the parent of `lib`, and a symlink to that parent. The bundle is resolved against the directory of the file that declares it.
+
+The check follows `extends`. AGT loads the whole chain, and a manifest that only extends a file declaring `bundle: ./lib` returned `allow`, also two files deep, so `createBridge` checks every local file in the chain. It refuses an `extends` URL, because AGT fetches the URL and the check cannot read it. A missing `extends` file is left to AGT, which throws `runtime_error:manifest_invalid`.
 
 ## The pin
 
@@ -50,6 +55,7 @@ A manifest's `bundle:` value can also disable policy. `createBridge` reads the m
 | File | What it holds |
 |---|---|
 | `src/index.ts` | `createBridge`, the two roles, and the verdict, evidence and annotator types |
+| `src/bundle-path.ts` | The manifest check: bundle spelling, `data.json` at the bundle root, and the `extends` chain |
 | `src/opa-path.ts` | The OPA resolution, the libc publish, and the readback |
 
 ## Tests
@@ -58,4 +64,4 @@ A manifest's `bundle:` value can also disable policy. `createBridge` reads the m
 bun test packages/agt-bridge
 ```
 
-Two files. One drives the real SDK against the pinned bundle and confirms the shape of what it returns. The other builds a bridge in a process with no `opa` on its `PATH` and still evaluates policy, and confirms that an explicit `ACS_OPA_PATH` naming nothing stops construction.
+Three files. One drives the real SDK against the pinned bundle and confirms the shape of what it returns. One builds a bridge in a process with no `opa` on its `PATH` and still evaluates policy, and confirms that an explicit `ACS_OPA_PATH` naming nothing stops construction. One checks the manifest guard against bundle spellings, missing `data.json` files and `extends` chains.

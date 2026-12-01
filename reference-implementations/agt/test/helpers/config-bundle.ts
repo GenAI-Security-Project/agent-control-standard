@@ -110,12 +110,12 @@ export type BuildManifestOptions = {
  * this file up too. Returns the manifest's path.
  *
  * `bundle:` is written as `bundleDir`'s own absolute path, not `"."`. A
- * relative `"."` resolves to an empty bundle directory, and with no rules
- * loaded, the Rego library's own `default verdict := {"decision": "allow"}`
- * is the only rule left to apply -- so evaluation returns `allow` and
- * nothing is wrong from the engine's point of view. That is Rego's
- * default-rule semantics doing exactly what they say, not a defect: the
- * risk lives entirely in the bundle path, which is why this writes an
+ * relative `"."` is the manifest's own directory, and what it does depends on
+ * what that directory holds (measured with `rm -rf /` as the step): with no
+ * policy files in it every step is denied, and with rego files in it the step
+ * is allowed, also with `data.json` beside the rego. Either way the result
+ * says nothing about the policy under test, and `createBridge` refuses the
+ * spelling. The risk lives in the bundle path, which is why this writes an
  * absolute one.
  */
 export function buildManifest({ bundleDir, annotator = false }: BuildManifestOptions): string {

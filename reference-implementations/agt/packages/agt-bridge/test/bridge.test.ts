@@ -83,8 +83,10 @@ describe("agt-bridge", () => {
     }
   });
 
-  // The failure mode this catches is a SILENT fail-open: a manifest path
-  // containing "/./" makes OPA drop the bundle's data document.
+  // The failure mode this catches is a SILENT fail-open: a bundle that loses
+  // its data document, so the config falls back to {} and the step is allowed.
+  // A "/./" in the manifest path did not do it when measured. A "./" in a
+  // bundle value does (see bundle-path.test.ts).
   it("surfaces the policy config to Rego (guards the ./ bundle-path landmine)", async () => {
     const verdict = await bridge.evaluate("pre_tool_call", { ...snapshotFor("rm -rf /"), ...publicLabel });
     expect(verdict.decision).not.toBe("allow");

@@ -9,9 +9,10 @@ policies:
     # "policy/lib" here would join to ".../policy/policy/lib" and every
     # evaluation would hard-fail with runtime_error:policy_invocation_failed
     # (opa: no such file or directory) instead of allow/deny. No leading
-    # "./" either: OPA's bundle loader mis-derives the data mount path from
-    # a literal "/./" segment and silently drops data.json, which disables
-    # every rule while still answering allow.
+    # "./" either: measured with `bundle: ./lib`, the data document is dropped,
+    # which disables every rule while still answering allow. A bundle with no
+    # data.json at its root does the same.
+    # packages/agt-bridge/src/bundle-path.ts refuses both.
     bundle: lib
     query: data.agt.defaults.verdict
 # The one annotator this deployment declares, and the only way `annotations`

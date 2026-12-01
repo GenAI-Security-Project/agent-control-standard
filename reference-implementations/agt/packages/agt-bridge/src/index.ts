@@ -118,13 +118,15 @@ export type CreateBridgeOptions = {
 export function createBridge(manifestPath: string, options?: CreateBridgeOptions): PolicyBridge & EvidenceBridge {
   if (manifestPath.includes("/./")) {
     throw new Error(
-      `manifest path contains "/./": ${manifestPath}. AGT joins this verbatim and OPA ` +
-        `then drops the bundle's data document, silently disabling policy.`,
+      `manifest path contains "/./": ${manifestPath}. AGT joins this verbatim. A "/./" in the manifest path ` +
+        `did not disable policy when measured, but a "./" in a bundle value does, so this path is refused ` +
+        `rather than trusted. Write the manifest path without it.`,
     );
   }
 
-  // A `./` in the manifest's `bundle:` value disables policy. A `/./` in the
-  // manifest path above did not when measured. See bundle-path.ts.
+  // A `./` in a manifest's `bundle:` value disables policy, and so does a bundle
+  // with no `data.json` at its root. A `/./` in the manifest path above did not
+  // when measured. See bundle-path.ts, which also follows `extends`.
   assertManifestBundlesSafe(manifestPath);
 
   // Adapts the caller's plain function into the SDK's AnnotatorDispatcher
