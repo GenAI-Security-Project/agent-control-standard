@@ -1,29 +1,18 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { buildPublicData, publicDir, root } from '../../tools/agbom-viewer/build.mjs';
 import { compareSnapshots, corroborateDiff, inspectModelIdentity, modelEntries, reportedEvent, sameBomReference } from '../../tools/agbom-viewer/src/local-evidence.mjs';
 import { assertPairSemantics, assertRuleBindings } from './mapping-semantics.mjs';
-import { mappingPairs, mappingRules } from './mapping-support.mjs';
+import { canonicalHash, mappingPairs, mappingRules } from './mapping-support.mjs';
 
 const text = (path) => readFile(join(root, path), 'utf8');
 const json = async (path) => JSON.parse(await text(path));
 const publicText = (path) => readFile(join(publicDir, path), 'utf8');
 const example = async (path) => JSON.parse(await publicText('examples/' + path));
-const fixture = async (name) => JSON.parse(await readFile(new URL('fixtures/' + name, import.meta.url), 'utf8'));
 const scenario = 'data/examples/developer-support/';
-const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
-
-function canonical(value) {
-  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
-  if (value && typeof value === 'object') {
-    return '{' + Object.keys(value).sort().map((key) => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
-  }
-  return JSON.stringify(value);
-}
 
 test('54 unique links survive reordering the CSV', async () => {
   const csv = await text('data/mapping.csv');
@@ -36,17 +25,26 @@ test('54 unique links survive reordering the CSV', async () => {
   assert.equal(rules.map(({id}) => id).join(' '), reversed.map(({id}) => id).reverse().join(' '));
 });
 
-test('mapping rule semantics preserve source facts in the public and regression fixtures', async (t) => {
+test('shipped example pairs preserve source facts for all 54 mapping rules', async (t) => {
   const [rules, pairs] = await Promise.all([mappingRules(), mappingPairs()]);
   const ids = Array.from(rules, ({ id }) => id).sort();
   t.diagnostic('Mapping rule inventory (' + ids.length + '): ' + ids.join(', '));
   assertRuleBindings(rules);
   const covered = new Set();
-  for (const pair of pairs) assertPairSemantics(pair, (value) => hash(canonical(value)), covered);
+  const coverageByExport = new Map();
+  for (const pair of pairs) {
+    const pairCoverage = new Set();
+    assertPairSemantics(pair, canonicalHash, pairCoverage);
+    coverageByExport.set(basename(pair.cdxFile), pairCoverage);
+    for (const id of pairCoverage) covered.add(id);
+  }
   const uncovered = ids.filter((id) => !covered.has(id));
-  t.diagnostic('Semantic fixture coverage (' + covered.size + '): ' + [...covered].sort().join(', '));
+  t.diagnostic('Shipped example coverage (' + covered.size + '/' + ids.length + '): ' + [...covered].sort().join(', '));
   t.diagnostic('Uncovered mapping rule IDs: ' + (uncovered.join(', ') || 'none'));
-  assert.deepEqual([...covered].sort(), ids, 'Each mapping rule must have an independently asserted fixture value');
+  assert.deepEqual([...covered].sort(), ids, 'Each mapping rule must have an independently asserted example value');
+  for (const { id, 'Positive fixture': exportName } of rules) {
+    assert.ok(coverageByExport.get(exportName)?.has(id), id + ' must be covered by its listed export ' + exportName);
+  }
 });
 
 test('comparison uses stable IDs and typed relationships and preserves value distinctions', async () => {
@@ -123,18 +121,20 @@ test('CycloneDX stage diff compares stable references, typed edges and order-ins
     [{ kind: 'Component field changed', id: model.refId, field: 'version', before: '1', after: '2' }]);
 });
 
-test('ACS startup and runtime capture the Ledger Search tool and its outgoing MCP relationship', async () => {
+test('ACS Ledger captures show the Search tool and its outgoing MCP relationship', async () => {
   const rules = await mappingRules(await text('data/mapping.csv'));
-  const startup = await fixture('startup.acs.json');
-  const runtime = await fixture('runtime.acs.json');
+  const [startup, discovery] = await Promise.all([
+    example('example-ledger-agent_startup.acs.json'),
+    example('example-ledger-agent_after-discovery.acs.json'),
+  ]);
   const summarize = ({ id, edge, path, before, after }) => ({ id, edge, path, before, after });
   const expected = {
     id: 'ledger-mcp-server', edge: 'acs:exposes-tool', path: ['mcp_server_fields', 'tools'],
     before: ['balance-tool'], after: ['balance-tool', 'search-tool'],
   };
   for (const [before, after, membership, relationship] of [
-    [startup, runtime, 'added', expected],
-    [runtime, startup, 'removed', { ...expected, before: expected.after, after: expected.before }],
+    [startup, discovery, 'added', expected],
+    [discovery, startup, 'removed', { ...expected, before: expected.after, after: expected.before }],
   ]) {
     const result = compareSnapshots(before, after, rules);
     assert.deepEqual(result[membership].map(({ value: { id, name, type } }) => ({ id, name, type })),
@@ -183,13 +183,11 @@ test('sample event payloads match their recorded captures only with corroboratin
   const later = await json(scenario + 'after-discovery.agbom.json');
   for (const capture of [start, later]) {
     const { agbom_hash, ...contents } = capture;
-    assert.equal(hash(canonical(contents)), agbom_hash);
+    assert.equal(canonicalHash(contents), agbom_hash);
   }
   assert.deepEqual(reportedEvent(await json(scenario + 'session-start.event.json')).snapshot, start);
   const full = reportedEvent(await json(scenario + 'discovery-full.event.json'));
   const increment = reportedEvent(await json(scenario + 'discovery-diff.event.json'));
-  const ledgerEvent = reportedEvent(await fixture('change-event.acs.json'));
-  assert.deepEqual(ledgerEvent.snapshot, await fixture('runtime.acs.json'));
   assert.deepEqual(full.snapshot, later);
   assert.ok(corroborateDiff(increment.diff, start, later));
   assert.equal(corroborateDiff(increment.diff, undefined, later), false);

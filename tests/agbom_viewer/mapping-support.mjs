@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -15,14 +16,21 @@ export async function mappingRules(csv) {
 
 export async function mappingPairs() {
   const index = await json(publicExample('index.json'));
-  const assets = [
-    ...index.map(({ acs, cdx }) => [publicExample(acs), publicExample(cdx)]),
-    ...['minimal', 'all-kinds', 'startup', 'runtime'].map((name) => [
-      new URL('fixtures/' + name + '.acs.json', import.meta.url),
-      new URL('fixtures/' + name + '.cdx.json', import.meta.url),
-    ]),
-  ];
-  return Promise.all(assets.map(async ([acsFile, cdxFile]) => ({
-    acsFile, cdxFile, acs: await json(acsFile), cdx: await json(cdxFile),
-  })));
+  return Promise.all(index.map(async ({ id, acs, cdx }) => {
+    const acsFile = publicExample(acs);
+    const cdxFile = publicExample(cdx);
+    return { id, acsFile, cdxFile, acs: await json(acsFile), cdx: await json(cdxFile) };
+  }));
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map((key) => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+
+export function canonicalHash(value) {
+  return createHash('sha256').update(canonical(value)).digest('hex');
 }

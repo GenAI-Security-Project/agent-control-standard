@@ -71,11 +71,11 @@ npm.cmd --prefix tests/agbom_viewer run test:viewer
 npm.cmd --prefix tests/agbom_viewer test
 ```
 
-- **ACS → CycloneDX mapping validation** checks the checkout’s AgBOM schemas against the reviewed ACS baseline. It validates ACS sources and CycloneDX exports against their schemas, checks rule semantics with paired fixtures, and prints covered and uncovered rule IDs. The rule-link and bundle freshness tests report separately.
+- **ACS → CycloneDX mapping validation** checks the checkout’s AgBOM schemas against the reviewed ACS baseline. It validates the ACS source and CycloneDX export in each shipped pair against the schema pins. It checks rule semantics and prints covered and uncovered rule IDs. The rule-link and bundle freshness tests report separately.
 - **Viewer use cases and functionality** checks public and offline evidence, filter reset and exact downloads, agent and session comparison defaults, split-folder pairing, refresh, and AIBOM links with identical or conflicting copies.
 - **Both suites** run in one Node test invocation and report both results even when a test fails.
 
-Before submitting a PR, run mapping validation for ACS schema, mapping or fixture changes. Run both suites for Viewer changes. The individual checks remain available.
+Before submitting a PR, run mapping validation for ACS schema, mapping, or shipped example changes. Run both suites for Viewer changes. The individual checks remain available.
 
 ```powershell
 node tools/agbom-viewer/build.mjs --check
@@ -89,9 +89,21 @@ Run the agent selection, split-folder matching, and AIBOM copy regressions direc
 node --test --test-reporter=spec --test-name-pattern='Agent and Capture scope|AIBOM links collapse|pairs split inventory folders' tests/agbom_viewer/browser.test.mjs tests/agbom_viewer/server.test.mjs
 ```
 
+## Choose test inputs
+
+The [public example index](../../docs/spec/inspect/agbom-viewer/examples/index.json) supplies every pair for the 54 mapping rules.
+It lists the Sample AgBOM, both Ledger captures, and both Financial Filings captures.
+The suite reads the source JSON files directly and checks that each rule cites a shipped export that exercises it.
+
+Schema boundary tests clone the Sample AgBOM pair before changing IDs, versions, or digests.
+The Ledger captures exercise comparison and read-only inventory discovery.
+Developer Support event files exercise snapshot matching and diff corroboration.
+Use small in-memory or temporary fixtures for focused regressions such as empty inventories and invalid exports.
+The checked-in Museum BERT pack supplies the Local BOMs smoke test.
+
 ## Read a schema drift failure
 
-The mapping suite prints both pins from the config. A drift message names the changed schema and JSON Pointer, shows the reviewed and candidate constraints, and lists affected rule IDs when available. `Unresolved ACS schema pointer` identifies a stale rule link. `Mapping decision needed` identifies a new field without a rule. Review the mapping and fixtures before updating the baseline pin.
+The mapping suite prints both pins from the config. A drift message names the changed schema and JSON Pointer, shows the reviewed and candidate constraints, and lists affected rule IDs when available. `Unresolved ACS schema pointer` identifies a stale rule link. `Mapping decision needed` identifies a new field without a rule. Review the mapping and shipped examples before updating the baseline pin.
 
 The negative controls edit temporary schema and fixture copies. They demonstrate schema-only drift and rejection by a referenced CycloneDX schema, while leaving checkout inputs and the generated bundle in place.
 

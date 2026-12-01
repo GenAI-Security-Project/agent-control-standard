@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { repoRoot, root as viewerRoot } from '../../tools/agbom-viewer/build.mjs';
+import { publicDir, repoRoot, root as viewerRoot } from '../../tools/agbom-viewer/build.mjs';
 import { discover } from '../../tools/agbom-viewer/inventory.mjs';
 import { createViewerServer, docsPath } from '../../tools/agbom-viewer/serve.mjs';
 import { temporaryInventory } from './support.mjs';
@@ -54,7 +54,12 @@ test('the viewer command reports an occupied port and exits with an error', asyn
 });
 
 test('the local server serves the read-only inventory workflow over loopback', async (t) => {
-  const origin = await start(t, { roots: [['inventory', join(repoRoot, 'tests', 'agbom_viewer', 'fixtures')]] });
+  const directory = await temporaryInventory(t);
+  const acs = 'example-ledger-agent_startup.acs.json';
+  const cdx = 'example-ledger-agent_startup.cdx.json';
+  await Promise.all([acs, cdx].map((name) =>
+    copyFile(join(publicDir, 'examples', name), join(directory, name))));
+  const origin = await start(t, { roots: [['inventory', directory]] });
   const page = await fetch(origin);
   assert.match(await page.text(), /Local BOMs/);
   const endpoint = origin + '/api/agbom';
@@ -62,14 +67,19 @@ test('the local server serves the read-only inventory workflow over loopback', a
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   const { inventories } = await response.json();
-  assert.ok(inventories.some(({ acsFile, cdxText }) => acsFile === 'inventory/startup.acs.json' && cdxText));
+  assert.equal(inventories.length, 1);
+  const [{ acsFile, acsText, cdxFile, cdxText }] = inventories;
+  assert.equal(acsFile, 'inventory/' + acs);
+  assert.equal(cdxFile, 'inventory/' + cdx);
+  assert.equal(acsText, await readFile(join(directory, acs), 'utf8'));
+  assert.equal(cdxText, await readFile(join(directory, cdx), 'utf8'));
   const head = await fetch(endpoint, { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal(await head.text(), '');
   const write = await fetch(endpoint, { method: 'POST' });
   assert.equal(write.status, 405);
   assert.equal(write.headers.get('allow'), 'GET, HEAD');
-  assert.equal((await fetch(origin + '/inventory/startup.acs.json')).status, 404);
+  assert.equal((await fetch(origin + '/' + acsFile)).status, 404);
   const forbiddenHost = await new Promise((resolve, reject) => {
     request(endpoint, { headers: { Host: 'example.org' } }, (response) => {
       response.resume();

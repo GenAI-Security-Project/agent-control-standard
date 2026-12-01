@@ -3,7 +3,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { repoRoot, root } from '../../tools/agbom-viewer/build.mjs';
-import { mappingPairs, mappingRules } from './mapping-support.mjs';
+import { assertPairSemantics } from './mapping-semantics.mjs';
+import { canonicalHash, mappingPairs, mappingRules } from './mapping-support.mjs';
 import { gitSchemaReader, makeValidator, referenceIssues, schemaDrift, schemaGraph } from './schema-validation.mjs';
 import { temporaryInventory } from './support.mjs';
 
@@ -56,20 +57,43 @@ test('ACS mapping pointers and schema contracts match the reviewed pin', async (
   assert.equal(issues.length, 0, 'ACS mapping drift from ' + config.acsCommit + '\n' + issues.join('\n'));
 });
 
-test('representative captures and exports validate against checkout ACS and pinned CycloneDX schemas', async (t) => {
-  const [acs, cdx, pairs] = await Promise.all([loadAcs(acsDir), cdxValidator(), mappingPairs()]);
-  const issues = referenceIssues(acs, rules, 'ACS schema pointer');
+test('all shipped pairs validate against the ACS and CycloneDX schema pins and checkout ACS schemas', async (t) => {
+  const [reviewed, checkout, cdx, pairs] = await Promise.all([loadReviewed(), loadAcs(acsDir), cdxValidator(), mappingPairs()]);
+  const issues = referenceIssues(checkout, rules, 'ACS schema pointer');
   assert.equal(issues.length, 0, issues.join('\n'));
-  const validateAcs = makeValidator(acs);
+  const validateReviewed = makeValidator(reviewed);
+  const validateCheckout = makeValidator(checkout);
   t.diagnostic('CycloneDX ' + config.mappingTarget + ' at ' + config.targetCommit +
     ' with ' + (cdx.count - 1) + ' referenced schemas');
   for (const { acsFile, cdxFile, acs, cdx: exported } of pairs) {
-    assertValid(validateAcs, acs, acsFile);
+    assertValid(validateReviewed, acs, acsFile);
+    assertValid(validateCheckout, acs, acsFile);
     assertValid(cdx.validate, exported, cdxFile);
     assert.ok([cdxVersion, config.mappingTarget.slice(1)].includes(exported.specVersion),
       String(cdxFile) + ' declares an unexpected CycloneDX version');
   }
-  t.diagnostic(pairs.length + ' ACS sources and ' + pairs.length + ' CycloneDX exports validated');
+  t.diagnostic(pairs.length + ' shipped pairs validated (' + pairs.map(({ id }) => id).join(', ') + ')');
+});
+
+test('a minimal inventory preserves empty membership and an absent agent name', async () => {
+  const [reviewed, checkout, target] = await Promise.all([loadReviewed(), loadAcs(acsDir), cdxValidator()]);
+  const acs = { agbom_version: '0.1.0', agent: { agent_id: 'agent' }, components: [] };
+  const cdx = {
+    specFormat: 'CycloneDX',
+    specVersion: '2.0',
+    inventories: [{
+      subject: {
+        refId: 'agent', type: 'application', name: 'agent',
+        properties: [{ name: 'acs:name-is-id', value: 'true' }],
+      },
+      components: [],
+    }],
+    properties: [{ name: 'acs:agbom_version', value: '0.1.0' }],
+  };
+  assertValid(makeValidator(reviewed), acs, 'minimal ACS inventory');
+  assertValid(makeValidator(checkout), acs, 'minimal ACS inventory');
+  assertValid(target.validate, cdx, 'minimal CycloneDX export');
+  assertPairSemantics({ acsFile: 'minimal ACS inventory', acs, cdx }, canonicalHash, new Set());
 });
 
 test('a temporary ACS schema-only edit exposes field, requiredness, type and referenced-definition drift', async (t) => {
@@ -114,20 +138,28 @@ test('a temporary ACS schema-only edit exposes field, requiredness, type and ref
 test('partial mappings expose refId, version and digest limits in the pinned target', async (t) => {
   const [reviewed, cdx, pairs] = await Promise.all([loadAcs(acsDir), cdxValidator(), mappingPairs()]);
   const validateAcs = makeValidator(reviewed);
-  const { acs, cdx: exported } = pairs.find(({ acsFile }) => String(acsFile).endsWith('/all-kinds.acs.json'));
+  const { acs, cdx: exported } = pairs.find(({ id }) => id === 'sample');
+  const model = acs.components.findIndex(({ type }) => type === 'model');
+  const skill = acs.components.findIndex(({ skill_fields }) => skill_fields?.definition?.digest?.algorithm === 'sha-256');
+  const components = exported.inventories[0].components;
+  const modelExport = components.findIndex(({ refId }) => refId === acs.components[model].id);
+  const skillExport = components.findIndex(({ refId }) => refId === acs.components[skill].id);
+  const definition = components[skillExport].externalReferences.findIndex(({ type }) => type === 'distribution');
+  const modelPath = '/inventories/0/components/' + modelExport;
+  const digestPath = '/inventories/0/components/' + skillExport + '/externalReferences/' + definition + '/hashes/0/content';
   for (const [ids, value, changeSource, changeExport, instancePath, keyword] of [
     ['AG-003', '', (doc, value) => { doc.agent.agent_id = value; },
       (doc, value) => { doc.inventories[0].subject.refId = value; }, '/inventories/0/subject/refId', 'minLength'],
-    ['AG-010', 'urn:cdx:reserved', (doc, value) => { doc.components[0].id = value; },
-      (doc, value) => { doc.inventories[0].components[0].refId = value; }, '/inventories/0/components/0/refId', 'pattern'],
-    ['AG-005, AG-020', 'x'.repeat(1025), (doc, value) => { doc.agent.version = doc.components[0].version = value; },
-      (doc, value) => { doc.inventories[0].subject.version = doc.inventories[0].components[0].version = value; },
-      '/inventories/0/components/0/version', 'maxLength'],
+    ['AG-010', 'urn:cdx:reserved', (doc, value) => { doc.components[model].id = value; },
+      (doc, value) => { doc.inventories[0].components[modelExport].refId = value; }, modelPath + '/refId', 'pattern'],
+    ['AG-005, AG-020', 'x'.repeat(1025), (doc, value) => { doc.agent.version = doc.components[model].version = value; },
+      (doc, value) => { doc.inventories[0].subject.version = doc.inventories[0].components[modelExport].version = value; },
+      modelPath + '/version', 'maxLength'],
     ['AG-045', 'not-a-digest', (doc, value) => {
-      doc.components.find(({ id }) => id === 'report').skill_fields.definition.digest.value = value;
+      doc.components[skill].skill_fields.definition.digest.value = value;
     }, (doc, value) => {
-      doc.inventories[0].components.find(({ refId }) => refId === 'report').externalReferences[0].hashes[0].content = value;
-    }, '/inventories/0/components/8/externalReferences/0/hashes/0/content', 'pattern'],
+      doc.inventories[0].components[skillExport].externalReferences[definition].hashes[0].content = value;
+    }, digestPath, 'pattern'],
   ]) {
     const source = structuredClone(acs);
     const output = structuredClone(exported);
@@ -146,11 +178,11 @@ test('partial mappings expose refId, version and digest limits in the pinned tar
   const directory = await temporaryInventory(t);
   const file = join(directory, 'invalid.cdx.json');
   const invalid = structuredClone(exported);
-  invalid.inventories[0].components[0].version = 5;
+  invalid.inventories[0].components[modelExport].version = 5;
   await writeFile(file, JSON.stringify(invalid));
   assert.equal(cdx.validate(await json(file)), false);
   const error = cdx.validate.errors.find(({ instancePath, keyword }) =>
-    instancePath === '/inventories/0/components/0/version' && keyword === 'type');
+    instancePath === modelPath + '/version' && keyword === 'type');
   assert.ok(error, JSON.stringify(cdx.validate.errors));
   t.diagnostic('Temporary invalid.cdx.json rejected at ' + error.instancePath + ' (' + error.schemaPath + ')');
 });
