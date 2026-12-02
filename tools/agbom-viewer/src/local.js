@@ -160,9 +160,10 @@ function modelAssociationCard(current, component, association, cdxRefs, copyConf
   // Only a link into this AIBOM's document can pair, the same rule the verdict applies.
   const sameDocument = refLinks.filter(({link}) => aibomDocument && link && sameBomReference(link.document, aibomDocument));
   const sameEntry = sameDocument.filter(({link}) => resolve(link).some((entry) => selected.includes(entry)));
-  // The same rule mappingComponents uses: typed as a model, or tagged as one.
-  const models = current.cdxComponents.filter(({value}) => value.refId === component.value.id &&
-      (value.type === 'machine-learning-model' || items(value.properties).some((p) => p?.name === 'acs:kind' && p.value === 'model')))
+  // The same CycloneDX models renderAibomReference reads links from, so an
+  // ACS row never borrows from a model whose links the verdict cannot see.
+  const models = current.cdxComponents.filter(({value}) =>
+    value.refId === component.value.id && value.type === 'machine-learning-model')
     .map(({value, path}) => ({cdxModel: value, modelPath: path}));
   const hit = rowCdxModel(component, sameEntry.length ? sameEntry.map(({ref}) => ref)
     : sameDocument.length ? sameDocument.map(({ref}) => ref) : models);
@@ -222,13 +223,7 @@ localModelEvidence = (current, component, cdxRefs, copyConflict) => {
   if (!matches.length) return [];
   // Two model entries with this ID, in the ACS AgBOM or as standalone
   // CycloneDX rows, would each give its own verdict on one association.
-  // Standalone rows are counted by the rule that makes them, mappingComponents.
-  const sameId = component.acsAbsent
-    ? mappingComponents(current).filter(({value, acsAbsent}) => acsAbsent && value.id === component.value.id && value.type === 'model')
-    : current.acsComponents.filter(({value}) => value.id === component.value.id);
-  // Any second entry with this ID makes it ambiguous, even an identical
-  // copy, since each row reads its own links and could still disagree.
-  if (sameId.length > 1) {
+  if (ambiguousModelId(current, component)) {
     return [element('p', 'diagnostics', 'Insufficient evidence · The association points to an ambiguous AgBOM model ID.')];
   }
   return matches.map((association) => modelAssociationCard(current, component, association, cdxRefs, copyConflict));

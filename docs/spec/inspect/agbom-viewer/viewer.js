@@ -772,16 +772,28 @@ function creditModelFacts(facts, component, hit) {
     ? {...fact, source: 'cdx', path: locate(hit.cdxModel, fact.path, hit.modelPath).path} : fact);
 }
 
+// A model ID is ambiguous for association evidence when an association
+// names it and a second entry carries it: two ACS components, or two
+// standalone CycloneDX rows counted by the rule that makes them,
+// mappingComponents. Even an identical copy counts, since each standalone
+// row reads its own links and could still disagree.
+function ambiguousModelId(current, component) {
+  const id = component.value.id;
+  if (!items(current.associations).some(({record}) => record.modelId === id)) return false;
+  const sameId = component.acsAbsent
+    ? mappingComponents(current).filter(({value, acsAbsent}) => acsAbsent && value.id === id && value.type === 'model')
+    : current.acsComponents.filter(({value}) => value.id === id);
+  return sameId.length > 1;
+}
+
 function showLinkedModel(container, attachment, link, current, component, hit) {
   const {doc: aibom, file: aibomFile} = attachment;
   const record = attachment.association?.record ?? {};
   const model = pairedModel(component, hit);
   const outcome = agbomModelEvidence.inspectModelIdentity(model, {record, aibom, aibomFile}, [{...link, path: hit.path}]);
-  // A standalone row whose ID other model rows share gets no verdict from
-  // localModelEvidence, so it shows no resolved component either.
-  const ambiguous = component.acsAbsent && attachment.association &&
-    mappingComponents(current).filter(({value, acsAbsent}) => acsAbsent && value.id === component.value.id && value.type === 'model').length > 1;
-  if (outcome.entry && outcome.status !== 'Mismatch' && !ambiguous) {
+  // A row whose model ID is ambiguous gets no verdict from the association
+  // card, so it shows no resolved component either.
+  if (outcome.entry && outcome.status !== 'Mismatch' && !ambiguousModelId(current, component)) {
     container.append(element('p', '', 'BOM-Link model component · ', element('code', '', locate(aibom, outcome.path).path)));
   } else if (!attachment.association) {
     const facts = creditModelFacts(outcome.disagreements ?? [], component, hit);

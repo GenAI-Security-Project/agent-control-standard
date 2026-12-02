@@ -1095,6 +1095,31 @@ test('a standalone model tagged by acs:kind reads its own BOM-Link', async (t) =
   assert.equal(await row.locator('.association-evidence > strong').innerText(), 'Mismatch');
 });
 
+test('an ACS model never borrows from a CycloneDX model whose links it does not read', async (t) => {
+  const directory = await temporaryInventory(t);
+  const uuid = '3e671687-395b-41f5-a30f-a58921a69b79';
+  const model = (ref, version) => ({ type: 'machine-learning-model', 'bom-ref': ref, name: edgeModel.name, version,
+    purl: 'pkg:huggingface/' + edgeModel.name });
+  await saveFixture(directory, 'model.aibom.json', { bomFormat: 'CycloneDX', specVersion: '1.6',
+    serialNumber: 'urn:uuid:' + uuid, version: 1, components: [model('e1', 'v1'), model('e2', 'v2')] });
+  const cdx = edgeExport('ledger', 'v1');
+  const [base] = cdx.inventories[0].components;
+  cdx.inventories[0].components = [{ ...base, type: 'library', properties: [{ name: 'acs:kind', value: 'model' }],
+    externalReferences: [{ type: 'bom', url: 'urn:cdx:' + uuid + '/1#e2' }] }];
+  const { version, ...unversioned } = edgeModel;
+  await saveFixture(directory, 'ledger.acs.json', edgeCapture('ledger', 'Ledger', [unversioned]));
+  await saveFixture(directory, 'ledger.cdx.json', cdx);
+  await saveFixture(directory, 'model-associations.json', { associations: [
+    { inventory: 'ledger.acs.json', modelId: edgeModel.id, aibom: 'model.aibom.json', aibomComponentRef: 'e1' },
+  ] });
+  const origin = await httpViewer(t, { roots: [['inventory', directory]] });
+  const { page } = await monitoredPage(t);
+  await openLocal(page, origin);
+  await page.locator('#personal-focus-filter').selectOption('model');
+  const row = page.locator('#personal-evidence tr').filter({ hasText: 'Referenced model AIBOM' });
+  assert.notEqual(await row.locator('.association-evidence > strong').innerText(), 'Matching recorded identifier and revision');
+});
+
 test('an ACS model pairs with the CycloneDX model whose link names the association entry', async (t) => {
   const directory = await temporaryInventory(t);
   const uuid = '3e671687-395b-41f5-a30f-a58921a69b79';
