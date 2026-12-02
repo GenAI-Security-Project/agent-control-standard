@@ -1059,21 +1059,25 @@ test('standalone CycloneDX models that share an ID give no verdict on one associ
     [{ version: 'other-revision', externalReferences: link('11111111-1111-4111-8111-111111111111') },
       { version: 'aibom-revision', externalReferences: link('3e671687-395b-41f5-a30f-a58921a69b79') }],
     [{ version: 'first-revision' }, { version: 'second-revision' }],
+    // An identical copy counts too, since each row reads its own links.
+    [{ version: 'cdx-revision' }, { version: 'cdx-revision', name: 'OrgA/model' }],
     // A component tagged as a model counts the same as one typed as a model.
     [{ version: 'first-revision' },
       { version: 'second-revision', type: 'library', properties: [{ name: 'acs:kind', value: 'model' }] }],
   ]) {
-    const row = await openStandaloneAssociation(t, [
+    const models = [
       { refId: edgeModel.id, type: 'machine-learning-model', name: 'OrgA/model', ...first },
       { refId: edgeModel.id, type: 'machine-learning-model', name: 'OrgB/model', ...second },
-    ]);
+    ];
+    const row = await openStandaloneAssociation(t, models);
     // Each model gets a row, and neither row may give its own verdict on the
     // one association, or borrow the other model's values.
     assert.equal(await row.count(), 2);
-    for (const [i, other] of [[0, 'OrgB/model'], [1, 'OrgA/model']]) {
+    for (const i of [0, 1]) {
       const text = await row.nth(i).innerText();
+      const other = models[1 - i].name;
       assert.ok(text.includes('Insufficient evidence · The association points to an ambiguous AgBOM model ID.'), text);
-      assert.ok(!text.includes(other) && !text.includes('ACS AgBOM source'), text);
+      assert.ok((other === models[i].name || !text.includes(other)) && !text.includes('ACS AgBOM source'), text);
     }
   }
 });
@@ -1083,14 +1087,6 @@ const edgeExport = (id, revision) => ({
     { refId: edgeModel.id, type: 'machine-learning-model', name: edgeModel.name, version: revision },
   ] }],
 });
-test('a standalone CycloneDX model listed twice still gets a verdict', async (t) => {
-  const twin = { refId: edgeModel.id, type: 'machine-learning-model', name: edgeModel.name, version: 'cdx-revision' };
-  const row = await openStandaloneAssociation(t, [twin, { ...twin }]);
-  for (const i of [0, 1]) {
-    assert.equal(await row.nth(i).locator('.association-evidence > strong').innerText(), 'Mismatch');
-  }
-});
-
 test('an ACS model pairs with the CycloneDX model whose link names the association entry', async (t) => {
   const directory = await temporaryInventory(t);
   const uuid = '3e671687-395b-41f5-a30f-a58921a69b79';

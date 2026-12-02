@@ -143,11 +143,14 @@ function eventEvidence(event, captures) {
 
 function modelAssociationCard(current, component, association, cdxRefs, copyConflict) {
   const {record, location, aibom} = association;
-  // Pair with the CycloneDX model whose BOM-Link names the same AIBOM entry
-  // as the association, judged by resolveReference like the verdict itself.
-  // Failing that, a model that links this AIBOM, and with no link into this
-  // AIBOM's document, the only CycloneDX model with this ID. rowCdxModel pairs nothing when
-  // the choice would be a guess.
+  // Pair the row with one CycloneDX model, trying three tiers in order: a
+  // model whose link names the association's AIBOM entry, then a model whose
+  // link points into this AIBOM's document, then the only CycloneDX model
+  // with this ID. rowCdxModel pairs nothing when a tier leaves more than one
+  // model, even identical copies, since a guess would credit the wrong file.
+  // An ACS row keeps its verdict when other CycloneDX models share its ID:
+  // the ACS component is the identity, and the CycloneDX model only fills
+  // the fields it lacks.
   const entries = aibom ? modelEntries(aibom) : [];
   const aibomDocument = aibom ? aibomDocumentLink(aibom) : undefined;
   const resolve = (reference) => resolveReference(entries, reference, aibomDocument);
@@ -222,11 +225,9 @@ localModelEvidence = (current, component, cdxRefs, copyConflict) => {
   const sameId = component.acsAbsent
     ? mappingComponents(current).filter(({value, acsAbsent}) => acsAbsent && value.id === component.value.id && value.type === 'model')
     : current.acsComponents.filter(({value}) => value.id === component.value.id);
-  // The same model listed twice cannot disagree with itself, so only
-  // distinct identities make the ID ambiguous.
-  const identities = new Set(sameId.map(({value, display}) =>
-    JSON.stringify(component.acsAbsent ? [display?.name, display?.version, display?.purl] : [value.name, value.version])));
-  if (sameId.length > 1 && (!component.acsAbsent || identities.size > 1)) {
+  // Any second entry with this ID makes it ambiguous, even an identical
+  // copy, since each row reads its own links and could still disagree.
+  if (sameId.length > 1) {
     return [element('p', 'diagnostics', 'Insufficient evidence · The association points to an ambiguous AgBOM model ID.')];
   }
   return matches.map((association) => modelAssociationCard(current, component, association, cdxRefs, copyConflict));

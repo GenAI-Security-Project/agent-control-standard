@@ -101,14 +101,6 @@ const agbomModelEvidence = (() => {
     return modelReferences(entry).some((reference) => sameBomReference(reference, target));
   }
 
-  // The one place a reference becomes model entries, so a component BOM-Link
-  // and an association selector are judged by the entry they name, never by
-  // how each spells it. A BOM-Link names every entry whose bom-ref is the
-  // same whole link, compared decoded on both sides, and, in this AIBOM's
-  // document, every entry its decoded fragment names. All of them count, so
-  // two entries a link could mean surface as ambiguous. The raw fragment
-  // counts only when nothing else matched, for a producer that wrote a
-  // literal "%" unencoded.
   const isParsedLink = (value) => typeof value?.reference === 'string' && typeof value?.document === 'string';
 
   // Two whole links are the same when their decoded fragments are equal, or,
@@ -119,6 +111,14 @@ const agbomModelEvidence = (() => {
       (raw ? other.rawFragment === link.rawFragment : other.fragment === link.fragment);
   }
 
+  // The one place a reference becomes model entries, so a component BOM-Link
+  // and an association selector are judged by the entry they name, never by
+  // how each spells it. A BOM-Link names every entry whose bom-ref or refId
+  // is the same whole link, compared decoded on both sides, and, in this AIBOM's
+  // document, every entry its decoded fragment names. All of them count, so
+  // two entries a link could mean surface as ambiguous. The raw fragment
+  // counts only when nothing else matched, for a producer that wrote a
+  // literal "%" unencoded.
   function resolveReference(entries, reference, document) {
     if (typeof reference !== 'string' && !isParsedLink(reference)) return [];
     const link = typeof reference === 'string' ? parseBomLink(reference) : reference;
