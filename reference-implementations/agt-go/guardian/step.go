@@ -771,6 +771,9 @@ func wrappedToolCall(req acs.Request) (*mcp.ToolCall, error) {
 // three members unchanged. A replacement must itself read as a tools/call
 // request with the same id and tool.
 func changesMCPCall(m *acs.Modifications, call mcp.ToolCall) bool {
+	if m == nil {
+		return false
+	}
 	if m.ModifiedContent != nil {
 		replaced, err := mcp.ReadToolCall(json.RawMessage(*m.ModifiedContent))
 		return err != nil || replaced.Response || replaced.ID != call.ID || replaced.Tool != call.Tool

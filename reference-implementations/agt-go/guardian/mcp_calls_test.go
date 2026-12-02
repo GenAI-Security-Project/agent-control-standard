@@ -462,3 +462,26 @@ func TestMCPUnreadableCallNamesItsCause(t *testing.T) {
 		t.Fatalf("got %s %q, want a DENY that names the missing tool name", r.Disposition, r.Reasoning)
 	}
 }
+
+// Issue #701 item 6, end to end: an engine MODIFY without modifications on a
+// wrapped tools/call is DENY evaluation_failed, with no panic and no open call.
+// Today disposition.Check refuses it before changesMCPCall runs.
+func TestMCPModifyWithoutModificationsIsDenied(t *testing.T) {
+	h := newHarness(t)
+	c := mcpSession(h)
+	h.engine.set(func(context.Context, guardian.PolicyInput) (guardian.PolicyDecision, error) {
+		return guardian.PolicyDecision{Decision: acs.Decision{Disposition: acs.Modify, Reasoning: "rewrite"}}, nil
+	})
+	r := h.decision(c, wrappedCall, mcpRequest(3, "Read"))
+	if r.Disposition != acs.Deny || !slices.Contains(r.ReasonCodes, disposition.ReasonEvaluationFailed) {
+		t.Fatalf("got %s %v, want DENY evaluation_failed", r.Disposition, r.ReasonCodes)
+	}
+	if slices.ContainsFunc(h.audit.events, func(e guardian.AuditEvent) bool {
+		return e.Kind == guardian.EventFailure && strings.Contains(e.Message, "panic")
+	}) {
+		t.Fatal("the Guardian recovered a panic instead of reading the decision")
+	}
+	if got := openCalls(h, c); len(got) != 0 {
+		t.Fatalf("open calls %v, want none", got)
+	}
+}
