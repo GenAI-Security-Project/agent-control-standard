@@ -78,12 +78,15 @@ def test_integration_work_is_pending_from_its_oldest_commit(repo):
     assert promotion_pending(repo.runner()) == ("2026-09-28", 2)
 
 
-def test_squashed_sync_from_main_is_not_pending(repo):
-    repo.commit("docs.md", "fixed\n", "Fix a typo (#40)")
+def test_content_already_on_main_is_still_pending_until_its_commits_land(repo):
+    """A single pull request promotion copies content to main without the commit, and
+    delivery is counted by ancestry, so the full promotion is still owed."""
     repo.git("checkout", "-q", "integration")
-    repo.commit("docs.md", "fixed\n", "Sync integration from main (#41)")
+    repo.commit("docs.md", "fixed\n", "Fix a typo (#40)", when="2026-10-01T00:00:00Z")
+    repo.git("checkout", "-q", "main")
+    repo.commit("docs.md", "fixed\n", "Promote PR #40: Fix a typo")
     repo.publish()
-    assert promotion_pending(repo.runner()) is None
+    assert promotion_pending(repo.runner()) == ("2026-10-01", 1)
 
 
 def test_conflicting_integration_work_is_pending(repo):
@@ -278,3 +281,40 @@ def test_a_quiet_week_reports_none(repo):
     gh = FakeGitHub(pulls=[], commit_pulls={}, authors={})
     assert bypasses(gh, repo.runner(), date(2030, 1, 1)) == []
     assert "## Bypasses\n\nMerges into" in health({"bypasses": []})
+
+
+def test_an_open_full_branch_does_not_repeat_the_full_advice():
+    """promote/full-* is what --full builds, so the advice would send the lead to build a second."""
+    assert "promote_pr.py --full" not in health({"promotion": ["2026-09-28", 2, 210, True]})
+    assert "promote_pr.py --full" in health({"promotion": ["2026-09-28", 2, 210, False]})
+    # A snapshot written before the fourth field existed still renders, with the advice.
+    assert "promote_pr.py --full" in health({"promotion": ["2026-09-28", 2, 210]})
+
+
+def test_a_deleted_fork_does_not_break_the_promotion_read(monkeypatch):
+    """GitHub returns `"repo": null` for a pull request whose fork was deleted."""
+    import roadmap_sync
+
+    class Pulls:
+        call_list = None
+
+        def get(self, path):
+            assert "pulls?state=open&base=main" in path
+            return [
+                {"number": 7, "head": {"repo": None, "ref": "integration"}},
+                {"number": 9, "head": {"repo": {"full_name": "GenAI-Security-Project/agent-control-standard"},
+                                       "ref": "promote/full-abc"}},
+            ]
+
+        def paginate(self, path):
+            return []
+
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "fetch", lambda *a: {"status": "ok", "milestones": []})
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "attach_facts", lambda fetched, *a: fetched)
+    monkeypatch.setattr(roadmap_sync, "promotion_pending", lambda git: ["2026-09-28", 2])
+    monkeypatch.setattr(roadmap_sync, "bypasses", lambda gh, git, today: [])
+    monkeypatch.setattr(roadmap_sync, "site_monitor_failure", lambda gh: [])
+    failed = []
+    snapshot = roadmap_sync._snapshot(Pulls(), None, roadmap_sync.date(2026, 11, 1), failed)
+    assert "promotion" not in failed
+    assert snapshot["promotion"] == ["2026-09-28", 2, 9, True]

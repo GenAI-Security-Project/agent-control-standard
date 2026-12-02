@@ -1,4 +1,4 @@
-import { compareSnapshots, corroborateDiff, reportedEvent, sameValue, inspectModelIdentity, modelEntries } from './local-evidence.mjs';
+import { compareSnapshots, corroborateDiff, reportedEvent, sameValue, inspectModelIdentity, modelEntries, sameBomReference } from './local-evidence.mjs';
 
 const relationshipRules = rules.filter(({edge}) => edge);
 let loading = false;
@@ -26,9 +26,15 @@ function evidencePair(before, after, change) {
   const cells = element('div', 'change-pair');
   for (const [snapshot, entry, value] of [[before, change.beforeEntry, change.before], [after, change.afterEntry, change.after]]) {
     const cell = element('div');
-    const hit = locate(snapshot.acs, [...(entry?.path ?? []), ...change.path]);
+    const path = [...(entry?.path ?? []), ...change.path];
+    const hit = locate(snapshot.acs, path);
     const evidence = { ...hit, value };
     if (change.edge) {
+      const parent = locate(snapshot.acs, path.slice(0, -1));
+      cell.append(element('span', 'muted', 'Parent block '), element('code', 'path', parent.path));
+      if (parent.value !== undefined && (parent.value === null || typeof parent.value !== 'object' || Array.isArray(parent.value))) {
+        addValue(cell, { value: parent.value });
+      }
       addValue(cell, { ...referencedValues(evidence, snapshot.acsComponents, 'id'), relationship: change.edge });
     } else {
       addValue(cell, evidence);
@@ -165,7 +171,7 @@ function modelAssociationCard(current, component, association, cdxRefs) {
     card.append(element('p', '', 'AIBOM document · CycloneDX ' + aibom.specVersion + ' · BOM revision ' + (aibom.version ?? 'Not supplied')));
     if (cdxRefs.length && aibomLink) {
       const links = cdxRefs.filter(({value}) => typeof value === 'string' && value.startsWith('urn:cdx:'));
-      if (links.length) card.append(element('p', '', links.some(({value}) => value === aibomLink) ?
+      if (links.length) card.append(element('p', '', links.some(({value}) => sameBomReference(value, aibomLink)) ?
         'The CycloneDX BOM-Link matches this document UUID and BOM revision.' : 'CycloneDX BOM-Link differs from this document UUID or BOM revision.'));
     }
     for (const field of ['specVersion', 'serialNumber', 'version']) addValue(evidence, { ...locate(aibom, [field]), note: 'Document ' + field });
@@ -275,10 +281,15 @@ function populate(result) {
   selector.replaceChildren(...[...personal].map(([id, current]) => option(id, captureLabel(current))));
   if (personal.has(previous)) selector.value = previous;
   byId('personal-inspector').hidden = !personal.size;
-  byId('local-notices').replaceChildren(...(result.notices.length ? [
-    element('details', '', element('summary', '', 'Local data notices (' + result.notices.length + ')'),
-      element('ul', '', ...result.notices.map((note) => element('li', '', note))))] : []),
-    ...(result.scenarioIssue ? [element('p', 'muted', 'Developer-support evidence unavailable · ' + result.scenarioIssue)] : []));
+  const notices = byId('local-notices');
+  notices.replaceChildren();
+  if (result.notices.length) {
+    const details = element('details', '', element('summary', '', 'Local data notices (' + result.notices.length + ')'),
+      element('ul', '', ...result.notices.map((note) => element('li', '', note))));
+    details.open = result.limitReached;
+    notices.append(details);
+  }
+  if (result.scenarioIssue) notices.append(element('p', 'muted', 'Developer-support evidence unavailable · ' + result.scenarioIssue));
   selectPersonal();
   manualComparison();
   personalHistory();

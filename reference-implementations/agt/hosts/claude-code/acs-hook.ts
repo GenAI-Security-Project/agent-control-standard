@@ -84,9 +84,12 @@
  *     wherever the failure was caught, not something re-inferred afterwards
  *     from leftover variables.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createAuditSink,
+  createFileAppliedRequestStore,
   createFileSessionConfigStore,
   createGuardianClient,
   DEFAULT_TIMEOUT_MS,
@@ -497,7 +500,10 @@ async function main(): Promise<void> {
   let hookEventName: string;
   let sessionId: string;
   try {
-    payload = JSON.parse(await Bun.stdin.text()) as Record<string, unknown>;
+    // Read fd 0 synchronously: under Bun 1.4.x on Windows, `await Bun.stdin.text()`
+    // does not keep the event loop alive while waiting on piped stdin, so the
+    // process exits 0 with empty output before `JSON.parse` or `main().catch` runs (#111).
+    payload = JSON.parse(readFileSync(0, "utf8")) as Record<string, unknown>;
     if (typeof payload?.hook_event_name !== "string") {
       throw new Error('acs-hook: stdin payload is missing a string "hook_event_name" field');
     }
@@ -517,18 +523,29 @@ async function main(): Promise<void> {
   // proceed a non-blocking exit code would produce. Nothing is written
   // anywhere before this succeeds: createFileSessionConfigStore's
   // InvalidSessionIdError throws synchronously, before its first write.
+  // Anchored on the project when Claude Code says where it is, because each
+  // hook is its own process and a request gate and its result gate must find
+  // the same directory even if the session's working directory moved between
+  // them. Relative to the working directory otherwise, as before.
+  const sessionDir = process.env.ACS_SESSION_DIR ?? join(process.env.CLAUDE_PROJECT_DIR ?? ".", ".acs/sessions");
   let hookmap: Hookmap;
   let store: SessionConfigStore;
   try {
     hookmap = loadHookmap(HOOKMAP_PATH);
     assertHostAcceptsEveryDecision(hookmap, HOOKMAP_PATH);
-    store = createFileSessionConfigStore({
-      dir: process.env.ACS_SESSION_DIR ?? ".acs/sessions",
-      sessionId,
-    });
+    store = createFileSessionConfigStore({ dir: sessionDir, sessionId });
   } catch (error) {
     throw new BlockingConfigurationError(error);
   }
+
+  // Where this process tells the next one that a call's decision came from a
+  // retry, so the result names the request this host acted on rather than
+  // the one it derived (issue #351). Under the session dir because it is the
+  // same kind of fact as the negotiated config: per session, written by one
+  // hook process, read by a later one. Total by construction, like the
+  // audit sink: a record it cannot write is reported on stderr, never a
+  // reason to drop the decision the retry brought back.
+  const appliedRequests = createFileAppliedRequestStore({ dir: join(sessionDir, "applied") });
 
   // Step 3: the audit log -- total by construction, so building it cannot
   // itself throw, and a write to it never happens unless a fail-open
@@ -588,6 +605,7 @@ async function main(): Promise<void> {
     session,
     sessionId,
     audit,
+    appliedRequests,
     resultGateStopWithholds: false,
   });
 
