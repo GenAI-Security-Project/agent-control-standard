@@ -103,12 +103,11 @@ const agbomModelEvidence = (() => {
 
   const isParsedLink = (value) => typeof value?.reference === 'string' && typeof value?.document === 'string';
 
-  // Two whole links are the same when their decoded fragments are equal, or,
-  // as the last resort below, when their raw fragments are.
-  function sameWholeLink(value, link, raw = false) {
+  // Two whole links are the same when their documents match and their
+  // decoded fragments are equal.
+  function sameWholeLink(value, link) {
     const other = parseBomLink(value);
-    return !!other?.fragment && sameBomReference(other.document, link.document) &&
-      (raw ? other.rawFragment === link.rawFragment : other.fragment === link.fragment);
+    return !!other?.fragment && sameBomReference(other.document, link.document) && other.fragment === link.fragment;
   }
 
   // The one place a reference becomes model entries, so a component BOM-Link
@@ -116,9 +115,9 @@ const agbomModelEvidence = (() => {
   // how each spells it. A BOM-Link names every entry whose bom-ref or refId
   // is the same whole link, compared decoded on both sides, and, in this AIBOM's
   // document, every entry its decoded fragment names. All of those count, so
-  // two entries the decoded link could mean surface as ambiguous. The raw
-  // fragment is a last resort, read only when nothing decoded matched, for a
-  // producer that wrote a literal "%" unencoded.
+  // two entries the decoded link could mean surface as ambiguous. In this
+  // document the raw fragment is a last resort, read only when nothing
+  // decoded matched, for a producer that wrote a literal "%" into a bom-ref.
   function resolveReference(entries, reference, document) {
     if (typeof reference !== 'string' && !isParsedLink(reference)) return [];
     const link = typeof reference === 'string' ? parseBomLink(reference) : reference;
@@ -128,14 +127,17 @@ const agbomModelEvidence = (() => {
     const inDocument = sameBomReference(link.document, document);
     const named = entries.filter(({entry}) => modelReferences(entry).some((value) => sameWholeLink(value, link)) ||
       (inDocument && hasModelReference(entry, link.fragment)));
-    if (named.length) return named;
-    return entries.filter(({entry}) => modelReferences(entry).some((value) => sameWholeLink(value, link, true)) ||
-      (inDocument && hasModelReference(entry, link.rawFragment)));
+    if (named.length || !inDocument) return named;
+    return entries.filter(({entry}) => hasModelReference(entry, link.rawFragment));
   }
 
 
+  // Two entries share a reference when one of their references is equal, or
+  // is the same whole BOM-Link after decoding, the comparison resolveReference
+  // uses, so duplicate and conflict checks group entries the way a link does.
   function shareModelReference(left, right) {
-    return modelReferences(left).some((reference) => hasModelReference(right, reference));
+    return modelReferences(left).some((reference) => hasModelReference(right, reference) ||
+      (parseBomLink(reference)?.fragment && modelReferences(right).some((other) => sameWholeLink(other, parseBomLink(reference)))));
   }
 
   function upstreamEvidence(entry, path) {

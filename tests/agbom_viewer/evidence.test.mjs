@@ -307,6 +307,14 @@ test('a percent-encoded BOM-Link fragment identifies the same model component as
   const doubly = { ...aibom, components: [{ ...entry, 'bom-ref': document + '#a%252F' }] };
   assert.equal(inspectModelIdentity(model, { record: {}, aibom: doubly, aibomFile: 'model.aibom.json' },
     [{ ...parseBomLink(document + '#a%2F'), path: '$' }]).entry, undefined);
+  // Entries whose whole-link bom-refs differ only in encoding share a reference:
+  // a conflict is reported as one, and a duplicate subject collapses.
+  const spelled = (version, ref) => ({ ...entry, version, 'bom-ref': document + '#' + ref });
+  const conflicting = { ...aibom, components: [spelled('abc1234', 'a%20b'), spelled('fff9999', 'a b')] };
+  assert.equal(inspectModelIdentity(model, { record: {}, aibom: conflicting, aibomFile: 'model.aibom.json' },
+    [{ ...parseBomLink(document + '#a%20b'), path: '$' }]).detail, 'Model entries share a BOM reference but record different identity fields.');
+  const subject = { ...aibom, metadata: { component: spelled('abc1234', 'a%20b') }, components: [spelled('abc1234', 'a b')] };
+  assert.equal(modelEntries(subject).length, 1);
   // A malformed escape is kept as written and matches nothing, without throwing.
   const malformed = parseBomLink(document + '#pkg%E0%A4%A');
   assert.equal(malformed.fragment, 'pkg%E0%A4%A');
