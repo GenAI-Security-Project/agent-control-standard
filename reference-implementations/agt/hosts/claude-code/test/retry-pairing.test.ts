@@ -83,7 +83,7 @@ function retryingStub(): { server: ReturnType<typeof Bun.serve>; seen: Envelope[
       if (body.method === "steps/toolCallRequest" && requests++ === 0) {
         return Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32005, message: "duplicate request_id" } });
       }
-      return Response.json({ jsonrpc: "2.0", id: body.id, result: { decision: "allow", request_id: body.params.request_id } });
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: { type: "final", acs_version: "0.1.0", decision: "allow", request_id: body.params.request_id } });
     },
   });
   return { server, seen };
