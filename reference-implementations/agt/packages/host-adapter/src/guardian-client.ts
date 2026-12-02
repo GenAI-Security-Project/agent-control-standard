@@ -47,6 +47,12 @@
  */
 import type { AcsRequestEnvelope } from "./build-envelope.ts";
 import type { AcsDecision } from "./decision-message.ts";
+import {
+  GuardianDecisionResponseError,
+  GuardianResponseValidationError,
+  validateGuardianDecisionResult,
+  validateGuardianResponse,
+} from "./validate-response.ts";
 
 /**
  * The minimal JSON-RPC 2.0 request shape this client sends -- the transport
@@ -105,6 +111,49 @@ export class GuardianResultCorrelationError extends Error {
   }
 }
 
+/** An HTTP 408/5xx response without a usable JSON-RPC body that §6.4 resolves by posture. */
+export class GuardianHttpDecisionFailureError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`GuardianClient.post: HTTP ${status} carried no JSON-RPC response`);
+    this.name = "GuardianHttpDecisionFailureError";
+    this.status = status;
+  }
+}
+
+/** An HTTP status that D-056 defines as a refusal regardless of its body. */
+export class GuardianHttpRefusalError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`GuardianClient.post: Guardian refused the request with HTTP ${status}`);
+    this.name = "GuardianHttpRefusalError";
+    this.status = status;
+  }
+}
+
+function isJsonRpcResponseObject(value: unknown): value is JsonRpcResponse {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const response = value as Record<string, unknown>;
+  const owns = (key: string) => Object.prototype.hasOwnProperty.call(response, key);
+  // D-056's 408/5xx exception is deliberately narrower than "looks like
+  // JSON-RPC": it requires one response object, the 2.0 marker, an owned id,
+  // and exactly one owned result/error member. Correlation and the canonical
+  // response schema still decide whether that candidate is trustworthy.
+  return response.jsonrpc === "2.0" && owns("id") && owns("result") !== owns("error");
+}
+
+function nonJsonRpcHttpFailure(status: number): Error {
+  if (status === 408 || (status >= 500 && status <= 599)) {
+    return new GuardianHttpDecisionFailureError(status);
+  }
+  if (status < 200 || status > 299) {
+    return new GuardianHttpRefusalError(status);
+  }
+  return new GuardianResponseValidationError("/", `HTTP ${status} body is not a JSON-RPC response`);
+}
+
 /**
  * Thrown when the negotiated timeout elapses with no response (§6.4).
  *
@@ -141,7 +190,8 @@ export type PostOptions = {
  * discriminated by the only question that matters at this seam: did a decision
  * arrive?
  *
- *   - `decisionArrived: true` -- one did. What the Guardian sent, unvalidated.
+ *   - `decisionArrived: true` -- one did, after the response envelope and its
+ *     method-specific AcsResult passed the canonical schema.
  *   - `decisionArrived: false` -- none did, and `failure` is whatever stands
  *     in its place: the throw from the wire, the JSON-RPC `error` object the
  *     Guardian answered with, or (for a response carrying neither) an Error
@@ -194,32 +244,67 @@ export type GuardianClient = {
 export function createGuardianClient(url: string): GuardianClient {
   async function post(envelope: JsonRpcRequest, options: PostOptions = {}): Promise<JsonRpcResponse> {
     const { timeoutMs } = options;
-    let response: JsonRpcResponse;
+    let res: Response;
     try {
-      const res = await fetch(url, {
+      res = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(envelope),
+        // D-056 makes every 3xx a refusal. Following it would let the
+        // redirect target replace that final status and body before this
+        // client could enforce the refusal.
+        redirect: "manual",
         // §6.4: the negotiated timeout bounds every failure mode. An
         // unambiguous failure (a refused connection) still rejects
         // immediately -- fetch does not wait out the clock for those.
         signal: timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs),
       });
-      // Inside the same try as the fetch, deliberately. The abort signal
-      // bounds the body too, and a Guardian whose headers beat the timeout
-      // while its body does not is still "no usable decision within the
-      // negotiated timeout" (§6.4). With this read outside, that case
-      // surfaced as a bare DOMException and was classified
-      // `error_without_decision` -- a wrong classification for a plain
-      // timeout, in the one field the audit log has for naming what went
-      // wrong.
-      response = (await res.json()) as JsonRpcResponse;
     } catch (error) {
       if (timeoutMs !== undefined && error instanceof Error && error.name === "TimeoutError") {
         throw new GuardianTimeoutError(timeoutMs);
       }
       throw error;
     }
+
+    const httpStatus = res.status;
+    const judgesBody = (httpStatus >= 200 && httpStatus <= 299) || httpStatus === 408 ||
+      (httpStatus >= 500 && httpStatus <= 599);
+    // Status wins for every other non-2xx. Do this before touching the body:
+    // an unreadable or attacker-controlled refusal body cannot change the
+    // outcome, and a redirect target is never contacted.
+    if (!judgesBody) {
+      throw new GuardianHttpRefusalError(httpStatus);
+    }
+
+    let response: unknown;
+    try {
+      // The abort signal also bounds body consumption. A Guardian whose
+      // headers beat the timeout while its body does not is still a timeout,
+      // not a malformed response.
+      response = await res.json();
+    } catch (error) {
+      if (timeoutMs !== undefined && error instanceof Error && error.name === "TimeoutError") {
+        throw new GuardianTimeoutError(timeoutMs);
+      }
+      // For 408/5xx, an absent, malformed, truncated, or unreadable body is
+      // the posture-controlled decision failure D-056 describes. Under 2xx
+      // the same condition is an invalid response and fails closed.
+      throw nonJsonRpcHttpFailure(httpStatus);
+    }
+
+    if (httpStatus === 408 || (httpStatus >= 500 && httpStatus <= 599)) {
+      if (!isJsonRpcResponseObject(response)) {
+        throw new GuardianHttpDecisionFailureError(httpStatus);
+      }
+    } else if (typeof response !== "object" || response === null || Array.isArray(response)) {
+      throw new GuardianResponseValidationError("/", `HTTP ${httpStatus} body is not a JSON-RPC response object`);
+    }
+
+    // A candidate response is not trusted yet. The correlation checks below
+    // and the caller's response-envelope validation decide whether it is
+    // valid. The assertion only lets those existing checks inspect the wire
+    // value.
+    const claimedResponse = response as JsonRpcResponse;
 
     // An error the Guardian could not address, let through to the caller
     // rather than thrown away by the correlation check below. A JSON-RPC
@@ -235,24 +320,24 @@ export function createGuardianClient(url: string): GuardianClient {
     // null id on a RESULT is a genuine correlation failure -- a Guardian
     // answering a decision it cannot say whose it is -- and that still throws
     // below, which is the whole reason the check exists.
-    if (response.id === null && response.error !== undefined) {
-      return response;
+    if (claimedResponse.id === null && claimedResponse.error !== undefined) {
+      return claimedResponse;
     }
 
-    if (response.id !== envelope.id) {
-      throw new GuardianResponseMismatchError(envelope.id, response.id);
+    if (claimedResponse.id !== envelope.id) {
+      throw new GuardianResponseMismatchError(envelope.id, claimedResponse.id);
     }
 
     // The ACS-layer claim, checked only when a result makes it: a ServerHello
     // and a JSON-RPC error carry no request_id, and neither is broken here.
     // `undefined !== envelope.params.request_id` would fire on a handshake,
     // so the guard is on the result's field, not on the envelope's.
-    const resultRequestId = (response.result as { request_id?: unknown } | undefined)?.request_id;
+    const resultRequestId = (claimedResponse.result as { request_id?: unknown } | undefined)?.request_id;
     if (resultRequestId !== undefined && resultRequestId !== envelope.params.request_id) {
       throw new GuardianResultCorrelationError(envelope.params.request_id, resultRequestId);
     }
 
-    return response;
+    return claimedResponse;
   }
 
   return {
@@ -262,6 +347,16 @@ export function createGuardianClient(url: string): GuardianClient {
       let response: JsonRpcResponse;
       try {
         response = await post(envelope, options);
+        // `post` also serves handshake/hello, whose result is not a decision.
+        // Validate here, at the one boundary that turns a Guardian result into
+        // an AcsDecision, so every decision disposition and its conditional
+        // fields come from response-envelope.json rather than a hand-written
+        // subset. A schema failure travels as a no-decision failure and is
+        // classified fail closed by applyFailurePosture.
+        validateGuardianResponse(response);
+        if (response.result !== undefined) {
+          validateGuardianDecisionResult(response.result);
+        }
       } catch (failure) {
         // A timeout, a dead transport, an uncorrelated response, a body that is
         // not JSON.
@@ -272,14 +367,22 @@ export function createGuardianClient(url: string): GuardianClient {
         return { decisionArrived: false, failure };
       }
 
-      // An arriving decision is checked for FIRST. A JSON-RPC response
-      // carrying both `error` and `result` is malformed per JSON-RPC, but if
-      // the `result` names a decision then a decision did arrive, and an
-      // arriving `deny` must be honoured -- answering it with a failure
-      // instead would let a delivery-failure rule overrule a policy decision.
+      // Schema validation above guarantees that exactly one of `result` and
+      // `error` is present, and that every decision result carries the fields
+      // its disposition requires. This check narrows the validated response;
+      // it no longer decides validity by itself.
       const arrived = response.result as AcsDecision | undefined;
-      if (typeof arrived?.decision === "string") {
+      if (arrived?.type === "final" && typeof arrived.decision === "string") {
         return { decisionArrived: true, decision: arrived };
+      }
+
+      // Defensive fallback: method-aware validation above already requires a
+      // defined result to satisfy the complete AcsResult schema.
+      if (response.result !== undefined) {
+        return {
+          decisionArrived: false,
+          failure: new GuardianDecisionResponseError("/", "result carried no string decision"),
+        };
       }
 
       // Anything with no decision in it is a failure of this exchange, and the

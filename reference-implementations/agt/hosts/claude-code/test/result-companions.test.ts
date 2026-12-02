@@ -106,7 +106,11 @@ async function answering<T>(decision: Record<string, unknown>, body: (url: strin
   const stub = Bun.serve({
     port: 0,
     async fetch(req) {
-      const rpc = (await req.json()) as { id: string | number; method: string };
+      const rpc = (await req.json()) as {
+        id: string | number;
+        method: string;
+        params: { request_id: string };
+      };
       if (rpc.method === "handshake/hello") {
         return Response.json({
           jsonrpc: "2.0",
@@ -120,7 +124,16 @@ async function answering<T>(decision: Record<string, unknown>, body: (url: strin
           },
         });
       }
-      return Response.json({ jsonrpc: "2.0", id: rpc.id, result: decision });
+      return Response.json({
+        jsonrpc: "2.0",
+        id: rpc.id,
+        result: {
+          type: "final",
+          acs_version: "0.1.0",
+          request_id: rpc.params.request_id,
+          ...decision,
+        },
+      });
     },
   });
   try {
