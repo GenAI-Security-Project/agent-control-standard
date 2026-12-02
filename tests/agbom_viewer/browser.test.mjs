@@ -998,6 +998,33 @@ test('edge identity withholds a confident match when the same BOM reference carr
   }
 });
 
+test('a standalone CycloneDX association compares and credits the CycloneDX model', async (t) => {
+  const directory = await temporaryInventory(t);
+  const uuid = '3e671687-395b-41f5-a30f-a58921a69b79';
+  const entry = { type: 'machine-learning-model', name: edgeModel.name, version: 'aibom-revision',
+    purl: 'pkg:huggingface/' + edgeModel.name, 'bom-ref': 'shared-model' };
+  await saveFixture(directory, 'model.aibom.json',
+    { bomFormat: 'CycloneDX', specVersion: '1.6', serialNumber: 'urn:uuid:' + uuid, version: 1, components: [entry] });
+  await saveFixture(directory, 'kiosk.cdx.json', { specFormat: 'CycloneDX', specVersion: '2.0-dev', inventories: [{
+    subject: { refId: 'kiosk' }, components: [{ refId: edgeModel.id, type: 'machine-learning-model', name: edgeModel.name,
+      version: 'cdx-revision', externalReferences: [{ type: 'bom', url: 'urn:cdx:' + uuid + '/1#shared-model' }] }],
+  }] });
+  await saveFixture(directory, 'model-associations.json', { associations: [
+    { inventory: 'kiosk.cdx.json', modelId: edgeModel.id, aibom: 'model.aibom.json', aibomComponentRef: 'shared-model' },
+  ] });
+  const origin = await httpViewer(t, { roots: [['inventory', directory]] });
+  const { page } = await monitoredPage(t);
+  await openLocal(page, origin);
+  await page.locator('#personal-focus-filter').selectOption('model');
+  const row = page.locator('#personal-evidence tr').filter({ hasText: 'Referenced model AIBOM' });
+  // The CycloneDX model's revision disagrees with the AIBOM's, and the
+  // capture has no ACS file, so every model fact must name the CycloneDX file.
+  assert.equal(await row.locator('.association-evidence > strong').innerText(), 'Mismatch');
+  const sources = await row.locator('.association-evidence .evidence-source').allTextContents();
+  assert.ok(sources.includes('CycloneDX AgBOM source · kiosk.cdx.json'), JSON.stringify(sources));
+  assert.ok(!sources.some((source) => source.startsWith('ACS AgBOM source')), JSON.stringify(sources));
+});
+
 const edgeExport = (id, revision) => ({
   specFormat: 'CycloneDX', specVersion: '2.0-dev', inventories: [{ subject: { refId: id }, components: [
     { refId: edgeModel.id, type: 'machine-learning-model', name: edgeModel.name, version: revision },

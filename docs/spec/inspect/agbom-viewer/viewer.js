@@ -742,17 +742,31 @@ function additionalModelEvidence(aibom, outcome) {
   ];
 }
 
+// The model as both AgBOMs record it: the ACS component's own fields, with
+// any field it lacks taken from the paired CycloneDX model. A standalone
+// CycloneDX inventory has no ACS component path at all.
+function pairedModel(component, hit) {
+  return hit?.cdxModel ? {...hit.cdxModel, ...component.value} : component.value;
+}
+
+// Credit each fact to the file it came from. A field the ACS component does
+// not hold came from the CycloneDX model, so pointing at the ACS file would
+// name a source that never recorded it.
+function creditModelFacts(facts, component, hit) {
+  return facts.map((fact) => fact.source === 'acs' && hit?.cdxModel &&
+    (!component.path || !Object.hasOwn(component.value, fact.path[0]))
+    ? {...fact, source: 'cdx', path: locate(hit.cdxModel, fact.path, hit.modelPath).path} : fact);
+}
+
 function showLinkedModel(container, attachment, link, current, component, hit) {
   const {doc: aibom, file: aibomFile} = attachment;
   const record = attachment.association?.record ?? {};
-  const model = {...hit.cdxModel, ...component.value};
+  const model = pairedModel(component, hit);
   const outcome = agbomModelEvidence.inspectModelIdentity(model, {record, aibom, aibomFile}, [{...link, path: hit.path}]);
   if (outcome.entry && outcome.status !== 'Mismatch') {
     container.append(element('p', '', 'BOM-Link model component · ', element('code', '', locate(aibom, outcome.path).path)));
   } else if (!attachment.association) {
-    const facts = (outcome.disagreements ?? []).map((fact) => fact.source === 'acs' &&
-      (!component.path || !Object.hasOwn(component.value, fact.path[0]))
-      ? {...fact, source: 'cdx', path: locate(hit.cdxModel, fact.path, hit.modelPath).path} : fact);
+    const facts = creditModelFacts(outcome.disagreements ?? [], component, hit);
     container.append(element('strong', '', outcome.status), element('p', 'diagnostics', outcome.detail),
       ...identityEvidence(facts, {
         aibom: {label: 'AIBOM source', file: aibomFile},

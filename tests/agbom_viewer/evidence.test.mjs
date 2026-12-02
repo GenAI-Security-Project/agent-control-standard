@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { buildPublicData, publicDir, root } from '../../tools/agbom-viewer/build.mjs';
-import { compareSnapshots, corroborateDiff, inspectModelIdentity, modelEntries, reportedEvent, sameBomReference } from '../../tools/agbom-viewer/src/local-evidence.mjs';
+import { compareSnapshots, corroborateDiff, inspectModelIdentity, modelEntries, parseBomLink, reportedEvent, sameBomReference } from '../../tools/agbom-viewer/src/local-evidence.mjs';
 import { assertPairSemantics, assertRuleBindings } from './mapping-semantics.mjs';
 import { canonicalHash, mappingPairs, mappingRules } from './mapping-support.mjs';
 
@@ -213,6 +213,28 @@ test('original model evidence preserves precision and shows missing, conflicting
     const weak = { ...aibom, components: [{type: 'machine-learning-model', name: model.name, version: model.version}] };
     assert.equal(inspectModelIdentity(model, {record: {...record, aibomComponentRef: undefined}, aibom: weak}).status, 'Insufficient evidence');
   }
+});
+
+test('a percent-encoded BOM-Link fragment identifies the same model component as its bom-ref', () => {
+  const identifier = 'Example/Model';
+  const version = 'abc1234';
+  const bomRef = 'pkg:huggingface/' + identifier + '@' + version + '?file=model weights.safetensors';
+  const entry = {
+    type: 'machine-learning-model', name: identifier, version, 'bom-ref': bomRef,
+    externalReferences: [{ url: 'https://huggingface.co/' + identifier + '/commit/' + version + '0'.repeat(33) }],
+  };
+  const aibom = { serialNumber: 'urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79', version: 1, components: [entry] };
+  const document = 'urn:cdx:3e671687-395b-41f5-a30f-a58921a69b79/1';
+  const encoded = parseBomLink(document + '#' + encodeURIComponent(bomRef));
+  assert.equal(encoded.fragment, bomRef);
+  const model = { name: identifier, version };
+  const outcome = inspectModelIdentity(model, { record: {}, aibom, aibomFile: 'model.aibom.json' }, [{ ...encoded, path: '$.components[0]' }]);
+  assert.notEqual(outcome.status, 'Mismatch');
+  assert.equal(outcome.entry, entry);
+  // A malformed escape is kept as written and matches nothing, without throwing.
+  const malformed = parseBomLink(document + '#pkg%E0%A4%A');
+  assert.equal(malformed.fragment, 'pkg%E0%A4%A');
+  assert.equal(inspectModelIdentity(model, { record: {}, aibom, aibomFile: 'model.aibom.json' }, [{ ...malformed, path: '$' }]).status, 'Mismatch');
 });
 
 test('metadata model evidence matches hexadecimal revisions and preserves case-sensitive identifiers', () => {

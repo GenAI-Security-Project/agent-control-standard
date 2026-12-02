@@ -33,7 +33,14 @@ const agbomModelEvidence = (() => {
   function parseBomLink(reference) {
     const match = typeof reference === 'string' && bomLinkPattern.exec(reference);
     if (!match) return undefined;
-    const [, , uuid, revision, fragment] = match;
+    const [, , uuid, revision, encoded] = match;
+    // BOM-Link percent-encodes a bom-ref that holds reserved characters, such
+    // as a purl with qualifiers, so compare the decoded form. A malformed
+    // escape keeps the raw text, which then matches nothing it should not.
+    let fragment = encoded;
+    if (encoded !== undefined) {
+      try { fragment = decodeURIComponent(encoded); } catch { fragment = encoded; }
+    }
     return { reference, uuid, revision, fragment, document: 'urn:cdx:' + uuid + '/' + revision };
   }
 

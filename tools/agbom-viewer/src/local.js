@@ -147,8 +147,11 @@ function modelAssociationCard(current, component, association, cdxRefs, copyConf
     const link = parseBomLink(value);
     return link ? [{...link, path}] : [];
   });
+  // The CycloneDX model this card's links come from, so a field only the
+  // CycloneDX AgBOM records is compared and credited to that file.
+  const hit = cdxRefs.find(({cdxModel}) => cdxModel);
   const outcome = copyConflict ? { status: 'Insufficient evidence', detail: 'Resolve the AIBOM copy conflict before verifying model identity.' } :
-    inspectModelIdentity(component.value, association, links.filter(({fragment}) => fragment !== undefined));
+    inspectModelIdentity(pairedModel(component, hit), association, links.filter(({fragment}) => fragment !== undefined));
   const sources = {
     acs: {label: 'ACS AgBOM source', file: current.acsFile, prefix: component.path},
     association: {label: 'Association source', file: association.file, prefix: location},
@@ -160,7 +163,7 @@ function modelAssociationCard(current, component, association, cdxRefs, copyConf
     element('p', '', record.recordType ?? 'User-supplied association'),
     element('strong', '', outcome.status));
   if (outcome.detail) card.append(element('p', '', outcome.detail));
-  card.append(...identityEvidence(outcome.disagreements ?? [], sources));
+  card.append(...identityEvidence(creditModelFacts(outcome.disagreements ?? [], component, hit), sources));
   const consumer = current.acsComponents.filter(({value}) => value.id === record.consumerId);
   const actor = record.consumerId && record.consumerId === current.acs?.agent?.agent_id ?
     {value: current.acs.agent.name ?? record.consumerId, path: '$.agent.agent_id'} :
