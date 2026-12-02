@@ -1,35 +1,35 @@
 {
   "specFormat": "CycloneDX",
-  "specVersion": "2.0",
+  "specVersion": "2.0-dev",
   "inventories": [
     {
       "subject": {
-        "refId": "agent",
+        "refId": "financial-filings-review-assistant",
         "type": "application",
-        "name": "Analyst",
-        "version": "5",
-        "description": "Answers ledger questions.",
+        "name": "Financial Filings Review Assistant",
+        "version": "1.0",
+        "description": "Reads filing excerpts and classifies the tone of financial text.",
         "properties": [
           {
             "name": "acs:vendor",
-            "value": "agent-vendor"
+            "value": "Example Filings Lab"
           }
         ]
       },
       "components": [
         {
-          "refId": "m",
+          "refId": "finbert",
           "type": "machine-learning-model",
-          "name": "Model",
-          "version": "1",
+          "name": "ProsusAI/finbert",
+          "version": "39fddf34",
           "properties": [
             {
               "name": "acs:provider",
-              "value": "model-provider"
+              "value": "ProsusAI"
             },
             {
               "name": "acs:endpoint",
-              "value": "https://models.example.com"
+              "value": "https://models.example.com/finbert"
             },
             {
               "name": "acs:provenance:provenance_id",
@@ -45,24 +45,20 @@
             },
             {
               "name": "acs:model:context_window",
-              "value": "64000"
-            },
-            {
-              "name": "acs:model:args",
-              "value": "{\"flags\":[true,null],\"seed\":8}"
+              "value": "512"
             }
           ],
           "externalReferences": [
             {
               "type": "bom",
-              "url": "urn:cdx:02429426-ff07-414d-81a9-7d4574dbfaf8/1"
+              "url": "urn:cdx:3aa166e0-822d-45d9-97a3-286a1aa7b7bb/1#pkg:huggingface/ProsusAI/finbert@39fddf34"
             }
           ]
         },
         {
-          "refId": "ledger-mcp-server",
+          "refId": "filings-mcp-server",
           "type": "service",
-          "name": "Ledger",
+          "name": "Filings",
           "version": "3",
           "properties": [
             {
@@ -83,13 +79,13 @@
             }
           ],
           "endpoints": [
-            "https://ledger.example.com/mcp"
+            "https://example.org/filings/mcp"
           ]
         },
         {
-          "refId": "balance-tool",
+          "refId": "read-filing-tool",
           "type": "application",
-          "name": "Balance",
+          "name": "Read filing",
           "version": "1",
           "properties": [
             {
@@ -98,7 +94,7 @@
             },
             {
               "name": "acs:provider",
-              "value": "tool-publisher"
+              "value": "Example Filings Lab"
             },
             {
               "name": "acs:provenance:provenance_id",
@@ -114,7 +110,7 @@
             },
             {
               "name": "acs:tool:capability",
-              "value": "ledger.read"
+              "value": "filings.read"
             }
           ]
         }
@@ -128,11 +124,11 @@
     },
     {
       "name": "acs:agbom_hash",
-      "value": "7224a9172c8c4f7105eaea3e037df2c48c85195b578c6b56ae0537b829bc16b3"
+      "value": "52ce612facd6f95ffaff07ae6df54b53620effc9397dcca3c06ba384cbdeeab7"
     },
     {
       "name": "acs:generated_at",
-      "value": "2026-11-23T12:00:00Z"
+      "value": "2026-11-24T14:00:00Z"
     }
   ],
   "blueprints": [
@@ -143,12 +139,12 @@
       ],
       "relationships": [
         {
-          "ref": "ledger-mcp-server",
+          "ref": "filings-mcp-server",
           "custom": [
             {
               "type": "acs:exposes-tool",
               "targets": [
-                "balance-tool"
+                "read-filing-tool"
               ]
             }
           ]

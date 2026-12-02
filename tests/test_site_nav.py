@@ -908,6 +908,21 @@ def test_built_pages_carry_no_handler_or_script_scheme(built_docs, page):
         assert not found, REPAIR["handler"].format(page=built.relative_to(built_docs).as_posix(), found=found)
 
 
+def test_built_viewer_links_to_inspect_and_the_published_guides(built_docs):
+    viewer_dir = "spec/inspect/agbom-viewer/"
+    markup = (built_docs / viewer_dir / "index.html").read_text(encoding="utf-8")
+    links = [attrs for tag, attrs in _Tags(markup).tags if tag == "a" and "href" in attrs]
+    viewer_url = urljoin(DOCS_BASE, viewer_dir)
+    index_url = urljoin(DOCS_BASE, "spec/inspect/")
+    assert [urljoin(viewer_url, link["href"]) for link in links if link.get("id") == "inspect-link"] == [index_url]
+    assert _built_path(built_docs, index_url).is_file()
+    hrefs = {link["href"] for link in links}
+    for name in ("agbom_viewer_local", "agbom_viewer_museum"):
+        guide_path = f"spec/inspect/{name}/"
+        assert urljoin("https://owaspacs.org/docs/", guide_path) in hrefs
+        assert _built_path(built_docs, urljoin(DOCS_BASE, guide_path)).is_file()
+
+
 def test_built_site_carries_no_override_bookkeeping(built_docs):
     for built in sorted(built_docs.rglob("*")):
         rel = built.relative_to(built_docs).as_posix()
