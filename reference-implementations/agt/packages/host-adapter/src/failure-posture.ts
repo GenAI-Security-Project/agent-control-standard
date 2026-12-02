@@ -10,12 +10,13 @@
  * §6.4 says to apply the deployment's declared posture, and that every step
  * which proceeds without a decision MUST be audited.
  *
- * Three cases after a response arrives are not §6.4 delivery failures, so this
- * module reads the failure before the posture: a JSON-RPC refusal, a response
- * that fails the canonical ACS schema, and a host that cannot run that schema
- * validator. In the last case the response may contain a real Guardian deny,
- * but the host cannot establish that it is valid. All three resolve to `deny`
- * regardless of posture and are audited under distinct failure kinds.
+ * Four cases after a response arrives are not §6.4 delivery failures, so this
+ * module reads the failure before the posture: an HTTP refusal status, a
+ * JSON-RPC refusal, a response that fails the canonical ACS schema, and a host
+ * that cannot run that schema validator. In the last case the response may
+ * contain a real Guardian deny, but the host cannot establish that it is
+ * valid. All four resolve to `deny` regardless of posture and are audited
+ * under distinct failure kinds.
  *
  * It is NOT reached when a decision has been accepted as valid. A validated
  * `deny` is honoured regardless of posture, and that is enforced by the caller
@@ -49,6 +50,8 @@ import type {
 } from "./failure-kinds.ts";
 import type { AcsDecision } from "./decision-message.ts";
 import {
+  GuardianHttpDecisionFailureError,
+  GuardianHttpRefusalError,
   GuardianResponseMismatchError,
   GuardianResultCorrelationError,
   GuardianTimeoutError,
@@ -199,6 +202,12 @@ export function classifyDeliveryFailure(
   try {
     if (failure instanceof GuardianTimeoutError) {
       return { kind: "timeout", message: failure.message };
+    }
+    if (failure instanceof GuardianHttpDecisionFailureError) {
+      return { kind: "error_without_decision", message: failure.message };
+    }
+    if (failure instanceof GuardianHttpRefusalError) {
+      return { kind: "refused", message: failure.message };
     }
     if (
       failure instanceof GuardianResponseValidationError ||
