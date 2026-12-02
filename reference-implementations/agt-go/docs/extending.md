@@ -18,13 +18,28 @@ Declared in [`policy_engine.go`](../guardian/policy_engine.go).
   - the SessionContext after this step's ContextEntry was appended, as its own copy, which
     the engine must not change;
   - `SessionContext.MCPCalls`: the tool of each open wrapped `tools/call`, by canonical
-    MCP id. An MCP response names only the id, so the engine finds the tool here.
-    - The Guardian opens a call when its final decision lets the request through.
+    MCP id. An MCP response names only the id, so the engine finds the tool here. The
+    Guardian keeps the record, and an engine records no calls itself. The record is
+    per ACS session, so the MCP request ids in flight in one ACS session must be unique
+    across its MCP connections; use one ACS session per connection when they do not
+    share an id allocator.
+    - A `tools/call` that the Guardian lets through opens a call.
     - A response closes its call when `Conclude` of its step succeeds and the final
       decision is ALLOW, MODIFY or DENY.
     - An ASK or a DEFER leaves the call open, so the Observed Agent can send the
-      response again. If it never does, the call stays open until the session ends,
-      and a `tools/call` under its MCP id is DENY `mcp_call_pending`.
+      response again. If it never does, the call stays open, and a `tools/call` under
+      its MCP id is DENY `mcp_call_pending`, until another rule here closes the call.
+    - A `notifications/cancelled` closes the call it names when its final decision is
+      ALLOW, its `reason` is absent or a string, and the one MCP version the client declared
+      (or that the explicit-version method names) is 2026-07-28 or later. Before that version
+      a cancellation can name a request of the other side. A client that cancels by
+      closing its stream sends no message.
+    - A call that would take the record past `MaxPolicyStateBytes` closes the oldest
+      calls until it fits, and the Guardian records an `mcp_calls_evicted` event. The
+      limit counts the bytes of every canonical id and tool name. The response of a
+      closed call is DENY `mcp_call_not_open`.
+    - A closed call frees its id. A client that reuses the id while a response of the
+      old call is still to come gets that response judged under the new call.
     - A response whose step does not reach `Conclude`, or whose `Conclude` fails,
       leaves the call open: one the MCP reader refuses as malformed, or one the store
       does not record.
@@ -33,8 +48,8 @@ Declared in [`policy_engine.go`](../guardian/policy_engine.go).
   - DENY `mcp_call_not_open` to an MCP response whose id has no open call. An ASK or a DEFER on
     a wrapped `tools/call` request opens no call, so the response to a call an approver later lets
     through is DENY `mcp_call_not_open`;
-  - DENY `policy_state_too_large` to a `tools/call` that grows the record past
-    `MaxPolicyStateBytes`.
+  - DENY `policy_state_too_large` to a `tools/call` that is larger than
+    `MaxPolicyStateBytes` by itself.
 - **Timing**
   - `Decide` runs under the negotiated decision timeout.
   - `ctx` ends when that timeout or the Guardian's shutdown grace expires. The Guardian
@@ -124,11 +139,15 @@ who may write them.
   - `Reserve` consumes a `request_id` for a step answered without an entry, a step after
     sessionEnd.
 - **`Conclude`** is one operation.
-  - It checks the head, then records the ASK step, the deferral, the new list of open
-    wrapped MCP calls, the engine's state and, for an allowed skillRegister, the skill
-    approval, all or nothing. The list and the engine's state replace the stored ones
-    whole; the Guardian builds them. A nil `MCPCalls` keeps the stored list, and an
-    empty one clears it. Keep a copy, not the caller's map.
+  - It checks the head, then records the ASK step, the deferral, the wrapped MCP calls
+    the step opens and closes, the engine's state and, for an allowed skillRegister, the
+    skill approval, all or nothing. Apply the calls with `Session.MCPCalls.Apply(c)`,
+    which closes `CloseMCPCalls` and then opens `OpenMCPCall` as the newest; the Guardian
+    chooses both. The engine's state replaces the stored one whole. Keep a copy, not the
+    caller's value. Save `Session.MCPCalls` as a JSON list with `MarshalJSON`, oldest call
+    first, and load it with `UnmarshalJSON`. A store that saved the earlier form, a JSON
+    object by id, cannot load it: that form has no opening order, so end those sessions
+    before the upgrade.
   - The approval spans sessions: a skill registered in one loads in a later one
     (`skill-load.json`). Key it by `skill_id` and digest.
 - **Bounds**
@@ -167,8 +186,9 @@ Declared in [`audit_log.go`](../guardian/audit_log.go).
 - **`Event`** receives
   - the audit events the standard recommends (SHOULD) of the Guardian:
     `intent_mutation_rejected` (§8.4) and `chain_mismatch` (§8.5);
-  - and `disposition_not_permitted`, `lineage_mismatch` and `failure`, which the Guardian
-    records so no decision changes silently and no failure goes unrecorded.
+  - and `disposition_not_permitted`, `lineage_mismatch`, `mcp_calls_evicted` and
+    `failure`, which the Guardian records so no decision changes silently, no open call is
+    forgotten silently and no failure goes unrecorded.
 
 ## Add behavior around the Guardian
 

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/internal/jcs"
 )
@@ -24,6 +25,25 @@ const Protocol = "MCP"
 
 // ToolsCall is the MCP method a tool call travels in.
 const ToolsCall = "tools/call"
+
+// NotificationsCancelled is the MCP method that cancels a request the client
+// issued.
+const NotificationsCancelled = "notifications/cancelled"
+
+// cancelNamesOnlyClientRequestsFrom is the first MCP version in which a
+// notifications/cancelled can name only a request the client issued: a server
+// may cancel only its subscriptions/listen stream. Before it, the server too
+// could cancel a request it issued, so an id in a cancellation could name a
+// request of the server.
+const cancelNamesOnlyClientRequestsFrom = "2026-07-28"
+
+// CancelNamesOnlyClientRequests reports whether, at an MCP version, a cancellation
+// names only a request the client issued: a version that is a date from
+// cancelNamesOnlyClientRequestsFrom on. A version that is no date, as draft, is not.
+func CancelNamesOnlyClientRequests(version string) bool {
+	_, err := time.Parse(time.DateOnly, version)
+	return err == nil && version >= cancelNamesOnlyClientRequestsFrom
+}
 
 // methodName is the form every MCP method name takes: slash-separated
 // segments of letters, digits and underscores (initialize,
@@ -141,6 +161,33 @@ func ReadToolCall(payload json.RawMessage) (ToolCall, error) {
 		}
 	}
 	return ToolCall{ID: id, Tool: params.Name}, nil
+}
+
+// ReadCancelledID returns the canonical id of the request that a wrapped
+// notifications/cancelled message cancels. It is empty when the message names
+// no id.
+func ReadCancelledID(payload json.RawMessage) (string, error) {
+	m, err := Read(NotificationsCancelled, payload)
+	if err != nil {
+		return "", err
+	}
+	if len(m.ID) > 0 {
+		return "", errors.New("a wrapped notifications/cancelled is a notification and carries no id")
+	}
+	var params struct {
+		RequestID jsontext.Value `json:"requestId"`
+		Reason    jsontext.Value `json:"reason"`
+	}
+	// Read has checked that params is an object when present, and any member
+	// reads as a jsontext.Value, so this fails only for absent params.
+	_ = jsonv2.Unmarshal(m.Params, &params)
+	if k := params.RequestID.Kind(); len(params.RequestID) > 0 && k != '"' && k != '0' {
+		return "", errors.New("the requestId of a wrapped notifications/cancelled must be a string or a number")
+	}
+	if len(params.Reason) > 0 && params.Reason.Kind() != '"' {
+		return "", errors.New("the reason of a wrapped notifications/cancelled must be a string")
+	}
+	return CorrelationID(params.RequestID)
 }
 
 // CorrelationID is the canonical JSON of an MCP id, empty for none.

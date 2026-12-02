@@ -85,3 +85,32 @@ func TestReadToolCall(t *testing.T) {
 		t.Fatal("the handler accepted a tools/call whose tool name is not a string")
 	}
 }
+
+func TestReadCancelledID(t *testing.T) {
+	for name, tt := range map[string]struct {
+		payload string
+		want    string
+		fails   bool
+	}{
+		"number":          {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`, want: "7"},
+		"equivalent":      {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7.0}}`, want: "7"},
+		"string":          {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"a","reason":"x"}}`, want: `"a"`},
+		"empty_string":    {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":""}}`, want: `""`},
+		"no_params":       {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled"}`},
+		"no_request_id":   {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{}}`},
+		"reason_a_number": {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7,"reason":1}}`, fails: true},
+		"object_id":       {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":{}}}`, fails: true},
+		"null_id":         {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":null}}`, fails: true},
+		"params_a_list":   {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":[1]}`, fails: true},
+		"has_an_id":       {payload: `{"jsonrpc":"2.0","id":1,"method":"notifications/cancelled","params":{"requestId":7}}`, fails: true},
+		"a_response":      {payload: `{"jsonrpc":"2.0","id":1,"result":{},"params":{"requestId":7}}`, fails: true},
+		"another_method":  {payload: `{"jsonrpc":"2.0","method":"tools/list","params":{"requestId":7}}`, fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := ReadCancelledID(json.RawMessage(tt.payload))
+			if (err != nil) != tt.fails || got != tt.want {
+				t.Fatalf("got %q, %v; want %q, fails %v", got, err, tt.want, tt.fails)
+			}
+		})
+	}
+}

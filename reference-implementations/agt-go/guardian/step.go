@@ -6,7 +6,6 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -225,7 +224,7 @@ func (g *Guardian) step(ctx context.Context, in *call, req acs.Request) (r reply
 		pre = &d
 	}
 	if pre == nil && mcpCall != nil {
-		_, open := sess.MCPCalls[mcpCall.ID]
+		open := sess.MCPCalls.isOpen(mcpCall.ID)
 		switch {
 		case mcpCall.Response && !open:
 			d := denial(disposition.ReasonMCPCallNotOpen, "no tools/call with this MCP id is open, so this result belongs to no call the Guardian let through")
@@ -233,8 +232,8 @@ func (g *Guardian) step(ctx context.Context, in *call, req acs.Request) (r reply
 		case !mcpCall.Response && open:
 			d := denial(disposition.ReasonMCPCallPending, "another tools/call with this MCP id is still awaiting the final decision on its response, so their results could not be told apart")
 			pre = &d
-		case !mcpCall.Response && mcpCallsBytes(sess.MCPCalls)+len(mcpCall.ID)+len(mcpCall.Tool) > g.cfg.MaxPolicyStateBytes:
-			d := denial(disposition.ReasonPolicyStateTooLarge, "the session's open MCP calls outgrew what this Guardian keeps")
+		case !mcpCall.Response && (MCPCall{ID: mcpCall.ID, Tool: mcpCall.Tool}).size() > g.cfg.MaxPolicyStateBytes:
+			d := denial(disposition.ReasonPolicyStateTooLarge, "this tools/call is larger than the record of open MCP calls this Guardian keeps")
 			pre = &d
 		}
 	}
@@ -583,7 +582,7 @@ func (g *Guardian) decide(ctx context.Context, in *call, req acs.Request, sess S
 		Entries:     sess.Entries,
 		Intent:      sess.Intent,
 		Handshake:   sess.Handshake,
-		MCPCalls:    sess.MCPCalls,
+		MCPCalls:    sess.MCPCalls.asMap(),
 		PolicyState: sess.PolicyState,
 	}})
 	if sess.PolicyState == nil {
@@ -707,22 +706,25 @@ func (g *Guardian) auditUnavailable(ctx context.Context, in *call, req acs.Reque
 // or answered, the engine's state, and an approved skill registration.
 func (g *Guardian) conclude(ctx context.Context, in *call, req acs.Request, pd PolicyDecision, d acs.Decision, sess Session, mcpCall *mcp.ToolCall) error {
 	c := Conclusion{ExpectedHead: sess.Head, Deferred: d.Disposition == acs.Defer, PolicyState: pd.State}
+	var evicted []string
 	if mcpCall != nil {
-		calls := maps.Clone(sess.MCPCalls)
-		if calls == nil {
-			calls = map[string]string{}
-		}
 		switch {
 		case mcpCall.Response:
 			// After an ASK or a DEFER the Observed Agent may send the response again.
-			if _, open := calls[mcpCall.ID]; open && d.Disposition != acs.Ask && d.Disposition != acs.Defer {
-				delete(calls, mcpCall.ID)
-				c.MCPCalls = calls
+			if sess.MCPCalls.isOpen(mcpCall.ID) && d.Disposition != acs.Ask && d.Disposition != acs.Defer {
+				c.CloseMCPCalls = []string{mcpCall.ID}
 			}
 		case d.Disposition == acs.Allow || d.Disposition == acs.Modify:
-			calls[mcpCall.ID] = mcpCall.Tool
-			c.MCPCalls = calls
+			// When the record is full, the oldest calls close to make room.
+			c.OpenMCPCall = &MCPCall{ID: mcpCall.ID, Tool: mcpCall.Tool}
+			evicted = sess.MCPCalls.oldestToClose(*c.OpenMCPCall, g.cfg.MaxPolicyStateBytes)
+			c.CloseMCPCalls = evicted
 		}
+	}
+	// A cancellation let through as sent closes the call it names. A step is
+	// never both a cancellation and a tools/call, so nothing above is lost.
+	if id := wrappedCancelledID(req, sess); id != "" && d.Disposition == acs.Allow && sess.MCPCalls.isOpen(id) {
+		c.CloseMCPCalls = []string{id}
 	}
 	if d.Disposition == acs.Ask {
 		c.AskStepID = req.Params.RequestID
@@ -735,18 +737,25 @@ func (g *Guardian) conclude(ctx context.Context, in *call, req acs.Request, pd P
 		approval := skillApproval(p.SkillID, p.Definition.Digest)
 		c.ApproveSkill = &approval
 	}
-	if !c.Deferred && c.AskStepID == "" && c.MCPCalls == nil && c.PolicyState == nil && c.ApproveSkill == nil {
+	if !c.Deferred && c.AskStepID == "" && c.OpenMCPCall == nil && len(c.CloseMCPCalls) == 0 && c.PolicyState == nil && c.ApproveSkill == nil {
 		return nil
 	}
-	return g.cfg.Store.Conclude(ctx, in.SessionID, c)
+	if err := g.cfg.Store.Conclude(ctx, in.SessionID, c); err != nil {
+		return err
+	}
+	if len(evicted) > 0 {
+		g.event(ctx, EventMCPCallsEvicted, req.Method, in.SessionID, in.RequestID,
+			fmt.Sprintf("the open MCP calls reached the limit of %d bytes, so the %d oldest closed: %s", g.cfg.MaxPolicyStateBytes, len(evicted), strings.Join(evicted, ", ")))
+	}
+	return nil
 }
 
 // wrappedToolCall reads req as a wrapped MCP tools/call with an id, which
 // the Guardian tracks from request to response, and is nil for anything
 // else.
 func wrappedToolCall(req acs.Request) (*mcp.ToolCall, error) {
-	protocol, _, m, ok := method.SplitWrapped(req.Method)
-	if !ok || !strings.EqualFold(protocol, mcp.Protocol) || m != mcp.ToolsCall {
+	_, m, ok := method.WrappedMethod(req.Method, mcp.Protocol)
+	if !ok || m != mcp.ToolsCall {
 		return nil, nil
 	}
 	call, err := mcp.ReadToolCall(req.Params.Payload)
@@ -774,16 +783,6 @@ func changesMCPCall(m *acs.Modifications, call mcp.ToolCall) bool {
 		}
 	}
 	return false
-}
-
-// mcpCallsBytes is the size of a session's open MCP calls.
-// MaxPolicyStateBytes bounds it apart from the engine's state.
-func mcpCallsBytes(calls map[string]string) int {
-	n := 0
-	for id, tool := range calls {
-		n += len(id) + len(tool)
-	}
-	return n
 }
 
 var errEngineSaturated = errors.New("every engine call place is taken")

@@ -47,8 +47,8 @@ var errMCPResultUnreadable = errors.New("the wrapped MCP response cannot be read
 // session's open calls (SessionContext.MCPCalls); a response to none of them
 // is an error.
 func project(req acs.Request, calls map[string]string) (projection, error) {
-	protocol, _, m, ok := method.SplitWrapped(req.Method)
-	if !ok || !strings.EqualFold(protocol, mcp.Protocol) || m != mcp.ToolsCall {
+	_, m, ok := method.WrappedMethod(req.Method, mcp.Protocol)
+	if !ok || m != mcp.ToolsCall {
 		return projection{req: req}, nil
 	}
 	msg, err := mcp.Read(m, req.Params.Payload)

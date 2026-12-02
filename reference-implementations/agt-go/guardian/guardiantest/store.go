@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -138,17 +137,20 @@ func TestSessionContextStore(t *testing.T, newStore func(t *testing.T) guardian.
 		if err := store.Conclude(ctx, "s1", guardian.Conclusion{}); err != nil {
 			t.Fatal(err)
 		}
-		// A conclusion that carries the open MCP calls replaces them whole,
-		// an empty map included; one that does not carry them keeps them.
+		// A conclusion opens a call as the newest and closes calls by id,
+		// closing before it opens; one that names no call keeps them all. The
+		// store keeps the order across loads.
 		for i, step := range []struct {
 			c    guardian.Conclusion
-			want map[string]string
+			want []guardian.MCPCall
 		}{
-			{guardian.Conclusion{MCPCalls: map[string]string{"3": "Read"}}, map[string]string{"3": "Read"}},
-			{guardian.Conclusion{MCPCalls: map[string]string{"3": "Read", `"a"`: "Write"}}, map[string]string{"3": "Read", `"a"`: "Write"}},
-			{guardian.Conclusion{AskStepID: "keeps-calls"}, map[string]string{"3": "Read", `"a"`: "Write"}},
-			{guardian.Conclusion{MCPCalls: map[string]string{}}, map[string]string{}},
-			{guardian.Conclusion{MCPCalls: map[string]string{`"a"`: "Write"}}, map[string]string{`"a"`: "Write"}},
+			{opens("3", "Read"), callList("3", "Read")},
+			{opens(`"a"`, "Write"), callList("3", "Read", `"a"`, "Write")},
+			{guardian.Conclusion{AskStepID: "keeps-calls"}, callList("3", "Read", `"a"`, "Write")},
+			{guardian.Conclusion{CloseMCPCalls: []string{"3"}, OpenMCPCall: &guardian.MCPCall{ID: "3", Tool: "Edit"}}, callList(`"a"`, "Write", "3", "Edit")},
+			{guardian.Conclusion{CloseMCPCalls: []string{"not-open"}}, callList(`"a"`, "Write", "3", "Edit")},
+			{guardian.Conclusion{CloseMCPCalls: []string{`"a"`, "3"}}, nil},
+			{opens(`"a"`, "Write"), callList(`"a"`, "Write")},
 		} {
 			if err := store.Conclude(ctx, "s1", step.c); err != nil {
 				t.Fatal(err)
@@ -157,8 +159,8 @@ func TestSessionContextStore(t *testing.T, newStore func(t *testing.T) guardian.
 			if err != nil || !found {
 				t.Fatalf("load after conclusion %d: found %v, %v", i, found, err)
 			}
-			if len(s.MCPCalls) != len(step.want) || (len(step.want) > 0 && !maps.Equal(s.MCPCalls, step.want)) {
-				t.Fatalf("after conclusion %d, open MCP calls %v, want %v", i, s.MCPCalls, step.want)
+			if !sameCalls(s.MCPCalls, step.want) {
+				t.Fatalf("after conclusion %d, open MCP calls %s, want %s", i, callsJSON(s.MCPCalls), callsJSON(step.want))
 			}
 		}
 		s, _, err := store.Load(ctx, "s1")
@@ -267,15 +269,15 @@ func TestSessionContextStore(t *testing.T, newStore func(t *testing.T) guardian.
 		negotiate(t, store, "s1", "r0")
 		appendOK(t, store, "s1", guardian.Append{Reservation: guardian.Reservation{RequestID: "r1"}, Entry: entry(1, "")})
 		approved := guardian.SkillApproval{SkillID: "skill-a", DigestAlgorithm: "sha-256", DigestValue: "aa"}
-		if err := store.Conclude(ctx, "s1", guardian.Conclusion{ExpectedHead: digest(1), MCPCalls: map[string]string{"1": "Read"}}); err != nil {
+		if err := store.Conclude(ctx, "s1", guardian.Conclusion{ExpectedHead: digest(1), OpenMCPCall: &guardian.MCPCall{ID: "1", Tool: "Read"}}); err != nil {
 			t.Fatal(err)
 		}
-		stale := guardian.Conclusion{ExpectedHead: "", Deferred: true, AskStepID: "a", MCPCalls: map[string]string{}, PolicyState: json.RawMessage(`{}`), ApproveSkill: &approved}
+		stale := guardian.Conclusion{ExpectedHead: "", Deferred: true, AskStepID: "a", OpenMCPCall: &guardian.MCPCall{ID: "2", Tool: "Read"}, CloseMCPCalls: []string{"1"}, PolicyState: json.RawMessage(`{}`), ApproveSkill: &approved}
 		if err := store.Conclude(ctx, "s1", stale); !errors.Is(err, guardian.ErrHeadMoved) {
 			t.Fatalf("%v, want ErrHeadMoved", err)
 		}
 		s, _, _ := store.Load(ctx, "s1")
-		if s.Deferrals != 0 || len(s.AskSteps) != 0 || !maps.Equal(s.MCPCalls, map[string]string{"1": "Read"}) || s.PolicyState != nil {
+		if s.Deferrals != 0 || len(s.AskSteps) != 0 || !sameCalls(s.MCPCalls, callList("1", "Read")) || s.PolicyState != nil {
 			t.Fatalf("a stale conclusion changed the session: %+v", s)
 		}
 		if ok, _ := store.SkillApproved(ctx, approved); ok {
@@ -288,13 +290,13 @@ func TestSessionContextStore(t *testing.T, newStore func(t *testing.T) guardian.
 		negotiate(t, store, "s1", "r0")
 		intent := &acs.Intent{Parsed: []acs.Capability{{Tool: "Bash"}}}
 		appendOK(t, store, "s1", guardian.Append{Reservation: guardian.Reservation{RequestID: "r1"}, Entry: entry(1, ""), Intent: intent, Lineage: []string{"p1"}})
-		calls := map[string]string{"1": "Read"}
-		if err := store.Conclude(ctx, "s1", guardian.Conclusion{ExpectedHead: digest(1), AskStepID: "ask", MCPCalls: calls, PolicyState: json.RawMessage(`{"a":1}`)}); err != nil {
+		call := &guardian.MCPCall{ID: "1", Tool: "Read"}
+		if err := store.Conclude(ctx, "s1", guardian.Conclusion{ExpectedHead: digest(1), AskStepID: "ask", OpenMCPCall: call, PolicyState: json.RawMessage(`{"a":1}`)}); err != nil {
 			t.Fatal(err)
 		}
 		// The caller's own values are not kept by reference either.
 		intent.Parsed[0].Tool = "changed by the caller"
-		calls["1"] = "changed by the caller"
+		call.Tool = "changed by the caller"
 		s, _, err := store.Load(ctx, "s1")
 		if err != nil {
 			t.Fatal(err)
@@ -304,14 +306,13 @@ func TestSessionContextStore(t *testing.T, newStore func(t *testing.T) guardian.
 		s.Handshake.Server.NegotiatedVersion = "changed"
 		s.AskSteps[0] = "changed"
 		s.Lineage["step-1"][0] = "changed"
-		s.MCPCalls["1"] = "changed"
 		s.PolicyState[0] = 'x'
 		again, _, err := store.Load(ctx, "s1")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if again.Entries[0].StepID != "step-1" || again.Intent.Parsed[0].Tool != "Bash" || again.Handshake.Server.NegotiatedVersion != acs.Version ||
-			again.AskSteps[0] != "ask" || again.Lineage["step-1"][0] != "p1" || again.MCPCalls["1"] != "Read" || string(again.PolicyState) != `{"a":1}` {
+			again.AskSteps[0] != "ask" || again.Lineage["step-1"][0] != "p1" || !sameCalls(again.MCPCalls, callList("1", "Read")) || string(again.PolicyState) != `{"a":1}` {
 			t.Fatalf("a change to a loaded session reached the store: %+v", again)
 		}
 	})
@@ -496,4 +497,31 @@ func entry(n int, previous string) acs.ContextEntry {
 		e.PreviousHash = &previous
 	}
 	return e
+}
+
+// opens is a conclusion that opens one call.
+func opens(id, tool string) guardian.Conclusion {
+	return guardian.Conclusion{OpenMCPCall: &guardian.MCPCall{ID: id, Tool: tool}}
+}
+
+// callList lists calls from id and tool pairs, oldest first, as a store must
+// hold them.
+func callList(pairs ...string) []guardian.MCPCall {
+	var calls []guardian.MCPCall
+	for i := 0; i < len(pairs); i += 2 {
+		calls = append(calls, guardian.MCPCall{ID: pairs[i], Tool: pairs[i+1]})
+	}
+	return calls
+}
+
+// sameCalls compares a record with a list, order included.
+func sameCalls(c guardian.MCPCalls, want []guardian.MCPCall) bool {
+	var got []guardian.MCPCall
+	raw, err := json.Marshal(c)
+	return err == nil && json.Unmarshal(raw, &got) == nil && slices.Equal(got, want)
+}
+
+func callsJSON(v any) string {
+	raw, _ := json.Marshal(v)
+	return string(raw)
 }

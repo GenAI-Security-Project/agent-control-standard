@@ -1,12 +1,15 @@
 package guardian_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/acs"
 	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/guardian"
@@ -15,16 +18,34 @@ import (
 	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/internal/observedagent"
 )
 
-const wrappedCall = "protocols/MCP/tools/call"
+const (
+	wrappedCall   = "protocols/MCP/tools/call"
+	cancelledCall = "protocols/MCP/notifications/cancelled"
+)
 
 // mcpSession returns a client whose session is negotiated for every native
 // hook and wrapped MCP.
-func mcpSession(h *harness) *observedagent.Client {
+func mcpSession(h *harness) *observedagent.Client { return mcpSessionAt(h, mcpAt("2026-07-28")) }
+
+// mcpAt declares MCP at version.
+func mcpAt(version string) acs.WrappedProtocol {
+	return acs.WrappedProtocol{Protocol: "MCP", Version: version}
+}
+
+// mcpSessionAt negotiates the session with these wrapped protocols, in order;
+// each MCP one with a version is also negotiated for the explicit-version
+// cancel.
+func mcpSessionAt(h *harness, declared ...acs.WrappedProtocol) *observedagent.Client {
 	h.t.Helper()
 	c := h.client(observedagent.NewUUID())
-	hello := observedagent.DefaultHello(append(method.Hooks(), wrappedCall)...)
-	// MCP 2026-07-28 lets a client reuse an id once its request has an answer.
-	hello.WrappedProtocols = []acs.WrappedProtocol{{Protocol: "MCP", Version: "2026-07-28"}}
+	methods := append(method.Hooks(), wrappedCall, cancelledCall)
+	for _, w := range declared {
+		if w.Protocol == "MCP" && w.Version != "" {
+			methods = append(methods, "wrapped:mcp-"+w.Version+"/notifications/cancelled")
+		}
+	}
+	hello := observedagent.DefaultHello(methods...)
+	hello.WrappedProtocols = declared
 	if o, err := c.Handshake(context.Background(), hello); err != nil || o.Hello == nil {
 		h.t.Fatalf("handshake: %v %s", err, o.Raw)
 	}
@@ -33,6 +54,14 @@ func mcpSession(h *harness) *observedagent.Client {
 
 func mcpRequest(id any, tool string) map[string]any {
 	return map[string]any{"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": map[string]any{"path": "a"}}}
+}
+
+func mcpCancel(id any) map[string]any {
+	params := map[string]any{}
+	if id != nil {
+		params["requestId"] = id
+	}
+	return map[string]any{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": params}
 }
 
 func mcpResponse(id any) map[string]any {
@@ -252,24 +281,168 @@ func TestMCPIDReusableAfterAGuardianDenial(t *testing.T) {
 	}
 }
 
-// MaxPolicyStateBytes bounds the open MCP calls. A request that would grow
-// them past it is denied before the engine is asked. The record keeps the
-// calls it had.
+// MaxPolicyStateBytes bounds the open MCP calls. A call that does not fit
+// closes the oldest ones, and the response of a closed call is refused as
+// that of any call that is not open. A call larger than the bound alone is
+// denied before the engine is asked.
 func TestMCPCallsAreBounded(t *testing.T) {
 	h := newHarness(t, func(c *guardian.Config) { c.MaxPolicyStateBytes = 12 })
 	c := mcpSession(h)
 	h.engine.set(nil)
-	if r := h.decision(c, wrappedCall, mcpRequest(3, "Read")); r.Disposition != acs.Allow {
-		t.Fatalf("a call within the bound got %+v", r)
+	for _, id := range []int{1, 2, 3} {
+		if r := h.decision(c, wrappedCall, mcpRequest(id, "Read")); r.Disposition != acs.Allow {
+			t.Fatalf("call %d got %+v", id, r)
+		}
+	}
+	if got := openCalls(h, c); !maps.Equal(got, map[string]string{"2": "Read", "3": "Read"}) {
+		t.Fatalf("open calls %v, want 2 and 3: call 1 was the oldest", got)
 	}
 	calls := h.engine.callCount()
+	if r := h.decision(c, wrappedCall, mcpResponse(1)); r.Disposition != acs.Deny || !slices.Contains(r.ReasonCodes, disposition.ReasonMCPCallNotOpen) {
+		t.Fatalf("the response of the closed call got %s %v", r.Disposition, r.ReasonCodes)
+	}
 	if r := h.decision(c, wrappedCall, mcpRequest(4, "WriteManyFiles")); r.Disposition != acs.Deny || !slices.Contains(r.ReasonCodes, disposition.ReasonPolicyStateTooLarge) {
-		t.Fatalf("a call past the bound got %s %v", r.Disposition, r.ReasonCodes)
+		t.Fatalf("a call larger than the bound got %s %v", r.Disposition, r.ReasonCodes)
 	}
 	if h.engine.callCount() != calls {
-		t.Fatal("the engine decided a call past the bound")
+		t.Fatal("the engine decided a message the Guardian refuses before it")
 	}
-	if got := openCalls(h, c); !maps.Equal(got, map[string]string{"3": "Read"}) {
-		t.Fatalf("open calls %v, want only 3", got)
+	if got := openCalls(h, c); !maps.Equal(got, map[string]string{"2": "Read", "3": "Read"}) {
+		t.Fatalf("open calls %v, want 2 and 3", got)
+	}
+	if !slices.ContainsFunc(h.audit.events, func(e guardian.AuditEvent) bool {
+		return e.Kind == guardian.EventMCPCallsEvicted && strings.HasSuffix(e.Message, "the 1 oldest closed: 1")
+	}) {
+		t.Fatal("the closed call is not in the audit log")
+	}
+	if r := h.decision(c, wrappedCall, mcpResponse(2)); r.Disposition != acs.Allow {
+		t.Fatalf("the response of call 2 got %s %v", r.Disposition, r.ReasonCodes)
+	}
+	evictions := 0
+	for _, kind := range h.audit.eventKinds() {
+		if kind == guardian.EventMCPCallsEvicted {
+			evictions++
+		}
+	}
+	if evictions != 1 {
+		t.Fatalf("%d mcp_calls_evicted events, want 1: a response that closes its call is no eviction", evictions)
+	}
+}
+
+// The audit log names a closed call only after the store has recorded the
+// closing. When the store refuses, the call is still open.
+func TestMCPEvictionIsLoggedOnlyWhenRecorded(t *testing.T) {
+	memory, err := guardian.NewMemorySessionContextStore(guardian.MemoryStoreLimits{MaxSessions: 8, MaxEntries: 64, MaxReservations: 128, MaxSkillApprovals: 8, Retention: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &failingStore{MemorySessionContextStore: memory}
+	h := newHarness(t, func(c *guardian.Config) { c.Store, c.MaxPolicyStateBytes = store, 12 })
+	c := mcpSession(h)
+	h.engine.set(nil)
+	h.decision(c, wrappedCall, mcpRequest(1, "Read"))
+	h.decision(c, wrappedCall, mcpRequest(2, "Read"))
+	store.failing = "conclude"
+	if r := h.decision(c, wrappedCall, mcpRequest(3, "Read")); r.Disposition != acs.Deny || !slices.Contains(r.ReasonCodes, disposition.ReasonStoreUnavailable) {
+		t.Fatalf("got %s %v, want DENY store_unavailable", r.Disposition, r.ReasonCodes)
+	}
+	store.failing = ""
+	if got := openCalls(h, c); !maps.Equal(got, map[string]string{"1": "Read", "2": "Read"}) {
+		t.Fatalf("open calls %v, want 1 and 2", got)
+	}
+	if slices.Contains(h.audit.eventKinds(), guardian.EventMCPCallsEvicted) {
+		t.Fatal("the audit log names a closing the store refused")
+	}
+}
+
+// The oldest call is the one opened first, whatever order the others closed
+// in: after call 2 of 5, 2 and 9 ends, a full record closes 5, not 9.
+func TestMCPCallsCloseInOpeningOrder(t *testing.T) {
+	h := newHarness(t, func(c *guardian.Config) { c.MaxPolicyStateBytes = 15 })
+	c := mcpSession(h)
+	h.engine.set(nil)
+	for _, id := range []int{5, 2, 9} {
+		h.decision(c, wrappedCall, mcpRequest(id, "Read"))
+	}
+	h.decision(c, wrappedCall, mcpResponse(2))
+	h.decision(c, wrappedCall, mcpRequest(7, "Read"))
+	h.decision(c, wrappedCall, mcpRequest(8, "Read"))
+	if got := openCalls(h, c); !maps.Equal(got, map[string]string{"9": "Read", "7": "Read", "8": "Read"}) {
+		t.Fatalf("open calls %v, want 9, 7 and 8: call 5 was the oldest", got)
+	}
+}
+
+// A notifications/cancelled that the Guardian lets through closes the call it
+// names, since a cancelled request gets no response. The id is compared as
+// MCP ids are everywhere: by its canonical JSON value. Two calls are open
+// before each cancel, so a cancel that closes the wrong one shows.
+func TestMCPCancelClosesItsCall(t *testing.T) {
+	both := map[string]string{"3": "Read", "4": "Read"}
+	onlyFour := map[string]string{"4": "Read"}
+	cancel := func(requestID string) json.RawMessage {
+		return json.RawMessage(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":` + requestID + `}}`)
+	}
+	cancelFour := string(cancel("4"))
+	redirect := acs.Decision{Disposition: acs.Modify, Reasoning: "x", Modifications: &acs.Modifications{ModifiedContent: &cancelFour}}
+	for name, tt := range map[string]struct {
+		// versions are the wrapped protocols of the handshake, in order;
+		// none means MCP 2026-07-28.
+		versions []acs.WrappedProtocol
+		method   string
+		payload  any
+		answer   acs.Decision
+		calls    map[string]string
+	}{
+		"same_id":                  {payload: cancel("3"), answer: acs.Decision{Disposition: acs.Allow}, calls: onlyFour},
+		"equivalent_id":            {payload: cancel("3.0"), answer: acs.Decision{Disposition: acs.Allow}, calls: onlyFour},
+		"unknown_id":               {payload: cancel("5"), answer: acs.Decision{Disposition: acs.Allow}, calls: both},
+		"string_id":                {payload: cancel(`"3"`), answer: acs.Decision{Disposition: acs.Allow}, calls: both},
+		"no_id":                    {payload: mcpCancel(nil), answer: acs.Decision{Disposition: acs.Allow}, calls: both},
+		"bad_id_type":              {payload: cancel(`{"a":1}`), answer: acs.Decision{Disposition: acs.Allow}, calls: both},
+		"with_an_id":               {payload: json.RawMessage(`{"jsonrpc":"2.0","id":9,"method":"notifications/cancelled","params":{"requestId":3}}`), answer: acs.Decision{Disposition: acs.Allow}, calls: both},
+		"denied":                   {payload: cancel("3"), answer: deny("no"), calls: both},
+		"asked":                    {payload: cancel("3"), answer: ask, calls: both},
+		"deferred":                 {payload: cancel("3"), answer: deferral, calls: both},
+		"modified":                 {payload: cancel("3"), answer: redirect, calls: both},
+		"two_versions":             {versions: []acs.WrappedProtocol{mcpAt("2026-07-28"), mcpAt("2025-11-25")}, payload: cancel("3"), answer: acs.Decision{Disposition: acs.Allow}, calls: both},
+		"two_versions_other_order": {versions: []acs.WrappedProtocol{mcpAt("2025-11-25"), mcpAt("2026-07-28")}, payload: cancel("3"), answer: acs.Decision{Disposition: acs.Allow}, calls: both},
+		"version_not_a_date":       {versions: []acs.WrappedProtocol{mcpAt("draft")}, payload: cancel("3"), answer: acs.Decision{Disposition: acs.Allow}, calls: both},
+		"explicit_version":         {versions: []acs.WrappedProtocol{mcpAt("2025-11-25"), mcpAt("2026-07-28")}, method: "wrapped:mcp-2026-07-28/notifications/cancelled", payload: cancel("3"), answer: acs.Decision{Disposition: acs.Allow}, calls: onlyFour},
+		"reason_a_number":          {payload: json.RawMessage(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3,"reason":1}}`), answer: acs.Decision{Disposition: acs.Allow}, calls: both},
+		"older_version":            {versions: []acs.WrappedProtocol{mcpAt("2025-11-25")}, payload: cancel("3"), answer: acs.Decision{Disposition: acs.Allow}, calls: both},
+		"impossible_date":          {versions: []acs.WrappedProtocol{mcpAt("2026-99-99")}, payload: cancel("3"), answer: acs.Decision{Disposition: acs.Allow}, calls: both},
+		"blank_version_first":      {versions: []acs.WrappedProtocol{mcpAt(""), mcpAt("2026-07-28")}, payload: cancel("3"), answer: acs.Decision{Disposition: acs.Allow}, calls: both},
+		"blank_version_last":       {versions: []acs.WrappedProtocol{mcpAt("2026-07-28"), mcpAt("")}, payload: cancel("3"), answer: acs.Decision{Disposition: acs.Allow}, calls: both},
+		"another_protocol_too":     {versions: []acs.WrappedProtocol{{Protocol: "A2A", Version: "1.0"}, mcpAt("2026-07-28")}, payload: cancel("3"), answer: acs.Decision{Disposition: acs.Allow}, calls: onlyFour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			if tt.versions == nil {
+				tt.versions = []acs.WrappedProtocol{mcpAt("2026-07-28")}
+			}
+			c := mcpSessionAt(h, tt.versions...)
+			h.engine.set(nil)
+			h.decision(c, wrappedCall, mcpRequest(3, "Read"))
+			h.decision(c, wrappedCall, mcpRequest(4, "Read"))
+			h.engine.set(func(context.Context, guardian.PolicyInput) (guardian.PolicyDecision, error) {
+				return guardian.PolicyDecision{Decision: tt.answer}, nil
+			})
+			if r := h.decision(c, cmp.Or(tt.method, cancelledCall), tt.payload); r.Disposition != tt.answer.Disposition {
+				t.Fatalf("the cancel got %s %v, want %s", r.Disposition, r.ReasonCodes, tt.answer.Disposition)
+			}
+			if got := openCalls(h, c); !maps.Equal(got, tt.calls) {
+				t.Fatalf("open calls %v, want %v", got, tt.calls)
+			}
+			if _, stillOpen := tt.calls["3"]; stillOpen {
+				return
+			}
+			h.engine.set(nil)
+			if r := h.decision(c, wrappedCall, mcpResponse(3)); !slices.Contains(r.ReasonCodes, disposition.ReasonMCPCallNotOpen) {
+				t.Fatalf("a response after the cancel got %s %v, want mcp_call_not_open", r.Disposition, r.ReasonCodes)
+			}
+			if r := h.decision(c, wrappedCall, mcpRequest(3, "Read")); r.Disposition != acs.Allow {
+				t.Fatalf("a request that reuses the cancelled id got %s %v", r.Disposition, r.ReasonCodes)
+			}
+		})
 	}
 }

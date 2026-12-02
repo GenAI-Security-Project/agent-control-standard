@@ -99,11 +99,12 @@ type Session struct {
 	// store that archives Entries keeps this map so compacted steps remain
 	// identifiable.
 	Lineage map[string][]string
-	// MCPCalls maps the canonical MCP id of each open wrapped tools/call to
-	// its tool. A call is open from the final decision that lets it through
-	// until its response ends it. An MCP response names only the id, so its tool
-	// is found here. Nil or empty while no call is open.
-	MCPCalls map[string]string
+	// MCPCalls is the tool of each open wrapped tools/call, by canonical MCP
+	// id, oldest call first. A call is open from the final decision that lets
+	// it through until a response, a cancellation or a full record closes it.
+	// An MCP response names only the id, so its tool is found here. Empty
+	// while no call is open.
+	MCPCalls MCPCalls
 	// PolicyState is what the policy engine keeps across the session's
 	// steps, nil until the engine keeps anything.
 	PolicyState json.RawMessage
@@ -154,9 +155,13 @@ type Conclusion struct {
 	AskStepID string
 	// Deferred counts one Defer decision.
 	Deferred bool
-	// MCPCalls, when not nil, replaces Session.MCPCalls. An empty map
-	// means no call is open.
-	MCPCalls map[string]string
+	// OpenMCPCall, when not nil, records a wrapped tools/call the decision
+	// let through as the newest in Session.MCPCalls.
+	OpenMCPCall *MCPCall
+	// CloseMCPCalls are the canonical MCP ids of the calls the step closes in
+	// Session.MCPCalls. They are closed before OpenMCPCall opens. A store
+	// applies both with Session.MCPCalls.Apply.
+	CloseMCPCalls []string
 	// PolicyState, when not nil, replaces Session.PolicyState.
 	PolicyState json.RawMessage
 	// ApproveSkill, when not nil, records an allowed steps/skillRegister,
