@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
+	"strings"
 	"testing"
 )
 
@@ -121,5 +123,45 @@ func TestReadCancelledID(t *testing.T) {
 				t.Fatalf("got %q, %v; want %q, fails %v", got, err, tt.want, tt.fails)
 			}
 		})
+	}
+}
+
+// A number id longer than 64 characters, or with an exponent beyond 64, is
+// refused before it is read as an exact rational, which costs milliseconds
+// for an exponent such as -999999.
+func TestCorrelationIDBoundsTheWorkOfANumber(t *testing.T) {
+	for _, id := range []string{`1e-999999`, `1e+65`, `1E99999`, `1` + strings.Repeat("0", 64)} {
+		if _, err := CorrelationID(jsontext.Value(id)); err == nil || !strings.Contains(err.Error(), "at most 64") {
+			t.Fatalf("%s: %v, want the length and exponent bound", id, err)
+		}
+	}
+	if _, err := CorrelationID(jsontext.Value(`100e-2`)); err != nil {
+		t.Fatalf("100e-2 is the integer 1: %v", err)
+	}
+}
+
+// RFC 8785 writes a number as an IEEE 754 double, so two ids that differ
+// beyond a double's precision would canonicalize to one. An id that is a
+// number must therefore be a safe integer: an integer below 2^53 in
+// magnitude, which a double holds exactly.
+func TestCorrelationIDRequiresSafeIntegers(t *testing.T) {
+	for id, ok := range map[string]bool{
+		`9007199254740991`:    true,
+		`-9007199254740991`:   true,
+		`3.0`:                 true,
+		`1e2`:                 true,
+		`"9007199254740993"`:  true,
+		`1.5`:                 false,
+		`1.00000000000000001`: false,
+		`9007199254740992`:    false,
+		`9007199254740993`:    false,
+		`-9007199254740993`:   false,
+		`1e300`:               false,
+		`1e999999999`:         false,
+	} {
+		_, err := CorrelationID(jsontext.Value(id))
+		if (err == nil) != ok {
+			t.Errorf("CorrelationID(%s) = %v, want ok=%v", id, err, ok)
+		}
 	}
 }
