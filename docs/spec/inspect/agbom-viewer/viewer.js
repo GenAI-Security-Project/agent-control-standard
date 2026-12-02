@@ -742,11 +742,20 @@ function additionalModelEvidence(aibom, outcome) {
   ];
 }
 
+// The CycloneDX model a row's identity evidence reads. A standalone
+// CycloneDX row is that model and never borrows another's fields. An ACS
+// row pairs only when exactly one candidate is left, since a guess would
+// credit values to a model that never recorded them.
+function rowCdxModel(component, candidates) {
+  if (component.acsAbsent) return {cdxModel: component.display, modelPath: component.displayPath};
+  const models = [...new Map(candidates.map((hit) => [hit.cdxModel, hit])).values()];
+  return models.length === 1 ? models[0] : undefined;
+}
+
 // The model as both AgBOMs record it: the ACS component's own fields, with
 // any field it lacks taken from the paired CycloneDX model. A field the ACS
-// component holds as null counts as lacking. A standalone CycloneDX
-// inventory has no ACS component path at all.
-const recordsField = (component, field) => component.value[field] != null;
+// component holds as null counts as lacking.
+const recordsField = (component, field) => !component.acsAbsent && component.value[field] != null;
 
 function pairedModel(component, hit) {
   if (!hit?.cdxModel) return component.value;
@@ -758,8 +767,7 @@ function pairedModel(component, hit) {
 // not record came from the CycloneDX model, so pointing at the ACS file would
 // name a source that never recorded it.
 function creditModelFacts(facts, component, hit) {
-  return facts.map((fact) => fact.source === 'acs' && hit?.cdxModel &&
-    (!component.path || !recordsField(component, fact.path[0]))
+  return facts.map((fact) => fact.source === 'acs' && hit?.cdxModel && !recordsField(component, fact.path[0])
     ? {...fact, source: 'cdx', path: locate(hit.cdxModel, fact.path, hit.modelPath).path} : fact);
 }
 
@@ -783,7 +791,9 @@ function showLinkedModel(container, attachment, link, current, component, hit) {
 
 function renderAibomReference(cell, current, component) {
   const modelId = component.value.id;
-  const refs = current.cdxComponents.filter(({value}) => value.refId === modelId && value.type === 'machine-learning-model')
+  // A standalone CycloneDX row reads only its own model's links.
+  const refs = current.cdxComponents.filter(({value}) => value.refId === modelId && value.type === 'machine-learning-model' &&
+      (!component.acsAbsent || value === component.display))
     .flatMap(({value, path}) => items(value.externalReferences).flatMap((entry, i) =>
       entry?.type === 'bom' ? [{ ...locate(value, ['externalReferences', i, 'url'], path), cdxModel: value, modelPath: path }] : []));
   const associations = items(current.associations).filter(({record}) => record.modelId === modelId);
@@ -829,11 +839,11 @@ function renderAibomReference(cell, current, component) {
 }
 
 function mappingComponents(current) {
-  return [...current.acsComponents, ...current.cdxComponents.flatMap(({ value }) => {
+  return [...current.acsComponents, ...current.cdxComponents.flatMap(({ value, path }) => {
     if (typeof value.refId !== 'string' || current.acsComponents.some((entry) => entry.value.id === value.refId)) return [];
     const kind = items(value.properties).find((entry) => entry?.name === 'acs:kind')?.value ??
       (value.type === 'machine-learning-model' ? 'model' : undefined);
-    return [{ value: { id: value.refId, type: kind, name: value.name }, display: value, acsAbsent: true }];
+    return [{ value: { id: value.refId, type: kind, name: value.name }, display: value, displayPath: path, acsAbsent: true }];
   })];
 }
 

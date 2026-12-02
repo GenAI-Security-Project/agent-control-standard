@@ -244,6 +244,19 @@ test('a percent-encoded BOM-Link fragment identifies the same model component as
     [{ ...rawLink, path: '$' }]);
   assert.notEqual(agreed.detail, 'The BOM-Link fragment and the local association identify different model components.');
   assert.equal(agreed.entry, entry);
+  // When the decoded and the raw fragment each name an entry, the decoded one wins.
+  const both = { ...aibom, components: [{ ...entry, 'bom-ref': 'a b' }, { ...entry, 'bom-ref': 'a%20b', version: 'other' }] };
+  const preferred = inspectModelIdentity(model, { record: {}, aibom: both, aibomFile: 'model.aibom.json' },
+    [{ ...parseBomLink(document + '#a%20b'), path: '$' }]);
+  assert.equal(preferred.entry, both.components[0]);
+  // A raw selector and an encoded link that resolve to the same entry agree.
+  const literalAgreed = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json',
+    aibomComponentRef: document + '#model%20v1' }, aibom: literalBom }, [{ ...parseBomLink(document + '#model%2520v1'), path: '$' }]);
+  assert.equal(literalAgreed.entry, literal);
+  // A selector written as a full BOM-Link names its entry when the CycloneDX AgBOM has no link.
+  const selectorOnly = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json',
+    aibomComponentRef: document + '#' + encodeURIComponent(bomRef) }, aibom });
+  assert.equal(selectorOnly.entry, entry);
   // A malformed escape is kept as written and matches nothing, without throwing.
   const malformed = parseBomLink(document + '#pkg%E0%A4%A');
   assert.equal(malformed.fragment, 'pkg%E0%A4%A');

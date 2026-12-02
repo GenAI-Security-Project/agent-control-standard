@@ -70,7 +70,7 @@ const agbomModelEvidence = (() => {
   function bomReferenceKey(value) {
     if (typeof value !== 'string') return value;
     return value.replace(bomLinkPattern, (_, prefix, uuid, revision, fragment) =>
-      prefix + uuid.toLowerCase() + '/' + revision + (fragment === undefined ? '' : '#' + decodeFragment(fragment)));
+      prefix + uuid.toLowerCase() + '/' + revision + (fragment === undefined ? '' : '#' + fragment));
   }
 
   function sameBomReference(before, after) {
@@ -101,9 +101,22 @@ const agbomModelEvidence = (() => {
     return modelReferences(entry).some((reference) => sameBomReference(reference, target));
   }
 
-  function matchesComponentLink(entry, {fragment, rawFragment, reference}) {
-    return !!fragment && (hasModelReference(entry, fragment) ||
-      (rawFragment !== fragment && hasModelReference(entry, rawFragment)) || hasModelReference(entry, reference));
+  // The one place a reference becomes model entries, so a component BOM-Link
+  // and an association selector are judged by the entry they name, never by
+  // how each spells it. An entry whose bom-ref is the whole BOM-Link matches
+  // first. Otherwise the fragment names an entry, and only in this AIBOM's
+  // document: the decoded fragment first, as BOM-Link requires encoding, and
+  // the raw one only when the decoded form names nothing, for a producer
+  // that wrote a literal "%" without encoding it.
+  function resolveReference(entries, reference, document) {
+    const link = typeof reference === 'string' ? parseBomLink(reference) : reference;
+    const whole = entries.filter(({entry}) => hasModelReference(entry, link?.reference ?? reference));
+    if (whole.length || !link || link.fragment === undefined || !sameBomReference(link.document, document)) return whole;
+    for (const fragment of [link.fragment, link.rawFragment]) {
+      const named = entries.filter(({entry}) => hasModelReference(entry, fragment));
+      if (named.length) return named;
+    }
+    return [];
   }
 
   function shareModelReference(left, right) {
@@ -181,9 +194,10 @@ const agbomModelEvidence = (() => {
     if (componentLinks.length && !links.length) {
       return { status: 'Mismatch', detail: 'The component BOM-Link points to a different document UUID or BOM revision.' };
     }
-    const matches = entries.filter(({entry}) => links.length
-      ? links.some((link) => matchesComponentLink(entry, link))
-      : !selector || hasModelReference(entry, selector));
+    const named = (reference) => resolveReference(entries, reference, document);
+    const selected = selector ? named(selector) : entries;
+    const linked = new Set(links.flatMap(named));
+    const matches = links.length ? entries.filter((candidate) => linked.has(candidate)) : selected;
     const conflicts = new Set();
     for (const match of matches) {
       for (const candidate of entries) {
@@ -213,10 +227,9 @@ const agbomModelEvidence = (() => {
         ] };
     }
     const {entry, path} = matches[0];
-    if (links.length && selector && !hasModelReference(entry, selector) &&
-        !links.some((link) => sameBomReference(link.reference, selector) && matchesComponentLink(entry, link))) {
+    if (links.length && selector && !selected.includes(matches[0])) {
       return { status: 'Mismatch', detail: 'The BOM-Link fragment and the local association identify different model components.',
-        disagreements: [selectorFact, ...links.filter((link) => matchesComponentLink(entry, link)).map(linkFact)] };
+        disagreements: [selectorFact, ...links.filter((link) => named(link).includes(matches[0])).map(linkFact)] };
     }
     const refField = entry['bom-ref'] == null ? 'refId' : 'bom-ref';
     const ref = packageIdentity(entry[refField]);

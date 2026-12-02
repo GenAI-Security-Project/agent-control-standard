@@ -147,16 +147,23 @@ function modelAssociationCard(current, component, association, cdxRefs, copyConf
     const link = parseBomLink(value);
     return link ? [{...link, path}] : [];
   });
-  // The CycloneDX model to pair with, so a field only the CycloneDX AgBOM
-  // records is compared and credited to that file. Prefer the component
-  // whose BOM-Link names this association's AIBOM. Without one, use the
-  // capture's CycloneDX model only when exactly one carries this ID.
+  // Pair with the CycloneDX model whose BOM-Link names this AIBOM, and when
+  // several do, the one whose fragment is the association's selector. With
+  // no such link, an ACS row falls back to the only CycloneDX model with
+  // this ID. rowCdxModel pairs nothing when the choice would be a guess.
   const linkedDocument = aibomDocumentLink(aibom);
-  const linked = cdxRefs.filter(({value}) => linkedDocument && sameBomReference(parseBomLink(value)?.document, linkedDocument));
+  const sameDocument = cdxRefs.filter(({value}) =>
+    linkedDocument && sameBomReference(parseBomLink(value)?.document, linkedDocument));
+  const sameSelector = sameDocument.filter(({value}) => {
+    const fragment = parseBomLink(value)?.fragment;
+    return fragment !== undefined && (sameBomReference(fragment, record.aibomComponentRef) ||
+      sameBomReference(parseBomLink(record.aibomComponentRef)?.fragment, fragment));
+  });
   const models = current.cdxComponents.filter(({value}) =>
-    value.refId === component.value.id && value.type === 'machine-learning-model');
-  const hit = linked.length ? linked[0]
-    : models.length === 1 ? {cdxModel: models[0].value, modelPath: models[0].path} : undefined;
+    value.refId === component.value.id && value.type === 'machine-learning-model')
+    .map(({value, path}) => ({cdxModel: value, modelPath: path}));
+  const hit = rowCdxModel(component, sameDocument.length > 1 && sameSelector.length ? sameSelector
+    : sameDocument.length ? sameDocument : models);
   const outcome = copyConflict ? { status: 'Insufficient evidence', detail: 'Resolve the AIBOM copy conflict before verifying model identity.' } :
     inspectModelIdentity(pairedModel(component, hit), association, links.filter(({fragment}) => fragment !== undefined));
   const sources = {
