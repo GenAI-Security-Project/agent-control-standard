@@ -242,39 +242,42 @@ export async function discover(roots) {
     if (inventory.exportIssue) notices.push(acs.path + ' and ' + cdx.path + ' · ' + inventory.exportIssue);
     return inventory;
   });
-  const highestRankByExport = new Map();
-  const remoteMatches = separated.map(({acs, inventory}) => {
-    let rank = 0;
-    let candidates = [];
+  const matchesByRank = new Map([[3, []], [2, []], [1, []]]);
+  for (const {acs, inventory} of separated) {
     for (const cdx of exports) {
       if (handledExports.has(cdx.path)) continue;
-      const score = exportMatchRank(acs, cdx);
-      if (!score || score < rank) continue;
-      if (score > rank) candidates = [];
-      rank = score;
-      candidates.push(cdx);
-    }
-    for (const cdx of candidates) {
-      highestRankByExport.set(cdx, Math.max(highestRankByExport.get(cdx) ?? 0, rank));
-    }
-    return { inventory, candidates, rank };
-  });
-  for (const match of remoteMatches) {
-    const { inventory, rank } = match;
-    const candidates = match.candidates.filter((cdx) => highestRankByExport.get(cdx) === rank);
-    if (!candidates.length) continue;
-    const [cdx] = candidates;
-    const contested = remoteMatches.some((other) =>
-      other !== match && other.rank === rank && other.candidates.includes(cdx));
-    if (candidates.length === 1 && !contested) {
-      inventory.cdxFile = cdx.path;
-      inventory.cdxText = cdx.source;
-      handledExports.add(cdx.path);
-    } else {
-      inventory.exportIssue = 'Ambiguous CycloneDX pair across inventory folders';
-      notices.push(inventory.acsFile + ' · ' + inventory.exportIssue + ' · ' + candidates.map(({path}) => path).join(', '));
+      const rank = exportMatchRank(acs, cdx);
+      if (rank) matchesByRank.get(rank).push({ inventory, cdx });
     }
   }
+  const ambiguousExports = new Set();
+  const pairingNotices = [];
+  // Count both sides before pairing. The next rank sees the exports left by stronger matches.
+  for (const matches of matchesByRank.values()) {
+    const candidatesByInventory = new Map();
+    const claimsByExport = new Map();
+    for (const {inventory, cdx} of matches) {
+      if (inventory.cdxFile || inventory.exportIssue || handledExports.has(cdx.path) || ambiguousExports.has(cdx.path)) continue;
+      const candidates = candidatesByInventory.get(inventory) ?? [];
+      candidates.push(cdx);
+      candidatesByInventory.set(inventory, candidates);
+      claimsByExport.set(cdx.path, (claimsByExport.get(cdx.path) ?? 0) + 1);
+    }
+    for (const [inventory, candidates] of candidatesByInventory) {
+      const [cdx] = candidates;
+      if (candidates.length === 1 && claimsByExport.get(cdx.path) === 1) {
+        inventory.cdxFile = cdx.path;
+        inventory.cdxText = cdx.source;
+        handledExports.add(cdx.path);
+      } else {
+        inventory.exportIssue = 'Ambiguous CycloneDX pair across inventory folders';
+        const paths = candidates.map(({path}) => path).sort();
+        for (const path of paths) ambiguousExports.add(path);
+        pairingNotices.push(inventory.acsFile + ' · ' + inventory.exportIssue + ' · ' + paths.join(', '));
+      }
+    }
+  }
+  notices.push(...pairingNotices.sort());
   const byPath = new Map(inventories.map((inventory) => [inventory.acsFile, inventory]));
   const standalone = exports.filter(({path}) => !handledExports.has(path))
     .flatMap((entry) => standaloneInventories(entry, notices));

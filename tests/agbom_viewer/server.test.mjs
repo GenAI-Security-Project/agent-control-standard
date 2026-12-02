@@ -244,7 +244,7 @@ test('pairs by agent ID and reports mismatches without attaching either export t
 
 test('pairs split inventory folders with recorded evidence and reports competing matches', async (t) => {
   const directory = await temporaryInventory(t);
-  for (const folder of ['captures', 'other-captures', 'exports']) await mkdir(join(directory, folder));
+  for (const folder of ['captures', 'other-captures', 'exports', 'other-exports']) await mkdir(join(directory, folder));
   const time = '2026-11-20T12:00:00Z';
   const captureFor = (agent_id) => ({ ...capture, agent: {agent_id} });
   const exportFor = (refId, properties = []) => ({ ...draft, inventories: [{subject: {refId}, components: []}], properties });
@@ -258,9 +258,10 @@ test('pairs split inventory folders with recorded evidence and reports competing
     'exports/wrong-session.cdx.json': exportFor('time', [property('generated_at', time), property('session_id', 'session-b')]),
     'captures/same-name.json': captureFor('name'),
     'exports/same-name.cdx.json': exportFor('name'),
-    'captures/claimed.acs.json': captureFor('ranked'),
+    'captures/claimed.acs.json': { ...captureFor('ranked'), session_id: 'session-a' },
     'other-captures/stronger.acs.json': { ...captureFor('ranked'), agbom_hash: 'stronger-hash' },
     'exports/claimed.cdx.json': exportFor('ranked', [property('agbom_hash', 'stronger-hash')]),
+    'other-exports/claimed.cdx.json': exportFor('ranked', [property('session_id', 'session-b')]),
     'captures/ranked-time.acs.json': { ...captureFor('ranked-time'), generated_at: time },
     'other-captures/ranked-hash.acs.json': { ...captureFor('ranked-time'), agbom_hash: 'ranked-hash' },
     'exports/stronger.cdx.json': exportFor('ranked-time', [property('agbom_hash', 'ranked-hash'), property('generated_at', time)]),
@@ -296,7 +297,39 @@ test('pairs split inventory folders with recorded evidence and reports competing
   assert.equal(lowerRanked.cdxFile, undefined);
   assert.equal(lowerRanked.exportIssue, undefined);
   assert.ok(!result.notices.some((message) => message.includes(lowerRanked.acsFile)));
+  assert.ok(result.inventories.some(({acsFile, cdxFile}) => !acsFile && cdxFile === 'inventory/other-exports/claimed.cdx.json'));
   assert.equal(scoped.get('inventory/captures/identity-only.acs.json').cdxFile, undefined);
+});
+
+test('split-folder pairing falls back to the filename after a hash match claims the timestamp candidate', async (t) => {
+  const directory = await temporaryInventory(t);
+  const roots = ['fallback', 'hash', 'exports'].map((name) => [name, join(directory, name)]);
+  await Promise.all(roots.map(([, folder]) => mkdir(folder)));
+  const time = '2026-11-20T12:00:00Z';
+  const snapshot = { ...capture, generated_at: time };
+  const strongExport = { ...draft, properties: [
+    { name: 'acs:agbom_hash', value: 'matching-hash' },
+    { name: 'acs:generated_at', value: time },
+  ] };
+  await Promise.all([
+    writeJson(directory, 'hash/startup.acs.json', { ...snapshot, agbom_hash: 'matching-hash' }),
+    writeJson(directory, 'fallback/discovery.acs.json', snapshot),
+    writeJson(directory, 'exports/renamed.cdx.json', strongExport),
+    writeJson(directory, 'exports/discovery.cdx.json', draft),
+  ]);
+
+  for (const order of [roots, roots.toReversed()]) {
+    const { inventories, notices } = await discover(order);
+    const byCapture = new Map(inventories.filter(({acsFile}) => acsFile).map((row) => [row.acsFile, row]));
+    const startup = byCapture.get('hash/startup.acs.json');
+    assert.equal(startup.cdxFile, 'exports/renamed.cdx.json');
+    assert.deepEqual(JSON.parse(startup.cdxText), strongExport);
+    const discovery = byCapture.get('fallback/discovery.acs.json');
+    assert.equal(discovery.cdxFile, 'exports/discovery.cdx.json');
+    assert.deepEqual(JSON.parse(discovery.cdxText), draft);
+    assert.deepEqual(inventories.filter(({acsFile}) => !acsFile), []);
+    assert.deepEqual(notices, []);
+  }
 });
 
 test('an export needs a matching inventory, which may have an empty component list', async (t) => {
