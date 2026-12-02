@@ -454,34 +454,28 @@ describe("acs-hook — the negotiated posture, end to end", () => {
     }
   });
 
-  // The other side of the split, end to end for the same reason: an error
-  // code the host does not recognise as a refusal is still the wire's
-  // business, so the negotiated posture still answers it. This is what stops
-  // the fix above from having been "fail closed on every JSON-RPC error" --
-  // and a delivery-failure classification is only trustworthy once it has
-  // been verified against the runtime rather than reasoned about.
-  it("audits an unrecognised error code as error_without_decision, and applies the posture", async () => {
+  // D-040, end to end: a generic JSON-RPC code is a refusal too. Under
+  // `proceed`, `rm -rf /` used to run on a -32601 or a -32602.
+  it.each([-32601, -32602, -32603])("blocks an unsigned %i under proceed, as a refusal", async (code) => {
     const dir = scratch();
-    const stub = refusingStub(-32601);
+    const stub = refusingStub(code);
     try {
       const out = await runShim(payload("rm -rf /"), {
         ACS_GUARDIAN_URL: `http://localhost:${stub.port}/acs`,
         ACS_SESSION_DIR: join(dir, "sessions"),
         ACS_AUDIT_LOG: join(dir, "audit.jsonl"),
       });
-      // The negotiated posture applied -- and it is the fail-open half, so
-      // the audit entry below is §6.4's MUST rather than a nicety.
-      expect(expectQuietDecision(out).permissionDecision).toBe("allow");
+      expect(expectQuietDecision(out).permissionDecision).toBe("deny");
 
       const audit = readFileSync(join(dir, "audit.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
       expect(audit).toHaveLength(1);
       expect(audit[0]).toMatchObject({
         posture: "proceed",
         posture_source: "negotiated",
-        outcome: "proceeded",
-        failure: { kind: "error_without_decision" },
+        outcome: "blocked",
+        failure: { kind: "refused" },
       });
-      expect(audit[0].failure.message).toContain("-32601");
+      expect(audit[0].failure.message).toContain(String(code));
     } finally {
       stub.stop(true);
     }
@@ -1101,16 +1095,12 @@ describe("acs-hook — the negotiated posture, end to end", () => {
           });
         }
         // A delivery failure for the step itself, so the posture is what
-        // decides the outcome. The code matters: it must be one the host does
-        // NOT read as the Guardian refusing this envelope, or the step would
-        // be denied whatever the posture said and this test would pass
-        // without the negotiated `deny` ever reaching it -- which is the one
-        // thing it exists to prove.
-        return Response.json({
-          jsonrpc: "2.0",
-          id: body.id,
-          error: { code: -32601, message: "Method not found" },
-        });
+        // decides the outcome. It must not be a JSON-RPC error: the host
+        // reads every one of those as the Guardian refusing this envelope
+        // (D-040), so the step would be denied whatever the posture said and
+        // this test would pass without the negotiated `deny` ever reaching
+        // it -- which is the one thing it exists to prove.
+        return new Response("bad gateway", { status: 502 });
       },
     });
     try {
@@ -1131,7 +1121,7 @@ describe("acs-hook — the negotiated posture, end to end", () => {
         // exists to carry.
         posture_source: "negotiated",
         outcome: "blocked",
-        failure: { kind: "error_without_decision" },
+        failure: { kind: "unknown" },
       });
       // And the persistence failure stays visible rather than being papered
       // over by the value having been usable anyway -- under its own kind,
@@ -1370,14 +1360,14 @@ type Rpc = Record<string, any>;
  * the reply it got, and returns the reply to send on, or a Response to send
  * instead. Close it with `stop(true)`.
  */
-function tamperingProxy(target: string, tamper: (request: Rpc, reply: Rpc) => Rpc | Response) {
+function tamperingProxy(target: string, tamper: (request: Rpc, reply: Rpc) => Rpc | Response | Promise<Response>) {
   return Bun.serve({
     port: 0,
     async fetch(req) {
       const body = await req.text();
       const request = JSON.parse(body) as Rpc;
       const upstream = await fetch(target, { method: "POST", headers: { "content-type": "application/json" }, body });
-      const out = tamper(request, (await upstream.json()) as Rpc);
+      const out = await tamper(request, (await upstream.json()) as Rpc);
       return out instanceof Response ? out : Response.json(out);
     },
   });
@@ -1394,22 +1384,22 @@ function resign(reply: Rpc, request: Rpc, secret: string): Rpc {
 
 const isHello = (request: Rpc) => request.method === "handshake/hello";
 
+const KEY = Buffer.alloc(32, 0x61).toString("base64");
+const env = (dir: string, url: string) => ({
+  ACS_GUARDIAN_URL: url,
+  ACS_SESSION_DIR: join(dir, "sessions"),
+  ACS_AUDIT_LOG: join(dir, "audit.jsonl"),
+  ACS_HMAC_SECRET: KEY,
+  ACS_HMAC_KEY_ID: "test-key",
+});
+const lastAudit = (dir: string) =>
+  readFileSync(join(dir, "audit.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1);
+
 // Issue #308: a reply that fails verification blocks the step whatever the
 // posture, and is recorded as signature_invalid. Each case runs under the
 // shipped `proceed`, on a command the policy allows, so only that rule can
 // turn it into a deny.
 describe("acs-hook — a reply that fails verification blocks the step under proceed", () => {
-  const KEY = Buffer.alloc(32, 0x61).toString("base64");
-  const env = (dir: string, url: string) => ({
-    ACS_GUARDIAN_URL: url,
-    ACS_SESSION_DIR: join(dir, "sessions"),
-    ACS_AUDIT_LOG: join(dir, "audit.jsonl"),
-    ACS_HMAC_SECRET: KEY,
-    ACS_HMAC_KEY_ID: "test-key",
-  });
-  const lastAudit = (dir: string) =>
-    readFileSync(join(dir, "audit.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1);
-
   async function viaProxy(tamper: (request: Rpc, reply: Rpc) => Rpc | Response, stdin = payload("ls -la")) {
     const dir = scratch();
     const guardian = await startGuardian({ port: 0, manifestPath: MANIFEST, hmacSecret: KEY, hmacKeyId: "test-key" });
@@ -1479,7 +1469,6 @@ describe("acs-hook — a reply that fails verification blocks the step under pro
 // declared deny to the ACS default proceed. The step's reply is replaced
 // with a gateway error, so the posture is what decides.
 describe("acs-hook — a rejected or unverifiable hello keeps the step from proceeding", () => {
-  const KEY = Buffer.alloc(32, 0x61).toString("base64");
   const badGateway = () => new Response("bad gateway", { status: 502 });
 
   async function stepUnderPosture(guardian: { url: string; close(): Promise<void> }, tamperHello: (request: Rpc, reply: Rpc) => Rpc) {
@@ -1512,6 +1501,88 @@ describe("acs-hook — a rejected or unverifiable hello keeps the step from proc
   it("blocks a keyed host's step when the deny-posture Guardian holds no key, so its hello is unsigned", async () => {
     const guardian = await startGuardian({ port: 0, manifestPath: MANIFEST, onDecisionFailure: "deny" });
     expect(await stepUnderPosture(guardian, (_request, reply) => reply)).toBe("deny");
+  });
+
+  // The hello is refused outright: this host holds the wrong key, so the
+  // Guardian answers -32004 and no ServerHello arrives. The step then stalls
+  // past the timeout. With no posture negotiated the default `proceed` used
+  // to answer, and `ls -la` ran against a Guardian that declares `deny`.
+  it("blocks a stalled step after the deny-posture Guardian refused a wrong-key hello", async () => {
+    const dir = scratch();
+    const guardian = await startGuardian({ port: 0, manifestPath: MANIFEST, hmacSecret: KEY, hmacKeyId: "test-key", onDecisionFailure: "deny" });
+    let helloReply: Rpc | undefined;
+    const proxy = tamperingProxy(guardian.url, (request, reply) => {
+      if (!isHello(request)) return new Promise<Response>(() => {});
+      helloReply = reply;
+      return reply;
+    });
+    try {
+      const out = await runShim(payload("ls -la"), {
+        ...env(dir, `http://localhost:${proxy.port}/acs`),
+        ACS_HMAC_SECRET: Buffer.alloc(32, 0x62).toString("base64"),
+      });
+      expect(helloReply?.error?.code).toBe(-32004);
+      expect(expectQuietDecision(out).permissionDecision).toBe("deny");
+      expect(lastAudit(dir)).toMatchObject({
+        posture_source: "default",
+        outcome: "blocked",
+        failure: { kind: "timeout" },
+        session_failure: { kind: "handshake_failed" },
+      });
+    } finally {
+      proxy.stop(true);
+      await guardian.close();
+    }
+  }, 20_000);
+
+  // The other side, so the test above cannot pass by blocking everything: a
+  // keyless host has no key to be wrong about, and its refused hello still
+  // leaves the default posture to answer the stalled step.
+  it("leaves a keyless host on the default posture when its hello is refused", async () => {
+    const dir = scratch();
+    const stub = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json()) as Rpc;
+        if (!isHello(body)) return new Response("bad gateway", { status: 502 });
+        return Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32004, message: "SIGNATURE_INVALID" } });
+      },
+    });
+    try {
+      const out = await runShim(payload("ls -la"), {
+        ACS_GUARDIAN_URL: `http://localhost:${stub.port}/acs`,
+        ACS_SESSION_DIR: join(dir, "sessions"),
+        ACS_AUDIT_LOG: join(dir, "audit.jsonl"),
+      });
+      expect(expectQuietDecision(out).permissionDecision).toBe("allow");
+      expect(lastAudit(dir)).toMatchObject({ posture_source: "default", outcome: "proceeded" });
+    } finally {
+      stub.stop(true);
+    }
+  });
+
+  // D-040's one exception, end to end: the Guardian signs a -32603, so the
+  // negotiated posture answers. The same error with its signature stripped
+  // is a refusal and blocks.
+  it.each([
+    ["signed", "allow", "error_without_decision"],
+    ["unsigned", "deny", "refused"],
+  ] as const)("ends a %s -32603 in %s under proceed", async (signing, decision, kind) => {
+    const dir = scratch();
+    const guardian = await startGuardian({ port: 0, manifestPath: MANIFEST, hmacSecret: KEY, hmacKeyId: "test-key" });
+    const proxy = tamperingProxy(guardian.url, (request, reply) => {
+      if (isHello(request)) return reply;
+      const internal: Rpc = { jsonrpc: "2.0", id: request.id, error: { code: -32603, message: "internal error" } };
+      return signing === "signed" ? resign(internal, request, KEY) : internal;
+    });
+    try {
+      const out = await runShim(payload("ls -la"), env(dir, `http://localhost:${proxy.port}/acs`));
+      expect(expectQuietDecision(out).permissionDecision).toBe(decision);
+      expect(lastAudit(dir)).toMatchObject({ posture: "proceed", posture_source: "negotiated", failure: { kind } });
+    } finally {
+      proxy.stop(true);
+      await guardian.close();
+    }
   });
 });
 

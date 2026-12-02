@@ -60,7 +60,7 @@
  * Guardian only through the client role it is given, over the wire.
  */
 import { randomUUID } from "node:crypto";
-import type { GuardianClient, JsonRpcRequest } from "./guardian-client.ts";
+import { printable, type GuardianClient, type JsonRpcRequest } from "./guardian-client.ts";
 import { signEnvelope, type HmacKey } from "./sign-envelope.ts";
 import { isSessionConfig, type SessionConfig, type SessionConfigStore } from "./session-config.ts";
 
@@ -197,6 +197,21 @@ export class ServerHelloInvalidError extends SessionConfigNotStoredError {
 }
 
 /**
+ * Thrown when a host that holds an HMAC key gets a JSON-RPC error for its
+ * `handshake/hello`. No verified ServerHello arrived, so no posture did
+ * either, and the session is untrusted: applyFailurePosture blocks every
+ * failure in it rather than falling back to the default `proceed`. Without
+ * that, a wrong key against a Guardian declaring `deny` failed open on the
+ * first step the Guardian did not answer.
+ */
+export class HelloRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "HelloRefusedError";
+  }
+}
+
+/**
  * Sends `handshake/hello`, waits for the Guardian's ServerHello, stores the
  * session config it validates out of that arrival, and returns that config.
  * Throws if the Guardian responds with a JSON-RPC error rather than a result,
@@ -258,8 +273,12 @@ export async function negotiateSessionConfig(
   // a decision, and a handshake failure is a different incident from a step
   // that got no decision. It travels as a throw, separately.
   const response = await options.guardian.post(envelope, { timeoutMs: options.timeoutMs });
-  if (response.error) {
-    throw new Error(`handshake: Guardian rejected handshake/hello: ${response.error.message}`);
+  // Any `error` member at all, not just a truthy one: post() lets every
+  // unsigned error through, and `error: false` must not slip past this into
+  // the unusable-hello path below, which keeps the default posture.
+  if (response.error != null) {
+    const message = `handshake: Guardian rejected handshake/hello: ${printable((response.error as { message?: unknown }).message)}`;
+    throw options.hmacKey ? new HelloRefusedError(message) : new Error(message);
   }
 
   // Validated BEFORE storing, not cast and hoped for. This is the single point

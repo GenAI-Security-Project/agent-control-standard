@@ -6,7 +6,7 @@ import {
   classifySessionFailure,
   DEFAULT_POSTURE,
 } from "../src/failure-posture.ts";
-import { GuardianTimeoutError } from "../src/guardian-client.ts";
+import { GuardianInternalError, GuardianTimeoutError } from "../src/guardian-client.ts";
 import { SessionConfigStoreFailedError, type ResolvedSessionConfig } from "../src/handshake.ts";
 import type { SessionConfig } from "../src/session-config.ts";
 
@@ -406,13 +406,21 @@ describe("classifyDeliveryFailure — what came back instead of a decision", () 
       .toBe("transport");
   });
 
-  // An error code outside the server-error range. It stays a delivery
-  // failure and keeps the posture: an intermediary or a non-conformant peer
-  // can send one, and the Guardian's refusals all sit inside the range.
-  it.each([-32601, -32603, -32100, -31999])("keeps %i, outside the server-error range, a delivery failure", (code) => {
-    const { kind, message } = classifyDeliveryFailure({ code, message: "not a refusal" });
-    expect(kind).toBe("error_without_decision");
+  // D-040: every JSON-RPC error is a refusal, whatever its code. An error
+  // object reaching the classifier is unsigned or is not -32603, so -32603
+  // itself is a refusal here.
+  it.each([-32601, -32602, -32603, -32100, -31999, "nope", undefined])("classifies %p, outside the server-error range, as a refusal", (code) => {
+    const { kind, message } = classifyDeliveryFailure({ code, message: "still a refusal" });
+    expect(kind).toBe("refused");
     expect(message).toContain(String(code));
+  });
+
+  // The one error that keeps the posture: a -32603 whose signature verified,
+  // which the client hands over as GuardianInternalError.
+  it("keeps a signed -32603 a delivery failure", () => {
+    const { kind, message } = classifyDeliveryFailure(new GuardianInternalError("internal error"));
+    expect(kind).toBe("error_without_decision");
+    expect(message).toContain("-32603");
   });
 
   // A code no list here knows yet, such as the retryable overload code
@@ -435,8 +443,12 @@ describe("classifyDeliveryFailure — what came back instead of a decision", () 
   });
 
   it("never throws on an unknown shape", () => {
-    expect(classifyDeliveryFailure(Object.create(null)).kind).toBe("unknown");
-    expect(classifyDeliveryFailure(undefined).kind).toBe("unknown");
+    expect(classifyDeliveryFailure(Object.create(null)).kind).toBe("refused");
+    expect(classifyDeliveryFailure(undefined).kind).toBe("refused");
+    // Valid JSON whose toString is not callable: printing it must not turn
+    // the refusal into "unknown", which follows the posture.
+    expect(classifyDeliveryFailure({ code: -32601, message: { toString: 0 } }).kind).toBe("refused");
+    expect(classifyDeliveryFailure({ code: { toString: 0 }, message: "x" }).kind).toBe("refused");
   });
 });
 
@@ -531,14 +543,14 @@ describe("applyFailurePosture — a guardian that was alive and refused the enve
     ).toBe("deny");
   });
 
-  // The other half of the split, asserted beside it: an error the host does
-  // not recognise as a refusal is still the wire's business, so `proceed`
-  // still proceeds. Without this, the refusal tests above would also pass if
-  // the fix had simply made every JSON-RPC error fail closed.
-  it("leaves an unrecognised error code on the posture path, where proceed still proceeds", () => {
+  // The other half of the split, asserted beside it: a signed -32603 is
+  // still the wire's business, so `proceed` still proceeds. Without this,
+  // the refusal tests above would also pass if the fix had simply made every
+  // JSON-RPC error fail closed.
+  it("leaves a signed -32603 on the posture path, where proceed still proceeds", () => {
     const { sink, events } = recordingSink();
     const decision = applyFailurePosture({
-      failure: { code: -32601, message: "Method not found" },
+      failure: new GuardianInternalError("internal error"),
       session: SESSION("proceed"),
       audit: sink,
       ...CALL,
@@ -546,6 +558,20 @@ describe("applyFailurePosture — a guardian that was alive and refused the enve
     expect(decision.decision).toBe("allow");
     expect(decision.reason_codes).toEqual(["decision_failure"]);
     expect(events[0]).toMatchObject({ outcome: "proceeded", failure: { kind: "error_without_decision" } });
+  });
+
+  // D-040: no other error follows the posture, the generic JSON-RPC codes
+  // and an unsigned -32603 included.
+  it.each([-32601, -32602, -32603])("blocks %i under proceed", (code) => {
+    const { sink, events } = recordingSink();
+    const decision = applyFailurePosture({
+      failure: { code, message: "no" },
+      session: SESSION("proceed"),
+      audit: sink,
+      ...CALL,
+    });
+    expect(decision.decision).toBe("deny");
+    expect(events[0]).toMatchObject({ outcome: "blocked", failure: { kind: "refused" } });
   });
 
   // A refusal is a delivery-stage event; the other two stages are host-side

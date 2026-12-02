@@ -17,8 +17,9 @@
  * regardless of posture, and is still audited. Without that, a live Guardian
  * answering `-32020 evaluation failed` and a dead socket were the same kind,
  * and under the shipped default posture (`proceed`) both became `allow` --
- * a governance tool proceeding on the Guardian's own "no". See
- * isRefusalCode for which codes mean that.
+ * a governance tool proceeding on the Guardian's own "no". Every JSON-RPC
+ * error means that except a signed `-32603` (D-040); see
+ * classifyDeliveryFailure.
  *
  * It is NOT reached when a decision arrived. A `deny` that arrives is
  * honoured regardless of posture, and that is enforced by the caller never
@@ -50,14 +51,15 @@ import type {
   StepFailureKind,
 } from "./failure-kinds.ts";
 import type { AcsDecision } from "./decision-message.ts";
-import { isRefusalCode } from "./failure-kinds.ts";
 import {
+  GuardianInternalError,
   GuardianResponseMismatchError,
   GuardianResultCorrelationError,
   GuardianSignatureError,
   GuardianTimeoutError,
+  printable,
 } from "./guardian-client.ts";
-import { SessionConfigNotStoredError, type ResolvedSessionConfig } from "./handshake.ts";
+import { HelloRefusedError, SessionConfigNotStoredError, type ResolvedSessionConfig } from "./handshake.ts";
 
 // The failure taxonomies this module classifies into live in
 // `./failure-kinds.ts`, shared with the audit sink that stores them, and are
@@ -145,6 +147,9 @@ export function classifyDeliveryFailure(
     if (failure instanceof GuardianTimeoutError) {
       return { kind: "timeout", message: failure.message };
     }
+    if (failure instanceof GuardianInternalError) {
+      return { kind: "error_without_decision", message: failure.message };
+    }
     if (failure instanceof Error) {
       // Two independent routes to "transport", because no single one is
       // reliable across runtimes: fetch does not always throw a TypeError
@@ -159,21 +164,18 @@ export function classifyDeliveryFailure(
         failure instanceof TypeError || (typeof code === "string" && TRANSPORT_ERROR_CODES.has(code));
       return { kind: isTransport ? "transport" : "unknown", message: failure.message };
     }
-    if (typeof failure === "object" && failure !== null && "code" in failure) {
-      const { code, message } = failure as ErrorLike;
-      // An error object means something answered: the wire worked, and the
-      // question is whether what answered was the Guardian refusing this
-      // envelope. isRefusalCode checks the type, not a cast: a
-      // non-conformant peer can put anything on `code`.
-      const refused = isRefusalCode(code);
-      return {
-        kind: refused ? "refused" : "error_without_decision",
-        message: refused
-          ? `guardian refused the envelope with error ${String(code)}: ${String(message)}`
-          : `guardian returned error ${String(code)}: ${String(message)}`,
-      };
-    }
-    return { kind: "unknown", message: String(failure) };
+    // What is left is the JSON-RPC `error` member of a response: something
+    // answered, so the wire worked, and D-040 makes every such error a
+    // refusal -- any unsigned one, and any signed one but -32603, which
+    // arrives above as GuardianInternalError. No code is read to decide
+    // that, so a code added later, an intermediary's -32601, or an error
+    // with no code at all cannot fail open under `proceed`. A non-conformant
+    // peer can put anything here, hence the defensive reads.
+    const { code, message } = (typeof failure === "object" && failure !== null ? failure : {}) as ErrorLike;
+    return {
+      kind: "refused",
+      message: `guardian refused the envelope with error ${printable(code)}: ${printable(message)}`,
+    };
   } catch {
     return { kind: "unknown", message: "<unprintable failure>" };
   }
@@ -282,7 +284,7 @@ export function applyFailurePosture({
   // Classified BEFORE the resolution is read, because for one kind it decides
   // the resolution. Everything else is the wire's business and the posture's;
   // a refusal is the Guardian's, and a governance tool does not proceed on it
-  // -- see isRefusalCode and REFUSAL_RESOLUTION.
+  // -- see classifyDeliveryFailure and REFUSAL_RESOLUTION.
   const classified = classifyStepFailure(stage, failure);
   const refused = classified.kind === "refused";
   const unsignable = classified.kind === "unsignable";
@@ -292,7 +294,10 @@ export function applyFailurePosture({
   // to the default `proceed` would let a stripped signature on the hello
   // downgrade a declared `deny`.
   const integrity = classified.kind === "signature_invalid";
-  const untrustedSession = sessionConfig === undefined && isIntegrityFailure(sessionFailure);
+  // A keyed host whose hello the Guardian refused is in the same place: the
+  // refusal is the only thing it heard, so nothing here proceeds on it.
+  const untrustedSession =
+    sessionConfig === undefined && (isIntegrityFailure(sessionFailure) || sessionFailure instanceof HelloRefusedError);
   // One resolution, read once, in the three vocabularies it is expressed in --
   // see RESOLUTION_BY_POSTURE.
   const { decision, outcome } =

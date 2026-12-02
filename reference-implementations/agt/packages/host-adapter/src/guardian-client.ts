@@ -47,7 +47,6 @@
  */
 import type { AcsRequestEnvelope } from "./build-envelope.ts";
 import type { AcsDecision } from "./decision-message.ts";
-import { isRefusalCode } from "./failure-kinds.ts";
 import { verifyResponseSignature, type HmacKey } from "./sign-envelope.ts";
 
 /**
@@ -118,6 +117,25 @@ export class GuardianSignatureError extends Error {
   constructor(reason: string) {
     super(`GuardianClient.post: Guardian response signature is invalid: ${reason}`);
     this.name = "GuardianSignatureError";
+  }
+}
+
+/**
+ * Text for a value a peer sent, for a message. Never throws: `String()` calls
+ * a `toString` the peer chose, and `{"toString": 0}` is valid JSON, so a
+ * refusal whose message threw while being printed would stop being a refusal.
+ */
+export function printable(value: unknown): string {
+  return typeof value === "string" ? value : String(JSON.stringify(value));
+}
+
+/** Thrown for a signed `-32603`: the Guardian answered, verifiably, that it
+ * failed internally. The only JSON-RPC error that follows the failure posture
+ * rather than blocking the step (D-040). */
+export class GuardianInternalError extends Error {
+  constructor(message: string) {
+    super(`guardian returned error -32603: ${message}`);
+    this.name = "GuardianInternalError";
   }
 }
 
@@ -245,6 +263,7 @@ export function createGuardianClient(url: string, clientOptions: GuardianClientO
     // `system/ping` is the protocol's signature-exempt liveness channel.
     // Exempt only a request whose own method is ping; deciding from the
     // response shape would let a substituted ping bypass verification.
+    let signedError = false;
     if (clientOptions.hmacKey && envelope.method !== "system/ping") {
       const metadata = envelope.params.metadata as Record<string, unknown> | undefined;
       const sessionId = metadata?.session_id;
@@ -256,18 +275,20 @@ export function createGuardianClient(url: string, clientOptions: GuardianClientO
         clientOptions.hmacKey,
         sessionId,
       );
-      // An unsigned refusal is still believed. The Guardian cannot sign some
-      // refusals at all -- an oversize body, a parse error, a request whose
-      // own signature failed -- because they come before any session key.
-      // Throwing here made them unclassifiable, so the posture answered and
-      // under `proceed` the step ran. Trusting one costs nothing: a refusal
-      // can only fail the step closed. Never with a `result` beside it,
-      // because requestDecision honours a result first and that would let an
-      // unsigned decision through.
-      const unsignedRefusal = response.result === undefined && isRefusalCode(response.error?.code);
-      if (!verified.valid && !unsignedRefusal) {
+      // An unsigned error is still believed, whatever its code (D-040). The
+      // Guardian cannot sign some refusals at all -- an oversize body, a parse
+      // error, a request whose own signature failed -- because they come
+      // before any session key. Throwing here made them unclassifiable, so
+      // the posture answered and under `proceed` the step ran. Trusting one
+      // costs nothing: an error can only fail the step closed. Never with a
+      // `result` beside it, because requestDecision honours a result first
+      // and that would let an unsigned decision through.
+      const error = response.error as { code?: unknown; message?: unknown } | null | undefined;
+      const unsignedError = response.result === undefined && error != null;
+      if (!verified.valid && !unsignedError) {
         throw new GuardianSignatureError(verified.reason);
       }
+      signedError = verified.valid && response.result === undefined && error != null;
     }
 
     // An error the Guardian could not address, let through to the caller
@@ -290,6 +311,16 @@ export function createGuardianClient(url: string, clientOptions: GuardianClientO
 
     if (response.id !== envelope.id) {
       throw new GuardianResponseMismatchError(envelope.id, response.id);
+    }
+
+    // The one error that follows the posture: the Guardian vouching, under
+    // the session key, that it failed internally on THIS request. An unsigned
+    // -32603 is anyone's to send, so it stays a refusal like every other
+    // error. So does a signed one with a null id, above, and one that names
+    // another request has just thrown: either could be an old answer replayed
+    // at a step an attacker wants to fail open.
+    if (signedError && response.error?.code === -32603) {
+      throw new GuardianInternalError(printable(response.error.message));
     }
 
     // The ACS-layer claim, checked only when a result makes it: a ServerHello

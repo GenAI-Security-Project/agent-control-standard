@@ -19,6 +19,7 @@ export {
 } from "./build-envelope.ts";
 export {
   createGuardianClient,
+  GuardianInternalError,
   GuardianResponseMismatchError,
   GuardianResultCorrelationError,
   GuardianSignatureError,
@@ -65,6 +66,7 @@ export {
   type GovernedStep,
 } from "./govern-step.ts";
 export {
+  HelloRefusedError,
   negotiateSessionConfig,
   resolveSessionConfig,
   ServerHelloInvalidError,

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 // wire contract for real, not against a hand-copied shape. Never imported
 // by packages/host-adapter/src, which must not depend on the Guardian --
 // see build-envelope.test.ts for the same arrangement.
-import { startGuardian, type StartedGuardian } from "guardian";
+import { deriveSessionKey, signResponseHmacSha256, startGuardian, type StartedGuardian } from "guardian";
 import type { AuditEvent } from "../src/audit-sink.ts";
 import { buildEnvelope, loadHookmap, type Hookmap } from "../src/build-envelope.ts";
 import { applyFailurePosture, classifyDeliveryFailure } from "../src/failure-posture.ts";
@@ -11,12 +11,14 @@ import {
   createGuardianClient,
   GuardianResponseMismatchError,
   GuardianResultCorrelationError,
+  GuardianInternalError,
   GuardianSignatureError,
   GuardianTimeoutError,
 } from "../src/guardian-client.ts";
 import { hmacKeyFromEnv, signEnvelope, verifyResponseSignature } from "../src/sign-envelope.ts";
 import { handshakeFor } from "../../../test/helpers/handshake.ts";
 import {
+  HelloRefusedError,
   negotiateSessionConfig,
   resolveSessionConfig,
   ServerHelloInvalidError,
@@ -340,29 +342,111 @@ describe("GuardianClient.post", () => {
     }
   });
 
-  it("still rejects an unsigned error whose code is not a refusal, and an unsigned refusal carrying a result", async () => {
-    const secret = Buffer.alloc(32, 0x5a);
-    const key = { keyId: "test-key", secret };
-    const answers = [
-      { error: { code: -32601, message: "not a refusal" } },
-      { error: { code: -32020, message: "refusal" }, result: { decision: "allow" } },
-    ];
-    for (const answer of answers) {
-      const mock = Bun.serve({
-        port: 0,
-        async fetch(req) {
-          const body = (await req.json()) as { id: string | number };
-          return Response.json({ jsonrpc: "2.0", id: body.id, ...answer });
-        },
-      });
-      try {
-        const envelope = buildEnvelope("PreToolUse", preToolUsePayload("ls -la"), hookmap);
-        await expect(
-          createGuardianClient(`http://localhost:${mock.port}/acs`, { hmacKey: key }).post(envelope),
-        ).rejects.toThrow(GuardianSignatureError);
-      } finally {
-        mock.stop(true);
-      }
+  it("still rejects an unsigned error that carries a result", async () => {
+    const key = { keyId: "test-key", secret: Buffer.alloc(32, 0x5a) };
+    const mock = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json()) as { id: string | number };
+        return Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32020, message: "refusal" }, result: { decision: "allow" } });
+      },
+    });
+    try {
+      const envelope = buildEnvelope("PreToolUse", preToolUsePayload("ls -la"), hookmap);
+      await expect(
+        createGuardianClient(`http://localhost:${mock.port}/acs`, { hmacKey: key }).post(envelope),
+      ).rejects.toThrow(GuardianSignatureError);
+    } finally {
+      mock.stop(true);
+    }
+  });
+
+  // D-040: only a signed -32603 follows the posture. The client is where
+  // "signed" is known, so it is where the two -32603s part: the verified one
+  // is thrown as GuardianInternalError, and the unsigned one is returned
+  // like every other unsigned error and classified as a refusal.
+  it.each([-32601, -32602, -32603])("returns an unsigned %i as a refusal, and only a signed -32603 as an internal error", async (code) => {
+    const key = { keyId: "test-key", secret: Buffer.alloc(32, 0x5a) };
+    let sign = false;
+    const mock = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json()) as { id: string | number; params: { metadata: { session_id: string } } };
+        const reply = { jsonrpc: "2.0", id: body.id, error: { code, message: "no" } as Record<string, unknown> };
+        if (sign) {
+          const sessionKey = deriveSessionKey(key.secret, body.params.metadata.session_id);
+          reply.error.signature = { algorithm: "HMAC-SHA256", key_id: key.keyId, value: signResponseHmacSha256(reply, sessionKey) };
+        }
+        return Response.json(reply);
+      },
+    });
+    try {
+      const client = createGuardianClient(`http://localhost:${mock.port}/acs`, { hmacKey: key });
+      const envelope = buildEnvelope("PreToolUse", preToolUsePayload("ls -la"), hookmap);
+      const unsigned = await client.requestDecision(envelope);
+      expect(unsigned.decisionArrived).toBe(false);
+      expect(classifyDeliveryFailure(unsigned.decisionArrived ? undefined : unsigned.failure).kind).toBe("refused");
+
+      sign = true;
+      const signed = await client.requestDecision(envelope);
+      expect(signed.decisionArrived).toBe(false);
+      const failure = signed.decisionArrived ? undefined : signed.failure;
+      expect(failure instanceof GuardianInternalError).toBe(code === -32603);
+      expect(classifyDeliveryFailure(failure).kind).toBe(code === -32603 ? "error_without_decision" : "refused");
+    } finally {
+      mock.stop(true);
+    }
+  });
+
+  // A signed -32603 is only this request's when its id says so. One the
+  // Guardian signed for an earlier request, or with a null id, replayed at a
+  // step an attacker wants to fail open, must not reach the posture.
+  it.each([
+    ["another request's id", "11111111-1111-4111-8111-111111111111"],
+    ["a null id", null],
+  ])("does not let a signed -32603 with %s follow the posture", async (_name, id) => {
+    const key = { keyId: "test-key", secret: Buffer.alloc(32, 0x5a) };
+    const mock = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json()) as { params: { metadata: { session_id: string } } };
+        const reply = { jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } as Record<string, unknown> };
+        const sessionKey = deriveSessionKey(key.secret, body.params.metadata.session_id);
+        reply.error.signature = { algorithm: "HMAC-SHA256", key_id: key.keyId, value: signResponseHmacSha256(reply, sessionKey) };
+        return Response.json(reply);
+      },
+    });
+    try {
+      const client = createGuardianClient(`http://localhost:${mock.port}/acs`, { hmacKey: key });
+      const answer = await client.requestDecision(buildEnvelope("PreToolUse", preToolUsePayload("ls -la"), hookmap));
+      expect(answer.decisionArrived).toBe(false);
+      const failure = answer.decisionArrived ? undefined : answer.failure;
+      expect(failure).not.toBeInstanceOf(GuardianInternalError);
+      expect(classifyDeliveryFailure(failure).kind).toBe(id === null ? "refused" : "signature_invalid");
+    } finally {
+      mock.stop(true);
+    }
+  });
+
+  // An unsigned error is believed whatever its shape, so the hello has to
+  // read it as a refusal whatever its shape too. `error: false` once fell
+  // through to "unusable ServerHello", which leaves the default posture.
+  it.each([false, 0, "", { code: -32004, message: "SIGNATURE_INVALID" }, { code: -32004, message: { toString: 0 } }])("refuses a keyed host's hello answered with the unsigned error %p", async (error) => {
+    const key = { keyId: "test-key", secret: Buffer.alloc(32, 0x5a) };
+    const mock = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json()) as { id: string | number };
+        return Response.json({ jsonrpc: "2.0", id: body.id, error });
+      },
+    });
+    try {
+      const guardian = createGuardianClient(`http://localhost:${mock.port}/acs`, { hmacKey: key });
+      await expect(
+        negotiateSessionConfig({ guardian, agentId: "agent", sessionId: "sess-1", hmacKey: key }, createMemorySessionConfigStore()),
+      ).rejects.toThrow(HelloRefusedError);
+    } finally {
+      mock.stop(true);
     }
   });
 

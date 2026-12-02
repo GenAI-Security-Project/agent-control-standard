@@ -28,8 +28,9 @@ A hook may carry a `tools` list. A tool outside that list is not governed, and `
 | Situation | What the adapter does |
 |---|---|
 | A decision arrives | It is honoured. The posture never touches it |
-| The Guardian answers with a JSON-RPC error, or refuses a schema-invalid envelope | An honoured `deny`, whatever the posture |
-| A timeout, a transport failure, or an error with no decision | The negotiated posture applies. `proceed` proceeds and writes an audit entry. `deny` blocks. The three cases write three different audit entries |
+| The Guardian answers with a JSON-RPC error, signed or not, or refuses a schema-invalid envelope | An honoured `deny`, whatever the posture |
+| A host with an HMAC key gets an error for its `handshake/hello` | Every failure in that session blocks, whatever the posture, because no verified ServerHello declared one |
+| A timeout, a transport failure, an HTTP error with no JSON-RPC body, or a signed `-32603` | The negotiated posture applies. `proceed` proceeds and writes an audit entry. `deny` blocks. Each case writes its own kind of audit entry |
 | The posture says proceed and the audit entry cannot be written | A block |
 | An `ask` or `defer` whose timeout has passed | Its own timeout default |
 | Malformed `modifications` | Fails closed |

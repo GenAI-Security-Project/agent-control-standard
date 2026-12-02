@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, linkSync, mkdtempSync, readFileSync, rmdirS
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyFailurePosture, auditUngovernedStep, createAuditSink, createGuardianClient, governStep, toInvocationRequestId, toSessionUuid, type Hookmap } from "host-adapter";
+import { applyFailurePosture, auditUngovernedStep, createAuditSink, createGuardianClient, governStep, GuardianInternalError, toInvocationRequestId, toSessionUuid, type Hookmap } from "host-adapter";
 import {
   CONVERTER_SERVICE_NAME,
   convertAuditLog,
@@ -392,7 +392,7 @@ describe("audit-to-otlp: review fixes", () => {
       const audit = createAuditSink({ path: auditPath });
       for (const failure of [
         { code: -32020, message: "evaluation failed" },
-        { code: -32603, message: "internal error" },
+        new GuardianInternalError("internal error"),
         new Error("a proxy said error -7: x"),
       ]) {
         applyFailurePosture({
