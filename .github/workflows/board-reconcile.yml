@@ -100,10 +100,13 @@ jobs:
           # organization_projects: write plus read on this repository's issues and
           # pull requests, which is the whole grant. It cannot write code, change
           # settings, or reach any other repository.
-          owner: ${{ github.repository_owner }}
+          # zizmor's github-app audit flags an owner-wide token. That scope is the
+          # point here: the board belongs to the organization, and a token scoped
+          # to this repository cannot reach it (comment above). The permission
+          # inputs below hold it to the grant it needs.
+          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
           # Ask for exactly the grant above, so the token stays this narrow even
           # if someone later widens the App's installation.
-          repositories: ${{ github.event.repository.name }}
           permission-organization-projects: write
           permission-issues: read
           permission-pull-requests: read

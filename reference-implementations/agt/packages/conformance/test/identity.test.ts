@@ -118,8 +118,12 @@ describe("recomputing AGT's identity rather than believing it", () => {
         };
       },
     };
-    await measureIdentity(hostile, "post_tool_call", {}).catch(() => undefined);
-    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    try {
+      await expect(measureIdentity(hostile, "post_tool_call", {})).rejects.toThrow(/cannot walk policy_target.path segment/);
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).polluted;
+    }
   });
 
   it("rejects a point AGT does not have, rather than measuring one silently", async () => {
