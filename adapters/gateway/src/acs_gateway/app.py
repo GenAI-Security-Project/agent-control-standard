@@ -25,6 +25,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from acs.client import Negotiated
+from acs.client._secrets import SecretFilePermissionsError, SecretFileUnreadableError, load_hmac_secret
 
 from acs_gateway import secretfile
 from acs_gateway.apply import (
@@ -84,6 +85,7 @@ from acs_gateway.upstream import (
     note_arrival,
     note_reply_calls,
     off_branch,
+    read_key_file,
     reply_call_ids,
     session_branch,
 )
@@ -1484,44 +1486,52 @@ def _parse(raw: bytes) -> Any:
 
 
 class ClientTokenGate:
-    """The model port's client check (final review R8, issue #588), in front of every route.
+    """The model port's client check, in front of every route, so only a client holding the token spends the model key.
 
-    A request passes only with `Authorization: Bearer <token>`, compared in constant time. Anything else gets the
-    Responses API's own 401 before the gateway reads the body, so a refused call reaches no upstream, never has the
+    A request passes only with one `Authorization: Bearer <token>` header. The scheme matches in any case and one or
+    more spaces may follow it (RFC 9110 section 11.1, RFC 6750 section 2.1). The token bytes compare in constant time.
+    Anything else gets the Responses API's own 401, with a `WWW-Authenticate: Bearer` challenge, before the gateway
+    reads the body, so a refused call reaches no upstream, never has the
     model key swapped in, and leaves no model input line. The refusal is audited without the header's value. Only
     lifespan passes untouched. A websocket is refused, token or not, and any other scope type gets nothing.
     """
 
     def __init__(self, app: Any, token: str) -> None:
         self.app = app
-        self.expected = f"Bearer {token}".encode("utf-8")
+        self.token = token.encode("utf-8")
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] == "lifespan":
             await self.app(scope, receive, send)
             return
         if scope["type"] != "http":
-            # Fail closed on every other scope (final review m-4). No route serves a websocket today, so refusing here
+            # Fail closed on every other scope. No route serves a websocket today, so refusing here
             # keeps one added later from going ungated. Closing before accept makes the server answer 403.
             if scope["type"] == "websocket":
                 _audit("client_unauthorized", cause="websocket", path=scope.get("path"))
                 await send({"type": "websocket.close", "code": 1008})
             return
         given = [v for k, v in scope.get("headers", []) if k.lower() == b"authorization"]
-        # One header, exactly the expected bytes. compare_digest runs in time that doesn't depend on where they differ.
-        if len(given) == 1 and hmac.compare_digest(given[0], self.expected):
-            await self.app(scope, receive, send)
-            return
+        if len(given) == 1:
+            scheme, _, rest = given[0].partition(b" ")
+            # The token's bytes compare exactly. compare_digest runs in time that doesn't depend on where they differ.
+            if scheme.lower() == b"bearer" and hmac.compare_digest(rest.lstrip(b" "), self.token):
+                await self.app(scope, receive, send)
+                return
         _audit("client_unauthorized", cause="missing" if not given else "wrong", method=scope.get("method"),
                path=scope.get("path"))
         response = openai_error(401, "Incorrect API key provided.", "invalid_request_error", "invalid_api_key")
+        # A server-generated 401 carries a challenge, so a client learns which scheme to send (RFC 9110 section 11.6.1).
+        response.headers["WWW-Authenticate"] = "Bearer"
         await response(scope, receive, send)
 
 
-def create_app(config: GatewayConfig) -> Starlette:
+def create_app(config: GatewayConfig, *, admin_token: str | None = None,
+               approver_token: str | None = None) -> Starlette:
     # Read first, so a bad token file stops startup before anything else is built.
-    token = (load_secret_file(config.client_token_file, "ACS_GATEWAY_CLIENT_TOKEN_FILE")
-             if config.client_token_file is not None else None)
+    token = load_client_token(config.client_token_file) if config.client_token_file is not None else None
+    # Checked here, with the token the gate serves, so every caller of create_app gets the check.
+    check_distinct_tokens(config, token, admin_token=admin_token, approver_token=approver_token)
     gateway = Gateway(config)
     routes = [
         Route("/v1/responses", gateway.responses, methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]),
@@ -1551,6 +1561,72 @@ def load_secret_file(path: Path, name: str) -> str:
     if len(token.encode("utf-8")) < MIN_ADMIN_TOKEN_BYTES:
         raise ValueError(f"{name} {path} must hold at least {MIN_ADMIN_TOKEN_BYTES} bytes")
     return token
+
+
+MAX_CLIENT_TOKEN_BYTES = 4096
+
+
+def load_client_token(path: Path) -> str:
+    """The model port's client token: load_secret_file's rules, at most 4096 bytes, and one printable line.
+
+    One trailing newline is dropped, since editors and `echo` add it. Anything else that is whitespace, not printable,
+    or outside ASCII is refused, because a client can't send it in a header and every request would then get a 401 with
+    nothing to tell the operator why. No message carries the token.
+    """
+    name = "ACS_GATEWAY_CLIENT_TOKEN_FILE"
+    text = secretfile.read_secret_text(path, name, MAX_CLIENT_TOKEN_BYTES)
+    token = text[:-1] if text.endswith("\n") else text
+    # httpx, and so the OpenAI SDK, encodes header values as ASCII, so a client could never send anything else.
+    if any(c.isspace() or not c.isprintable() for c in token) or not token.isascii():
+        raise ValueError(f"{name} {path} must hold the token on one line, in ASCII, with no spaces or control "
+                         "characters")
+    if len(token.encode("utf-8")) < MIN_ADMIN_TOKEN_BYTES:
+        raise ValueError(f"{name} {path} must hold at least {MIN_ADMIN_TOKEN_BYTES} bytes")
+    return token
+
+
+def check_distinct_tokens(config: GatewayConfig, token: str | None = None, *, admin_token: str | None = None,
+                          approver_token: str | None = None) -> None:
+    """Refuses a client token equal to another secret the gateway holds. The model port's client is the governed
+    agent. With the approver secret it could release its own held calls, with the admin secret reset the epoch,
+    with the model key spend it directly, and with the Guardian HMAC secret sign envelopes as the gateway. The error
+    names the two settings, never the values.
+
+    token, admin_token and approver_token are the values the caller already loaded, so the check judges the same read
+    the gate and the listeners serve. A file is read here only when no value is passed and its component runs: the
+    admin token with an admin port, the approver token with an approver port in enforce, and the Guardian HMAC secret
+    outside off mode, where the Guardian client exists. A file left set for an unused component never stops
+    startup."""
+    if config.client_token_file is None:
+        return
+    client = (token if token is not None else load_client_token(config.client_token_file)).encode("utf-8")
+    approver_runs = config.mode == "enforce" and config.approver_port is not None
+    others = [("ACS_GATEWAY_ADMIN_TOKEN_FILE", config.admin_token_file if config.admin_port is not None else None,
+               admin_token),
+              ("ACS_GATEWAY_APPROVER_TOKEN_FILE", config.approver_token_file if approver_runs else None, approver_token)]
+    for name, path, loaded in others:
+        if path is None:
+            continue
+        value = loaded if loaded is not None else load_secret_file(path, name)
+        if hmac.compare_digest(client, value.encode("utf-8")):
+            raise ValueError(f"ACS_GATEWAY_CLIENT_TOKEN_FILE and {name} hold the same token. The model port's "
+                             "clients must not hold a secret that governs the gateway, so give each its own token")
+    if config.upstream_key_file is not None and hmac.compare_digest(
+            client, read_key_file(config.upstream_key_file).encode("utf-8")):
+        raise ValueError("ACS_GATEWAY_CLIENT_TOKEN_FILE and ACS_UPSTREAM_KEY_FILE hold the same value. The model "
+                         "port's clients must never hold the model key, so give the client its own token")
+    if config.mode == "off":
+        # Off mode builds no Guardian client, so the HMAC secret is unused and its file must not stop startup.
+        return
+    try:
+        signing = load_hmac_secret()
+    except (SecretFilePermissionsError, SecretFileUnreadableError) as e:
+        # The same file stops the Guardian client later. Raise it here as an operator's setting, one line.
+        raise ValueError(str(e)) from None
+    if signing and hmac.compare_digest(client, signing):
+        raise ValueError("ACS_GATEWAY_CLIENT_TOKEN_FILE and the Guardian HMAC secret hold the same value. The model "
+                         "port's clients must not hold the secret that signs the gateway's envelopes, so give the "
+                         "client its own token")
 
 
 def create_admin_app(gateway: Gateway, token: str) -> Starlette:
