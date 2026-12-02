@@ -1452,6 +1452,28 @@ describe("acs-hook — a reply that fails verification blocks the step under pro
     }
   });
 
+  it("blocks a step reply whose signature check throws", async () => {
+    // String() throws on {toString: 0}. The check must report a bad
+    // signature, not a transport failure the posture would answer.
+    const { decision, audit } = await viaProxy((request, reply) => {
+      if (!isHello(request)) reply.result.signature = { algorithm: { toString: 0 } };
+      return reply;
+    });
+    expect(decision).toBe("deny");
+    expect(audit).toMatchObject({ posture: "proceed", outcome: "blocked", failure: { kind: "signature_invalid" } });
+  });
+
+  it("blocks a stalled step after a hello whose signature check throws", async () => {
+    const { decision } = await viaProxy((request, reply) => {
+      if (isHello(request)) {
+        reply.result.signature = { algorithm: { toString: 0 } };
+        return reply;
+      }
+      return new Response("bad gateway", { status: 502 });
+    });
+    expect(decision).toBe("deny");
+  });
+
   it("blocks an unsigned allow from a Guardian that holds no key", async () => {
     const dir = scratch();
     const guardian = await startGuardian({ port: 0, manifestPath: MANIFEST });

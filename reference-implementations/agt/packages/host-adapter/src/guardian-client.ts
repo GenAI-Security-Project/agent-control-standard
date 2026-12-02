@@ -270,11 +270,21 @@ export function createGuardianClient(url: string, clientOptions: GuardianClientO
       if (typeof sessionId !== "string") {
         throw new GuardianSignatureError("request metadata carries no string session_id");
       }
-      const verified = verifyResponseSignature(
-        response as unknown as Record<string, unknown>,
-        clientOptions.hmacKey,
-        sessionId,
-      );
+      // The reply is peer input, so checking its signature can throw (a
+      // field whose toString is not a function, a result nested too deep to
+      // canonicalise, a body of JSON null). A throw here used to be filed as
+      // a transport failure, so the posture answered and, under proceed, the
+      // step ran. A reply that cannot be verified is a bad signature.
+      let verified: ReturnType<typeof verifyResponseSignature>;
+      try {
+        verified = verifyResponseSignature(
+          response as unknown as Record<string, unknown>,
+          clientOptions.hmacKey,
+          sessionId,
+        );
+      } catch (error) {
+        throw new GuardianSignatureError(`response signature could not be checked: ${printable((error as Error)?.message)}`);
+      }
       // An unsigned error is still believed, whatever its code (D-040). The
       // Guardian cannot sign some refusals at all -- an oversize body, a parse
       // error, a request whose own signature failed -- because they come
