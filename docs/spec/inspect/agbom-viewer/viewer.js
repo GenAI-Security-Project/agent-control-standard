@@ -743,18 +743,23 @@ function additionalModelEvidence(aibom, outcome) {
 }
 
 // The model as both AgBOMs record it: the ACS component's own fields, with
-// any field it lacks taken from the paired CycloneDX model. A standalone
-// CycloneDX inventory has no ACS component path at all.
+// any field it lacks taken from the paired CycloneDX model. A field the ACS
+// component holds as null counts as lacking. A standalone CycloneDX
+// inventory has no ACS component path at all.
+const recordsField = (component, field) => component.value[field] != null;
+
 function pairedModel(component, hit) {
-  return hit?.cdxModel ? {...hit.cdxModel, ...component.value} : component.value;
+  if (!hit?.cdxModel) return component.value;
+  const own = Object.fromEntries(Object.entries(component.value).filter(([, value]) => value != null));
+  return {...hit.cdxModel, ...own};
 }
 
 // Credit each fact to the file it came from. A field the ACS component does
-// not hold came from the CycloneDX model, so pointing at the ACS file would
+// not record came from the CycloneDX model, so pointing at the ACS file would
 // name a source that never recorded it.
 function creditModelFacts(facts, component, hit) {
   return facts.map((fact) => fact.source === 'acs' && hit?.cdxModel &&
-    (!component.path || !Object.hasOwn(component.value, fact.path[0]))
+    (!component.path || !recordsField(component, fact.path[0]))
     ? {...fact, source: 'cdx', path: locate(hit.cdxModel, fact.path, hit.modelPath).path} : fact);
 }
 

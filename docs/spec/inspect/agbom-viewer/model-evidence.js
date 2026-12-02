@@ -33,15 +33,18 @@ const agbomModelEvidence = (() => {
   function parseBomLink(reference) {
     const match = typeof reference === 'string' && bomLinkPattern.exec(reference);
     if (!match) return undefined;
-    const [, , uuid, revision, encoded] = match;
-    // BOM-Link percent-encodes a bom-ref that holds reserved characters, such
-    // as a purl with qualifiers, so compare the decoded form. A malformed
-    // escape keeps the raw text, which then matches nothing it should not.
-    let fragment = encoded;
-    if (encoded !== undefined) {
-      try { fragment = decodeURIComponent(encoded); } catch { fragment = encoded; }
-    }
-    return { reference, uuid, revision, fragment, document: 'urn:cdx:' + uuid + '/' + revision };
+    const [, , uuid, revision, rawFragment] = match;
+    return { reference, uuid, revision, fragment: decodeFragment(rawFragment), rawFragment,
+      document: 'urn:cdx:' + uuid + '/' + revision };
+  }
+
+  // BOM-Link percent-encodes a bom-ref that holds reserved characters, such
+  // as a purl with qualifiers, so the decoded form is the one to compare. A
+  // malformed escape is kept as written. Matching also accepts the raw form,
+  // because some producers write a bom-ref that holds a literal "%" as is.
+  function decodeFragment(raw) {
+    if (raw === undefined) return undefined;
+    try { return decodeURIComponent(raw); } catch { return raw; }
   }
 
   function aibomDocumentLink(bom) {
@@ -67,7 +70,7 @@ const agbomModelEvidence = (() => {
   function bomReferenceKey(value) {
     if (typeof value !== 'string') return value;
     return value.replace(bomLinkPattern, (_, prefix, uuid, revision, fragment) =>
-      prefix + uuid.toLowerCase() + '/' + revision + (fragment === undefined ? '' : '#' + fragment));
+      prefix + uuid.toLowerCase() + '/' + revision + (fragment === undefined ? '' : '#' + decodeFragment(fragment)));
   }
 
   function sameBomReference(before, after) {
@@ -98,8 +101,9 @@ const agbomModelEvidence = (() => {
     return modelReferences(entry).some((reference) => sameBomReference(reference, target));
   }
 
-  function matchesComponentLink(entry, {fragment, reference}) {
-    return !!fragment && (hasModelReference(entry, fragment) || hasModelReference(entry, reference));
+  function matchesComponentLink(entry, {fragment, rawFragment, reference}) {
+    return !!fragment && (hasModelReference(entry, fragment) ||
+      (rawFragment !== fragment && hasModelReference(entry, rawFragment)) || hasModelReference(entry, reference));
   }
 
   function shareModelReference(left, right) {

@@ -147,9 +147,16 @@ function modelAssociationCard(current, component, association, cdxRefs, copyConf
     const link = parseBomLink(value);
     return link ? [{...link, path}] : [];
   });
-  // The CycloneDX model this card's links come from, so a field only the
-  // CycloneDX AgBOM records is compared and credited to that file.
-  const hit = cdxRefs.find(({cdxModel}) => cdxModel);
+  // The CycloneDX model to pair with, so a field only the CycloneDX AgBOM
+  // records is compared and credited to that file. Prefer the component
+  // whose BOM-Link names this association's AIBOM. Without one, use the
+  // capture's CycloneDX model only when exactly one carries this ID.
+  const linkedDocument = aibomDocumentLink(aibom);
+  const linked = cdxRefs.filter(({value}) => linkedDocument && sameBomReference(parseBomLink(value)?.document, linkedDocument));
+  const models = current.cdxComponents.filter(({value}) =>
+    value.refId === component.value.id && value.type === 'machine-learning-model');
+  const hit = linked.length ? linked[0]
+    : models.length === 1 ? {cdxModel: models[0].value, modelPath: models[0].path} : undefined;
   const outcome = copyConflict ? { status: 'Insufficient evidence', detail: 'Resolve the AIBOM copy conflict before verifying model identity.' } :
     inspectModelIdentity(pairedModel(component, hit), association, links.filter(({fragment}) => fragment !== undefined));
   const sources = {

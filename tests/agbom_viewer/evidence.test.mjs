@@ -231,6 +231,19 @@ test('a percent-encoded BOM-Link fragment identifies the same model component as
   const outcome = inspectModelIdentity(model, { record: {}, aibom, aibomFile: 'model.aibom.json' }, [{ ...encoded, path: '$.components[0]' }]);
   assert.notEqual(outcome.status, 'Mismatch');
   assert.equal(outcome.entry, entry);
+  // A producer that writes a literal "%" into the bom-ref without encoding it still matches.
+  const literal = { ...entry, 'bom-ref': 'model%20v1' };
+  const literalBom = { ...aibom, components: [literal] };
+  const raw = parseBomLink(document + '#model%20v1');
+  assert.equal(inspectModelIdentity(model, { record: {}, aibom: literalBom, aibomFile: 'model.aibom.json' },
+    [{ ...raw, path: '$' }]).entry, literal);
+  // An association that writes the same BOM-Link encoded agrees with a link written raw.
+  const selector = document + '#' + encodeURIComponent(bomRef);
+  const rawLink = parseBomLink(document + '#' + bomRef);
+  const agreed = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json', aibomComponentRef: selector }, aibom },
+    [{ ...rawLink, path: '$' }]);
+  assert.notEqual(agreed.detail, 'The BOM-Link fragment and the local association identify different model components.');
+  assert.equal(agreed.entry, entry);
   // A malformed escape is kept as written and matches nothing, without throwing.
   const malformed = parseBomLink(document + '#pkg%E0%A4%A');
   assert.equal(malformed.fragment, 'pkg%E0%A4%A');

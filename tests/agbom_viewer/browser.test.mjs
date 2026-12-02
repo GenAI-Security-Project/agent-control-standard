@@ -1025,6 +1025,49 @@ test('a standalone CycloneDX association compares and credits the CycloneDX mode
   assert.ok(!sources.some((source) => source.startsWith('ACS AgBOM source')), JSON.stringify(sources));
 });
 
+async function openStandaloneAssociation(t, components) {
+  const directory = await temporaryInventory(t);
+  const entry = { type: 'machine-learning-model', name: edgeModel.name, version: 'aibom-revision',
+    purl: 'pkg:huggingface/' + edgeModel.name, 'bom-ref': 'shared-model' };
+  await saveFixture(directory, 'model.aibom.json', { bomFormat: 'CycloneDX', specVersion: '1.6',
+    serialNumber: 'urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79', version: 1, components: [entry] });
+  await saveFixture(directory, 'kiosk.cdx.json', { specFormat: 'CycloneDX', specVersion: '2.0-dev',
+    inventories: [{ subject: { refId: 'kiosk' }, components }] });
+  await saveFixture(directory, 'model-associations.json', { associations: [
+    { inventory: 'kiosk.cdx.json', modelId: edgeModel.id, aibom: 'model.aibom.json', aibomComponentRef: 'shared-model' },
+  ] });
+  const origin = await httpViewer(t, { roots: [['inventory', directory]] });
+  const { page } = await monitoredPage(t);
+  await openLocal(page, origin);
+  await page.locator('#personal-focus-filter').selectOption('model');
+  return page.locator('#personal-evidence tr').filter({ hasText: 'Referenced model AIBOM' });
+}
+
+test('a standalone CycloneDX association with no BOM-Link compares the CycloneDX model', async (t) => {
+  const row = await openStandaloneAssociation(t, [
+    { refId: edgeModel.id, type: 'machine-learning-model', name: edgeModel.name, version: 'cdx-revision' },
+  ]);
+  assert.equal(await row.locator('.association-evidence > strong').innerText(), 'Mismatch');
+  const sources = await row.locator('.association-evidence .evidence-source').allTextContents();
+  assert.ok(sources.includes('CycloneDX AgBOM source · kiosk.cdx.json'), JSON.stringify(sources));
+  assert.ok(!sources.some((source) => source.startsWith('ACS AgBOM source')), JSON.stringify(sources));
+});
+
+test('the association card pairs with the CycloneDX model whose BOM-Link names its AIBOM', async (t) => {
+  const link = (uuid) => [{ type: 'bom', url: 'urn:cdx:' + uuid + '/1#shared-model' }];
+  const row = await openStandaloneAssociation(t, [
+    { refId: edgeModel.id, type: 'machine-learning-model', name: edgeModel.name, version: 'other-revision',
+      externalReferences: link('11111111-1111-4111-8111-111111111111') },
+    { refId: edgeModel.id, type: 'machine-learning-model', name: edgeModel.name, version: 'linked-revision',
+      externalReferences: link('3e671687-395b-41f5-a30f-a58921a69b79') },
+  ]);
+  // Both models carry this ID, so each gets a row. The first model's row
+  // still pairs with the second, the one whose link names this AIBOM.
+  const pointers = await row.first().locator('.association-evidence .identity-source dd code').allTextContents();
+  assert.ok(pointers.includes('linked-revision'), JSON.stringify(pointers));
+  assert.ok(!pointers.includes('other-revision'), JSON.stringify(pointers));
+});
+
 const edgeExport = (id, revision) => ({
   specFormat: 'CycloneDX', specVersion: '2.0-dev', inventories: [{ subject: { refId: id }, components: [
     { refId: edgeModel.id, type: 'machine-learning-model', name: edgeModel.name, version: revision },
