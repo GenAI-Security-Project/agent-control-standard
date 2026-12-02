@@ -750,6 +750,70 @@ func TestWrappedMCPUndecodableResponseWithoutAResultPolicy(t *testing.T) {
 	}
 }
 
+// A task's acknowledgement carries no output of the tool, so AGT's stock
+// policy, which reads outputs[0], is not asked and the acknowledgement is
+// allowed, in both forms.
+func TestWrappedMCPTaskAcknowledgement(t *testing.T) {
+	stock := newEngine(t, agtbridge.Options{})
+	for name, result := range map[string]map[string]any{
+		"mcp_2025_11_25":  {"task": map[string]any{"taskId": "t1", "status": "working"}},
+		"tasks_extension": {"resultType": "task", "taskId": "t1", "status": "working"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := input(t, "protocols/MCP/tools/call", map[string]any{"jsonrpc": "2.0", "id": 3, "result": result})
+			in.Session.MCPCalls = map[string]string{"3": "Bash"}
+			d, err := stock.Decide(context.Background(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Disposition != acs.Allow {
+				t.Fatalf("got %s %v, want ALLOW", d.Disposition, d.ReasonCodes)
+			}
+		})
+	}
+	// Each of these carries something the model reads, or is no task, so the
+	// result policy decides it.
+	task := map[string]any{"taskId": "t1", "status": "working"}
+	for name, tt := range map[string]struct {
+		result map[string]any
+		// reads is a value the policy must see.
+		reads string
+	}{
+		"meta_beside_a_task":    {map[string]any{"task": task, "_meta": map[string]any{"io.modelcontextprotocol/model-immediate-response": "started"}}, "started"},
+		"content_beside_a_task": {map[string]any{"task": task, "content": []any{map[string]any{"type": "text", "text": "done"}}}, "done"},
+		"empty_content":         {map[string]any{"content": []any{}}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := input(t, "protocols/MCP/tools/call", map[string]any{"jsonrpc": "2.0", "id": 3, "result": tt.result})
+			in.Session.MCPCalls = map[string]string{"3": "Bash"}
+			denier := &resultDenier{}
+			d, err := engineOver(t, denier).Decide(context.Background(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Disposition != acs.Deny || len(denier.snapshots) != 1 {
+				t.Fatalf("got %s %v after %d policy calls, want the result policy's DENY", d.Disposition, d.ReasonCodes, len(denier.snapshots))
+			}
+			if read, _ := json.Marshal(denier.snapshots[0]); !strings.Contains(string(read), tt.reads) {
+				t.Fatalf("the policy read %s, without %q", read, tt.reads)
+			}
+		})
+	}
+}
+
+// resultDenier is a result policy that denies every result and keeps each
+// snapshot it reads.
+type resultDenier struct{ snapshots []map[string]any }
+
+func (*resultDenier) Governs(point string) bool { return point == "post_tool_call" }
+
+func (r *resultDenier) Evaluate(_ context.Context, _ string, snapshot map[string]any) (agtbridge.Verdict, error) {
+	r.snapshots = append(r.snapshots, snapshot)
+	return agtbridge.Verdict{Decision: "deny"}, nil
+}
+
+func (*resultDenier) AGTVersion() string { return "" }
+
 // cannotModify is an engine whose Observed Agent cannot apply a MODIFY, so
 // the Guardian answers DENY modify_unsupported in its place.
 type cannotModify struct{ guardian.PolicyEngine }

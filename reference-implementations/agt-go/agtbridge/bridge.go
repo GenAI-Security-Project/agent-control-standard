@@ -145,6 +145,11 @@ func (e *Engine) Decide(ctx context.Context, in guardian.PolicyInput) (guardian.
 	if err != nil {
 		return guardian.PolicyDecision{}, err
 	}
+	if p.task && len(p.outputs) == 0 {
+		// A task's acknowledgement carries nothing a policy could read; the
+		// tool's output arrives later, in tasks/result or tasks/get.
+		return guardian.PolicyDecision{Decision: acs.Decision{Disposition: acs.Allow}}, nil
+	}
 	req := p.req
 	point, ok := e.mapping.point(req.Method)
 	if !ok || !e.evaluator.Governs(point) {

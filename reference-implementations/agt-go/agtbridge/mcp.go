@@ -35,6 +35,9 @@ type projection struct {
 	// outputs are, for a response, the JSON pointer into the MCP message of
 	// each projected output, by output index, which a redaction is moved to.
 	outputs []string
+	// task is set for a response that acknowledges a task: the tool's output
+	// arrives later.
+	task    bool
 	wrapped bool
 }
 
@@ -68,11 +71,11 @@ func project(req acs.Request, calls map[string]string) (projection, error) {
 			// (mcp_call_not_open); reaching here is a defect of the caller.
 			return projection{}, fmt.Errorf("the MCP response answers id %s, and no tools/call with that id was let through in this session", id)
 		}
-		result, outputs, err := toolResult(msg, tool)
+		result, outputs, task, err := toolResult(msg, tool)
 		if err != nil {
 			return projection{}, err
 		}
-		p.outputs = outputs
+		p.outputs, p.task = outputs, task
 		req.Method, payload = acs.StepToolCallResult, result
 	} else {
 		call, err := toolRequest(msg)
@@ -148,24 +151,29 @@ func toolRequest(msg mcp.Message) (acs.ToolCallRequestPayload, error) {
 // string, so the stock AGT egress policies see the shape of a native text
 // result. Other content keeps its JSON shape. The request state stays out:
 // it is opaque to everyone but the MCP server. The projection fails on a
-// result that does not decode and on a result that checkResult refuses.
-func toolResult(msg mcp.Message, tool string) (acs.ToolCallResultPayload, []string, error) {
+// result that does not decode and on a result that checkResult refuses. It
+// reports whether the result acknowledges a task.
+func toolResult(msg mcp.Message, tool string) (acs.ToolCallResultPayload, []string, bool, error) {
 	p := acs.ToolCallResultPayload{Tool: acs.Tool{Name: tool}, ExitStatus: exitSuccess, Outputs: []acs.ToolOutput{}}
 	var result struct {
 		ResultType        json.RawMessage   `json:"resultType"`
 		Content           []json.RawMessage `json:"content"`
+		Task              json.RawMessage   `json:"task"`
 		InputRequests     json.RawMessage   `json:"inputRequests"`
 		RequestState      json.RawMessage   `json:"requestState"`
 		StructuredContent json.RawMessage   `json:"structuredContent"`
 		Metadata          json.RawMessage   `json:"_meta"`
 		IsError           bool              `json:"isError"`
 	}
+	var task bool
 	if len(msg.Result) > 0 {
 		if err := jsonv2.Unmarshal(msg.Result, &result); err != nil {
-			return acs.ToolCallResultPayload{}, nil, fmt.Errorf("%w: result: %w", errMCPResultUnreadable, err)
+			return acs.ToolCallResultPayload{}, nil, false, fmt.Errorf("%w: result: %w", errMCPResultUnreadable, err)
 		}
-		if err := checkResult(result.ResultType, result.Content != nil, result.InputRequests, result.RequestState); err != nil {
-			return acs.ToolCallResultPayload{}, nil, fmt.Errorf("%w: result: %w", errMCPResultUnreadable, err)
+		hasTask := len(result.Task) > 0 && result.Task[0] == '{'
+		var err error
+		if task, err = checkResult(result.ResultType, result.Content != nil, hasTask, result.InputRequests, result.RequestState); err != nil {
+			return acs.ToolCallResultPayload{}, nil, false, fmt.Errorf("%w: result: %w", errMCPResultUnreadable, err)
 		}
 	}
 	if result.IsError || len(msg.Error) > 0 {
@@ -210,9 +218,8 @@ func toolResult(msg mcp.Message, tool string) (acs.ToolCallResultPayload, []stri
 			Message string          `json:"message"`
 			Data    json.RawMessage `json:"data"`
 		}
-		if err := jsonv2.Unmarshal(msg.Error, &e); err != nil {
-			return acs.ToolCallResultPayload{}, nil, fmt.Errorf("%w: error: %w", errMCPResultUnreadable, err)
-		}
+		// mcp.Read has checked that the error is an object with a string message.
+		_ = jsonv2.Unmarshal(msg.Error, &e)
 		text, _ := jsonv2.Marshal(e.Message)
 		p.Outputs = append(p.Outputs, acs.ToolOutput{Value: text})
 		paths = append(paths, "/error/message")
@@ -221,36 +228,43 @@ func toolResult(msg mcp.Message, tool string) (acs.ToolCallResultPayload, []stri
 			paths = append(paths, "/error/data")
 		}
 	}
-	return p, append([]string{}, paths...), nil
+	return p, append([]string{}, paths...), task, nil
 }
 
-// checkResult applies MCP 2026-07-28 to a result's type. An absent
-// resultType means "complete", which needs a content list. Any other value
-// than "complete" or "input_required" is invalid, an empty string or null
-// included. An input_required result has an inputRequests object, a
+// checkResult applies MCP 2026-07-28 to a result's type, and reports whether
+// the result acknowledges a task. An absent resultType means "complete",
+// which needs a content list or, for a task of MCP 2025-11-25, a task object.
+// The resultType "task" is a task of the MCP Tasks extension. Any other value
+// than "complete", "input_required" or "task" is invalid, an empty string or
+// null included. An input_required result has an inputRequests object, a
 // requestState string, or both.
-func checkResult(resultType json.RawMessage, hasContent bool, inputRequests, requestState json.RawMessage) error {
+func checkResult(resultType json.RawMessage, hasContent, hasTask bool, inputRequests, requestState json.RawMessage) (bool, error) {
 	kind := "complete"
 	if len(resultType) > 0 && (resultType[0] != '"' || jsonv2.Unmarshal(resultType, &kind) != nil) {
-		return errors.New("the resultType is not a string")
+		return false, errors.New("the resultType is not a string")
 	}
 	switch kind {
 	case "complete":
+		if hasTask {
+			return true, nil
+		}
 		if !hasContent {
-			return errors.New("content is not a list")
+			return false, errors.New("content is not a list")
 		}
 	case "input_required":
 		if len(inputRequests) > 0 && inputRequests[0] != '{' {
-			return errors.New("inputRequests is not an object")
+			return false, errors.New("inputRequests is not an object")
 		}
 		if len(requestState) > 0 && requestState[0] != '"' {
-			return errors.New("requestState is not a string")
+			return false, errors.New("requestState is not a string")
 		}
 		if len(inputRequests) == 0 && len(requestState) == 0 {
-			return errors.New("an input_required result has neither inputRequests nor requestState")
+			return false, errors.New("an input_required result has neither inputRequests nor requestState")
 		}
+	case "task":
+		return true, nil
 	default:
-		return errors.New("the resultType is not one this bridge reads")
+		return false, errors.New("the resultType is not one this bridge reads")
 	}
-	return nil
+	return false, nil
 }
