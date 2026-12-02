@@ -21,7 +21,11 @@ const agbomModelEvidence = (() => {
       ...items(bom.inventories).flatMap((inventory, i) => visit(inventory?.components, ['inventories', i, 'components'])),
     ];
     if (subject?.type !== 'machine-learning-model') return listed;
-    const duplicates = listed.filter(({entry}) => shareModelReference(subject, entry));
+    // A listed copy replaces the subject only when they share a reference as
+    // written. Matching across encodings here could drop a subject that
+    // carries references its copy lacks, so that case stays two entries.
+    const duplicates = listed.filter(({entry}) =>
+      modelReferences(subject).some((reference) => hasModelReference(entry, reference)));
     return duplicates.length && duplicates.every(({entry}) => sameModelIdentity(subject, entry))
       ? listed : [{entry: subject, path: subjectPath}, ...listed];
   }
@@ -40,8 +44,8 @@ const agbomModelEvidence = (() => {
 
   // BOM-Link percent-encodes a bom-ref that holds reserved characters, such
   // as a purl with qualifiers, so the decoded form is the one to compare. A
-  // malformed escape is kept as written. Matching also accepts the raw form,
-  // because some producers write a bom-ref that holds a literal "%" as is.
+  // fragment with any malformed escape is kept as written. resolveReference
+  // reads the raw form only as a last resort, in this AIBOM's document.
   function decodeFragment(raw) {
     if (raw === undefined) return undefined;
     try { return decodeURIComponent(raw); } catch { return raw; }
@@ -134,7 +138,7 @@ const agbomModelEvidence = (() => {
 
   // Two entries share a reference when one of their references is equal, or
   // is the same whole BOM-Link after decoding, the comparison resolveReference
-  // uses, so duplicate and conflict checks group entries the way a link does.
+  // uses, so the conflict check groups entries the way a link does.
   function shareModelReference(left, right) {
     return modelReferences(left).some((reference) => hasModelReference(right, reference) ||
       (parseBomLink(reference)?.fragment && modelReferences(right).some((other) => sameWholeLink(other, parseBomLink(reference)))));

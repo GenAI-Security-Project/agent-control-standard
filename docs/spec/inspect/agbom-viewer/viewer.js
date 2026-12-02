@@ -792,8 +792,9 @@ function showLinkedModel(container, attachment, link, current, component, hit) {
   const model = pairedModel(component, hit);
   const outcome = agbomModelEvidence.inspectModelIdentity(model, {record, aibom, aibomFile}, [{...link, path: hit.path}]);
   // A row whose model ID is ambiguous gets no verdict from the association
-  // card, so this link shows neither a resolved component nor a verdict.
-  if (ambiguousModelId(current, component)) return;
+  // card, so a link to the association's AIBOM shows neither a resolved
+  // component nor a verdict. A link to any other AIBOM keeps its own verdict.
+  if (attachment.association && ambiguousModelId(current, component)) return;
   if (outcome.entry && outcome.status !== 'Mismatch') {
     container.append(element('p', '', 'BOM-Link model component · ', element('code', '', locate(aibom, outcome.path).path)));
   } else if (!attachment.association) {

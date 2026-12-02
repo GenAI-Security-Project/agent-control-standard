@@ -1101,7 +1101,7 @@ test('a standalone model tagged by acs:kind reads its own BOM-Link', async (t) =
   assert.equal(await row.page().getByText('No local AgBOM links to this AIBOM.', { exact: false }).count(), 0);
 });
 
-test('an ambiguous row shows no verdict from a link to an AIBOM without an association', async (t) => {
+test('an ambiguous row keeps the verdict of a link to an AIBOM without an association', async (t) => {
   const other = '22222222-2222-4222-8222-222222222222';
   const entry = { type: 'machine-learning-model', name: edgeModel.name, version: 'cdx-revision',
     purl: 'pkg:huggingface/' + edgeModel.name, 'bom-ref': 'shared-model' };
@@ -1113,7 +1113,10 @@ test('an ambiguous row shows no verdict from a link to an AIBOM without an assoc
     components: [entry] }]]);
   const text = await row.nth(0).innerText();
   assert.ok(text.includes('ambiguous AgBOM model ID'), text);
-  assert.ok(!text.includes('Matching recorded identifier and revision') && !text.includes('undefined'), text);
+  assert.ok(!text.includes('undefined'), text);
+  // The link points at an AIBOM the association does not name, so it keeps
+  // its own verdict, here a match on that AIBOM's entry.
+  assert.ok(text.includes('BOM-Link model component'), text);
 });
 
 test('an ACS model never borrows from a CycloneDX model whose links it does not read', async (t) => {
