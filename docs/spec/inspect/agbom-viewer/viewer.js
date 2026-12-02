@@ -746,7 +746,8 @@ function additionalModelEvidence(aibom, outcome) {
 // any field it lacks taken from the paired CycloneDX model. A standalone
 // CycloneDX inventory has no ACS component path at all.
 function pairedModel(component, hit) {
-  return hit?.cdxModel ? {...hit.cdxModel, ...component.value} : component.value;
+  const acsModel = component.acsAbsent ? undefined : component.value;
+  return {...hit?.cdxModel, ...acsModel};
 }
 
 // Credit each fact to the file it came from. A field the ACS component does
@@ -754,7 +755,7 @@ function pairedModel(component, hit) {
 // name a source that never recorded it.
 function creditModelFacts(facts, component, hit) {
   return facts.map((fact) => fact.source === 'acs' && hit?.cdxModel &&
-    (!component.path || !Object.hasOwn(component.value, fact.path[0]))
+    (component.acsAbsent || !Object.hasOwn(component.value, fact.path[0]))
     ? {...fact, source: 'cdx', path: locate(hit.cdxModel, fact.path, hit.modelPath).path} : fact);
 }
 
@@ -778,8 +779,9 @@ function showLinkedModel(container, attachment, link, current, component, hit) {
 
 function renderAibomReference(cell, current, component) {
   const modelId = component.value.id;
-  const refs = current.cdxComponents.filter(({value}) => value.refId === modelId && value.type === 'machine-learning-model')
-    .flatMap(({value, path}) => items(value.externalReferences).flatMap((entry, i) =>
+  const cdxModels = current.cdxComponents.filter(({value}) => value.refId === modelId && value.type === 'machine-learning-model');
+  const cdxModel = cdxModels.length === 1 ? cdxModels[0] : cdxModels.find(({value}) => value === component.display);
+  const refs = cdxModels.flatMap(({value, path}) => items(value.externalReferences).flatMap((entry, i) =>
       entry?.type === 'bom' ? [{ ...locate(value, ['externalReferences', i, 'url'], path), cdxModel: value, modelPath: path }] : []));
   const associations = items(current.associations).filter(({record}) => record.modelId === modelId);
   const associated = associations.map((entry) =>
@@ -820,7 +822,7 @@ function renderAibomReference(cell, current, component) {
     mappingField(cell, 'externalReferences[*].url', 'URI or BOM-Link (type = bom)');
     cell.append(element('p', 'muted', current.cdx ? 'No CycloneDX BOM reference recorded' : 'No CycloneDX artifact available'));
   }
-  cell.append(...(localModelEvidence?.(current, component, refs, copyConflict) ?? []));
+  cell.append(...(localModelEvidence?.(current, component, cdxModel, refs, copyConflict) ?? []));
 }
 
 function mappingComponents(current) {

@@ -141,15 +141,13 @@ function eventEvidence(event, captures) {
   return card;
 }
 
-function modelAssociationCard(current, component, association, cdxRefs, copyConflict) {
+function modelAssociationCard(current, component, cdxModel, association, cdxRefs, copyConflict) {
   const {record, location, aibom} = association;
   const links = cdxRefs.flatMap(({value, path}) => {
     const link = parseBomLink(value);
     return link ? [{...link, path}] : [];
   });
-  // The CycloneDX model this card's links come from, so a field only the
-  // CycloneDX AgBOM records is compared and credited to that file.
-  const hit = cdxRefs.find(({cdxModel}) => cdxModel);
+  const hit = cdxModel && {cdxModel: cdxModel.value, modelPath: cdxModel.path};
   const outcome = copyConflict ? { status: 'Insufficient evidence', detail: 'Resolve the AIBOM copy conflict before verifying model identity.' } :
     inspectModelIdentity(pairedModel(component, hit), association, links.filter(({fragment}) => fragment !== undefined));
   const sources = {
@@ -196,13 +194,13 @@ function modelAssociationCard(current, component, association, cdxRefs, copyConf
   return card;
 }
 
-localModelEvidence = (current, component, cdxRefs, copyConflict) => {
+localModelEvidence = (current, component, cdxModel, cdxRefs, copyConflict) => {
   const matches = items(current.associations).filter(({record}) => record.modelId === component.value.id);
   if (!matches.length) return [];
   if (current.acsComponents.filter(({value}) => value.id === component.value.id).length > 1) {
     return [element('p', 'diagnostics', 'Insufficient evidence · The association points to an ambiguous AgBOM model ID.')];
   }
-  return matches.map((association) => modelAssociationCard(current, component, association, cdxRefs, copyConflict));
+  return matches.map((association) => modelAssociationCard(current, component, cdxModel, association, cdxRefs, copyConflict));
 };
 
 function selectPersonal() {

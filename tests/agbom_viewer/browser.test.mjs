@@ -1031,6 +1031,47 @@ const edgeExport = (id, revision) => ({
   ] }],
 });
 
+test('standalone CycloneDX model associations report the inventory identity and revision as CycloneDX evidence', async (t) => {
+  const directory = await temporaryInventory(t);
+  const aibom = 'model.aibom.json';
+  const revision = 'aibom-revision';
+  const inventoryRevision = 'inventory-revision';
+  await saveFixture(directory, aibom, { bomFormat: 'CycloneDX', specVersion: '1.7', components: [
+    { type: 'machine-learning-model', name: edgeModel.name, version: revision, purl: 'pkg:huggingface/' + edgeModel.name },
+  ] });
+  const cases = [['model.cdx.json', edgeModel.name], ['renamed.cdx.json', 'Different/Model']];
+  for (const [file, name] of cases) {
+    const exported = edgeExport(file, inventoryRevision);
+    exported.inventories[0].components[0].name = name;
+    await saveFixture(directory, file, exported);
+  }
+  await saveFixture(directory, 'model-associations.json', { associations: cases.map(([inventory]) =>
+    ({ inventory, modelId: edgeModel.id, aibom, identifier: edgeModel.name, revision })) });
+  const origin = await httpViewer(t, { roots: [['inventory', directory]] });
+  const {page} = await monitoredPage(t);
+  await openLocal(page, origin);
+  await page.locator('#personal-focus-filter').selectOption('model');
+  const row = page.locator('#personal-evidence tr').filter({hasText: 'Referenced model AIBOM'});
+  const card = row.locator('.association-evidence');
+  const source = (label) => card.locator(':scope > .identity-source').filter({hasText: label});
+  for (const [file, name] of cases) {
+    await localAgent(page).selectOption('inventory:inventory/' + file + '#inventory-0');
+    assert.equal(await card.locator(':scope > strong').innerText(), 'Mismatch');
+    const cdx = source('CycloneDX AgBOM source');
+    assert.equal(await cdx.locator('.evidence-source').innerText(), 'CycloneDX AgBOM source · ' + file);
+    const prefix = '$.inventories[0].components[0]';
+    assert.deepEqual(await cdx.locator('dd code').allTextContents(), [
+      ...(name === edgeModel.name ? [] : [name, prefix + '.name']), inventoryRevision, prefix + '.version',
+    ]);
+    assert.equal(await source('ACS AgBOM source').count(), 0);
+  }
+  await localAgent(page).selectOption('inventory:inventory/model.cdx.json#inventory-0');
+  assert.deepEqual(await source('Association source').locator('dd code').allTextContents(), [revision, '$.associations[0].revision']);
+  assert.deepEqual(await source('AIBOM source').locator('dd code').allTextContents(), [revision, '$.components[0].version']);
+  await row.getByRole('button', {name: 'Open AIBOM JSON'}).click();
+  assert.equal(await page.locator('#aibom-title').innerText(), aibom);
+});
+
 async function openEdgePairs(t) {
   const directory = await temporaryInventory(t);
   await saveFixture(directory, 'a-neighbor.acs.json', edgeCapture('neighbor', 'Neighbor'));
