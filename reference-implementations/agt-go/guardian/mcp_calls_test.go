@@ -121,6 +121,10 @@ func TestMCPCallsFollowTheFinalAnswer(t *testing.T) {
 		"request_asked":              {payload: mcpRequest(3, "Read"), answer: ask, client: guardian.ClientCapability{CannotResolveAsk: true, AskSubstitute: acs.Defer}, want: acs.Defer, reason: disposition.ReasonApproverUnavailable, calls: nil},
 		"request_ask_denied":         {payload: mcpRequest(3, "Read"), answer: ask, client: guardian.ClientCapability{CannotResolveAsk: true, AskSubstitute: acs.Deny}, want: acs.Deny, reason: disposition.ReasonApproverUnavailable, calls: nil},
 		"request_deferred":           {payload: mcpRequest(3, "Read"), answer: deferral, want: acs.Defer, calls: nil},
+		"request_tool_not_a_string":  {payload: json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":7}}`), answer: acs.Decision{Disposition: acs.Allow}, want: acs.Deny, reason: disposition.ReasonEvaluationFailed, calls: nil},
+		"request_tool_null":          {payload: json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":null}}`), answer: acs.Decision{Disposition: acs.Allow}, want: acs.Deny, reason: disposition.ReasonEvaluationFailed, calls: nil},
+		"request_tool_missing":       {payload: json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"arguments":{}}}`), answer: acs.Decision{Disposition: acs.Allow}, want: acs.Deny, reason: disposition.ReasonEvaluationFailed, calls: nil},
+		"request_arguments_a_list":   {payload: json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"Read","arguments":[]}}`), answer: acs.Decision{Disposition: acs.Allow}, want: acs.Deny, reason: disposition.ReasonEvaluationFailed, calls: nil},
 		"request_engine_fails":       {payload: mcpRequest(3, "Read"), fails: true, want: acs.Deny, reason: disposition.ReasonEvaluationFailed, calls: nil},
 		"request_tool_redacted":      {payload: mcpRequest(3, "Read"), answer: redactAt("/params/name"), want: acs.Deny, reason: disposition.ReasonEvaluationFailed, calls: nil},
 		"request_id_redacted":        {payload: mcpRequest(3, "Read"), answer: redactAt("/id"), want: acs.Deny, reason: disposition.ReasonEvaluationFailed, calls: nil},
@@ -128,7 +132,7 @@ func TestMCPCallsFollowTheFinalAnswer(t *testing.T) {
 		"request_params_redacted":    {payload: mcpRequest(3, "Read"), answer: redactAt("/params"), want: acs.Deny, reason: disposition.ReasonEvaluationFailed, calls: nil},
 		"request_replaced":           {payload: mcpRequest(3, "Read"), answer: replace, want: acs.Deny, reason: disposition.ReasonEvaluationFailed, calls: nil},
 		"request_arguments_replaced": {payload: mcpRequest(3, "Read"), answer: replaceArguments, want: acs.Modify, calls: open},
-		"request_without_id":         {payload: noID, answer: acs.Decision{Disposition: acs.Allow}, want: acs.Allow, calls: nil},
+		"request_without_id":         {payload: noID, answer: acs.Decision{Disposition: acs.Allow}, want: acs.Deny, reason: disposition.ReasonEvaluationFailed, calls: nil},
 		"request_stale_chain":        {payload: mcpRequest(3, "Read"), answer: acs.Decision{Disposition: acs.Allow}, stale: true, want: acs.Deny, reason: disposition.ReasonChainMismatch, calls: nil},
 		"request_under_open_id":      {opened: true, payload: mcpRequest(3, "Write"), answer: acs.Decision{Disposition: acs.Allow}, want: acs.Deny, reason: disposition.ReasonMCPCallPending, calls: open},
 		"request_under_other_id":     {opened: true, payload: mcpRequest(4, "Write"), answer: acs.Decision{Disposition: acs.Allow}, want: acs.Allow, calls: map[string]string{"3": "Read", "4": "Write"}},
@@ -444,5 +448,17 @@ func TestMCPCancelClosesItsCall(t *testing.T) {
 				t.Fatalf("a request that reuses the cancelled id got %s %v", r.Disposition, r.ReasonCodes)
 			}
 		})
+	}
+}
+
+// The signed DENY of an unreadable wrapped tools/call names what the reader
+// refused, so a client can tell its own message from a Guardian fault.
+func TestMCPUnreadableCallNamesItsCause(t *testing.T) {
+	h := newHarness(t)
+	c := mcpSession(h)
+	h.engine.set(nil)
+	r := h.decision(c, wrappedCall, json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":7}}`))
+	if r.Disposition != acs.Deny || !strings.Contains(r.Reasoning, "no tool name that is a string") {
+		t.Fatalf("got %s %q, want a DENY that names the missing tool name", r.Disposition, r.Reasoning)
 	}
 }

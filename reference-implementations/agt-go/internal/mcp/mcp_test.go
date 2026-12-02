@@ -65,7 +65,7 @@ func TestReadToolCall(t *testing.T) {
 		want    ToolCall
 	}{
 		"request":        {`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"Read","arguments":{}}}`, ToolCall{ID: "3", Tool: "Read"}},
-		"request_no_id":  {`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"Read"}}`, ToolCall{Tool: "Read"}},
+		"null_arguments": {`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"Read","arguments":null}}`, ToolCall{ID: "3", Tool: "Read"}},
 		"response":       {`{"jsonrpc":"2.0","id":3,"result":{"content":[]}}`, ToolCall{ID: "3", Response: true}},
 		"equivalent_id":  {`{"jsonrpc":"2.0","id":3.0,"result":{"content":[]}}`, ToolCall{ID: "3", Response: true}},
 		"escaped_string": {`{"jsonrpc":"2.0","id":"a","result":{"content":[]}}`, ToolCall{ID: `"a"`, Response: true}},
@@ -78,11 +78,20 @@ func TestReadToolCall(t *testing.T) {
 			}
 		})
 	}
-	if _, err := ReadToolCall(json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":7}}`)); err == nil {
-		t.Fatal("a tool name that is not a string was read")
+	for name, params := range map[string]string{
+		"number": `,"params":{"name":7}`, "null": `,"params":{"name":null}`, "missing": `,"params":{"arguments":{}}`, "no_params": ``,
+		"arguments_a_list": `,"params":{"name":"Read","arguments":[]}`, "arguments_a_string": `,"params":{"name":"Read","arguments":"x"}`,
+	} {
+		if _, err := ReadToolCall(json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"tools/call"` + params + `}`)); err == nil {
+			t.Fatalf("a tools/call with %s was read", name)
+		}
 	}
-	if err := (Handler{}).Check("tools/call", json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":7}}`)); err == nil {
-		t.Fatal("the handler accepted a tools/call whose tool name is not a string")
+	if _, err := ReadToolCall(json.RawMessage(`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"Read"}}`)); err == nil {
+		t.Fatal("a tools/call request without an id was read")
+	}
+	// The message is well-formed JSON-RPC, so the Guardian decides the call and denies it.
+	if err := (Handler{}).Check("tools/call", json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":7}}`)); err != nil {
+		t.Fatalf("the handler refused a well-formed tools/call whose tool name is not a string: %v", err)
 	}
 }
 

@@ -152,15 +152,20 @@ func ReadToolCall(payload json.RawMessage) (ToolCall, error) {
 	if m.IsResponse() {
 		return ToolCall{ID: id, Response: true}, nil
 	}
+	if id == "" {
+		return ToolCall{}, errors.New("a wrapped tools/call request must carry an id")
+	}
 	var params struct {
-		Name string `json:"name"`
+		Name      *string        `json:"name"`
+		Arguments jsontext.Value `json:"arguments"`
 	}
-	if len(m.Params) > 0 {
-		if err := jsonv2.Unmarshal(m.Params, &params); err != nil {
-			return ToolCall{}, fmt.Errorf("the wrapped tools/call's params cannot be read: %w", err)
-		}
+	if err := jsonv2.Unmarshal(m.Params, &params); err != nil || params.Name == nil {
+		return ToolCall{}, errors.New("the wrapped tools/call has no tool name that is a string")
 	}
-	return ToolCall{ID: id, Tool: params.Name}, nil
+	if k := params.Arguments.Kind(); len(params.Arguments) > 0 && k != '{' && k != 'n' {
+		return ToolCall{}, errors.New("the wrapped tools/call's arguments are neither an object nor null")
+	}
+	return ToolCall{ID: id, Tool: *params.Name}, nil
 }
 
 // ReadCancelledID returns the canonical id of the request that a wrapped
@@ -204,10 +209,6 @@ func CorrelationID(id jsontext.Value) (string, error) {
 
 // Check implements method.WrappedHandler.
 func (Handler) Check(method string, payload json.RawMessage) error {
-	if method == ToolsCall {
-		_, err := ReadToolCall(payload)
-		return err
-	}
 	_, err := Read(method, payload)
 	return err
 }

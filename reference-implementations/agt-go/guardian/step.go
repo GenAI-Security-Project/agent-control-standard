@@ -220,7 +220,7 @@ func (g *Guardian) step(ctx context.Context, in *call, req acs.Request) (r reply
 	mcpCall, err := wrappedToolCall(req)
 	if pre == nil && err != nil {
 		g.failure(ctx, req.Method, in.SessionID, in.RequestID, "wrapped tools/call", err)
-		d := denial(disposition.ReasonEvaluationFailed, "the wrapped tools/call cannot be read")
+		d := denial(disposition.ReasonEvaluationFailed, "the wrapped tools/call cannot be read: "+err.Error())
 		pre = &d
 	}
 	if pre == nil && mcpCall != nil {
@@ -759,7 +759,7 @@ func wrappedToolCall(req acs.Request) (*mcp.ToolCall, error) {
 		return nil, nil
 	}
 	call, err := mcp.ReadToolCall(req.Params.Payload)
-	if err != nil || call.ID == "" {
+	if err != nil {
 		return nil, err
 	}
 	return &call, nil
