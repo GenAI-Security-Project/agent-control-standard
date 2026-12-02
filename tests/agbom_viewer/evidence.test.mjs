@@ -257,6 +257,15 @@ test('a percent-encoded BOM-Link fragment identifies the same model component as
   const selectorOnly = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json',
     aibomComponentRef: document + '#' + encodeURIComponent(bomRef) }, aibom });
   assert.equal(selectorOnly.entry, entry);
+  // An entry whose bom-ref is the whole BOM-Link matches in either encoding.
+  const wholeLinked = { ...aibom, components: [{ ...entry, 'bom-ref': document + '#a b' }] };
+  assert.equal(inspectModelIdentity(model, { record: {}, aibom: wholeLinked, aibomFile: 'model.aibom.json' },
+    [{ ...parseBomLink(document + '#a%20b'), path: '$' }]).entry, wholeLinked.components[0]);
+  // A selector that points at another document says so.
+  const elsewhere = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json',
+    aibomComponentRef: 'urn:cdx:11111111-1111-4111-8111-111111111111/1#' + encodeURIComponent(bomRef) }, aibom },
+    [{ ...encoded, path: '$' }]);
+  assert.equal(elsewhere.detail, 'The association component reference points to a different document UUID or BOM revision.');
   // A malformed escape is kept as written and matches nothing, without throwing.
   const malformed = parseBomLink(document + '#pkg%E0%A4%A');
   assert.equal(malformed.fragment, 'pkg%E0%A4%A');

@@ -1,5 +1,5 @@
-import { aibomDocumentLink, compareSnapshots, corroborateDiff, inspectModelIdentity,
-  parseBomLink, reportedEvent, sameBomReference, sameValue } from './local-evidence.mjs';
+import { aibomDocumentLink, compareSnapshots, corroborateDiff, inspectModelIdentity, modelEntries,
+  parseBomLink, reportedEvent, resolveReference, sameBomReference, sameValue } from './local-evidence.mjs';
 
 const relationshipRules = rules.filter(({edge}) => edge);
 const personal = new Map();
@@ -143,29 +143,30 @@ function eventEvidence(event, captures) {
 
 function modelAssociationCard(current, component, association, cdxRefs, copyConflict) {
   const {record, location, aibom} = association;
-  const links = cdxRefs.flatMap(({value, path}) => {
-    const link = parseBomLink(value);
-    return link ? [{...link, path}] : [];
-  });
-  // Pair with the CycloneDX model whose BOM-Link names this AIBOM, and when
-  // several do, the one whose fragment is the association's selector. With
-  // no such link, an ACS row falls back to the only CycloneDX model with
-  // this ID. rowCdxModel pairs nothing when the choice would be a guess.
-  const linkedDocument = aibomDocumentLink(aibom);
-  const sameDocument = cdxRefs.filter(({value}) =>
-    linkedDocument && sameBomReference(parseBomLink(value)?.document, linkedDocument));
-  const sameSelector = sameDocument.filter(({value}) => {
-    const fragment = parseBomLink(value)?.fragment;
-    return fragment !== undefined && (sameBomReference(fragment, record.aibomComponentRef) ||
-      sameBomReference(parseBomLink(record.aibomComponentRef)?.fragment, fragment));
-  });
+  // Pair with the CycloneDX model whose BOM-Link names the same AIBOM entry
+  // as the association, judged by resolveReference like the verdict itself.
+  // Failing that, a model that links this AIBOM, and with no link at all,
+  // the only CycloneDX model with this ID. rowCdxModel pairs nothing when
+  // the choice would be a guess.
+  const entries = aibom ? modelEntries(aibom) : [];
+  const aibomDocument = aibom ? aibomDocumentLink(aibom) : undefined;
+  const resolve = (reference) => resolveReference(entries, reference, aibomDocument);
+  const selected = record.aibomComponentRef ? resolve(record.aibomComponentRef) : [];
+  const refLinks = cdxRefs.map((ref) => ({ref, link: parseBomLink(ref.value)}));
+  const sameEntry = refLinks.filter(({link}) => link && resolve(link).some((entry) => selected.includes(entry)));
+  const sameDocument = refLinks.filter(({link}) => aibomDocument && link && sameBomReference(link.document, aibomDocument));
   const models = current.cdxComponents.filter(({value}) =>
     value.refId === component.value.id && value.type === 'machine-learning-model')
     .map(({value, path}) => ({cdxModel: value, modelPath: path}));
-  const hit = rowCdxModel(component, sameDocument.length > 1 && sameSelector.length ? sameSelector
-    : sameDocument.length ? sameDocument : models);
+  const hit = rowCdxModel(component, sameEntry.length ? sameEntry.map(({ref}) => ref)
+    : sameDocument.length ? sameDocument.map(({ref}) => ref) : models);
+  // The verdict reads the paired model's links only, so another model's link
+  // to a different entry cannot make the match ambiguous.
+  const links = refLinks.flatMap(({ref, link}) => link ? [{...link, path: ref.path, cdxModel: ref.cdxModel}] : []);
+  const pairedLinks = hit && links.some(({cdxModel}) => cdxModel === hit.cdxModel)
+    ? links.filter(({cdxModel}) => cdxModel === hit.cdxModel) : links;
   const outcome = copyConflict ? { status: 'Insufficient evidence', detail: 'Resolve the AIBOM copy conflict before verifying model identity.' } :
-    inspectModelIdentity(pairedModel(component, hit), association, links.filter(({fragment}) => fragment !== undefined));
+    inspectModelIdentity(pairedModel(component, hit), association, pairedLinks.filter(({fragment}) => fragment !== undefined));
   const sources = {
     acs: {label: 'ACS AgBOM source', file: current.acsFile, prefix: component.path},
     association: {label: 'Association source', file: association.file, prefix: location},

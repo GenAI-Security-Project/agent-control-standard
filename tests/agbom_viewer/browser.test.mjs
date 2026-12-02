@@ -1081,7 +1081,9 @@ test('standalone CycloneDX models with one ID and no BOM-Link never name an ACS 
   assert.ok(sources.length, 'expected identity evidence');
   assert.ok(!sources.some((source) => source.startsWith('ACS AgBOM source')), JSON.stringify(sources));
   const first = await row.nth(0).locator('.association-evidence').innerText();
-  assert.ok(!first.includes('second-revision'), first);
+  assert.ok(!first.includes('second-revision') && !first.includes('OrgB/model'), first);
+  const second = await row.nth(1).locator('.association-evidence').innerText();
+  assert.ok(!second.includes('first-revision') && !second.includes('OrgA/model'), second);
 });
 
 const edgeExport = (id, revision) => ({
@@ -1089,6 +1091,34 @@ const edgeExport = (id, revision) => ({
     { refId: edgeModel.id, type: 'machine-learning-model', name: edgeModel.name, version: revision },
   ] }],
 });
+test('an ACS model pairs with the CycloneDX model whose link names the association entry', async (t) => {
+  const directory = await temporaryInventory(t);
+  const uuid = '3e671687-395b-41f5-a30f-a58921a69b79';
+  const model = (ref, version) => ({ type: 'machine-learning-model', 'bom-ref': ref, name: edgeModel.name, version,
+    purl: 'pkg:huggingface/' + edgeModel.name });
+  await saveFixture(directory, 'model.aibom.json', { bomFormat: 'CycloneDX', specVersion: '1.6',
+    serialNumber: 'urn:uuid:' + uuid, version: 1, components: [model('x', edgeModel.version), model('y', 'other-revision')] });
+  const cdx = edgeExport('ledger', edgeModel.version);
+  const [base] = cdx.inventories[0].components;
+  cdx.inventories[0].components = [
+    { ...base, externalReferences: [{ type: 'bom', url: 'urn:cdx:' + uuid + '/1#x' }] },
+    { ...base, version: 'other-revision', externalReferences: [{ type: 'bom', url: 'urn:cdx:' + uuid + '/1#y' }] },
+  ];
+  await saveFixture(directory, 'ledger.acs.json', edgeCapture('ledger', 'Ledger'));
+  await saveFixture(directory, 'ledger.cdx.json', cdx);
+  await saveFixture(directory, 'model-associations.json', { associations: [
+    { inventory: 'ledger.acs.json', modelId: edgeModel.id, aibom: 'model.aibom.json', aibomComponentRef: 'x' },
+  ] });
+  const origin = await httpViewer(t, { roots: [['inventory', directory]] });
+  const { page } = await monitoredPage(t);
+  await openLocal(page, origin);
+  await page.locator('#personal-focus-filter').selectOption('model');
+  const row = page.locator('#personal-evidence tr').filter({ hasText: 'Referenced model AIBOM' });
+  // The second CycloneDX model links entry y, which must not make the
+  // association's entry x ambiguous.
+  assert.equal(await row.locator('.association-evidence > strong').innerText(), 'Matching recorded identifier and revision');
+});
+
 
 async function openEdgePairs(t) {
   const directory = await temporaryInventory(t);

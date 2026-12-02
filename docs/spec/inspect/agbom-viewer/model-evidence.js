@@ -110,8 +110,12 @@ const agbomModelEvidence = (() => {
   // that wrote a literal "%" without encoding it.
   function resolveReference(entries, reference, document) {
     const link = typeof reference === 'string' ? parseBomLink(reference) : reference;
-    const whole = entries.filter(({entry}) => hasModelReference(entry, link?.reference ?? reference));
-    if (whole.length || !link || link.fragment === undefined || !sameBomReference(link.document, document)) return whole;
+    if (!link) return entries.filter(({entry}) => hasModelReference(entry, reference));
+    // A link with no fragment names a document, never a component.
+    if (link.fragment === undefined) return [];
+    const spellings = [...new Set([link.reference, link.document + '#' + link.fragment, link.document + '#' + link.rawFragment])];
+    const whole = entries.filter(({entry}) => spellings.some((spelling) => hasModelReference(entry, spelling)));
+    if (whole.length || !sameBomReference(link.document, document)) return whole;
     for (const fragment of [link.fragment, link.rawFragment]) {
       const named = entries.filter(({entry}) => hasModelReference(entry, fragment));
       if (named.length) return named;
@@ -193,6 +197,12 @@ const agbomModelEvidence = (() => {
     const links = componentLinks.filter((link) => sameBomReference(document, link.document));
     if (componentLinks.length && !links.length) {
       return { status: 'Mismatch', detail: 'The component BOM-Link points to a different document UUID or BOM revision.' };
+    }
+    const selectorLink = parseBomLink(selector);
+    if (selectorLink && !sameBomReference(selectorLink.document, document) &&
+        !entries.some(({entry}) => hasModelReference(entry, selector))) {
+      return { status: 'Mismatch', detail: 'The association component reference points to a different document UUID or BOM revision.',
+        disagreements: [associationFact('Association component reference', selector, 'aibomComponentRef')] };
     }
     const named = (reference) => resolveReference(entries, reference, document);
     const selected = selector ? named(selector) : entries;
@@ -288,7 +298,7 @@ const agbomModelEvidence = (() => {
   }
 
   return { aibomDocumentLink, aibomReferenceKey, draftInventoryIndices, inspectModelIdentity,
-    modelEntries, parseBomLink, sameBomReference };
+    modelEntries, parseBomLink, resolveReference, sameBomReference };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = agbomModelEvidence;
