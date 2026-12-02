@@ -289,6 +289,20 @@ test('a percent-encoded BOM-Link fragment identifies the same model component as
   const objectSelector = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json',
     aibomComponentRef: { fragment: bomRef, rawFragment: bomRef, reference: 'q', document } }, aibom });
   assert.equal(objectSelector.entry, undefined);
+  // A link with an empty fragment names a document, never a component.
+  const emptyLinked = { ...aibom, components: [{ ...entry, 'bom-ref': document + '#' }] };
+  assert.equal(inspectModelIdentity(model, { record: {}, aibom: emptyLinked, aibomFile: 'model.aibom.json' },
+    [{ ...parseBomLink(document + '#'), path: '$' }]).entry, undefined);
+  // A whole-link bom-ref written encoded matches a link written raw, and the reverse.
+  for (const [recorded, written] of [[encodeURIComponent(bomRef), bomRef], [bomRef, encodeURIComponent(bomRef)]]) {
+    const whole = { ...aibom, components: [{ ...entry, 'bom-ref': document + '#' + recorded }] };
+    assert.equal(inspectModelIdentity(model, { record: {}, aibom: whole, aibomFile: 'model.aibom.json' },
+      [{ ...parseBomLink(document + '#' + written), path: '$' }]).entry, whole.components[0]);
+  }
+  // A selector in another document keeps the component BOM-Link it disagrees with as evidence.
+  const strayed = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json',
+    aibomComponentRef: 'urn:cdx:11111111-1111-4111-8111-111111111111/1#x' }, aibom }, [{ ...encoded, path: '$.link' }]);
+  assert.deepEqual(strayed.disagreements.map(({source}) => source), ['association', 'cdx']);
   // A malformed escape is kept as written and matches nothing, without throwing.
   const malformed = parseBomLink(document + '#pkg%E0%A4%A');
   assert.equal(malformed.fragment, 'pkg%E0%A4%A');

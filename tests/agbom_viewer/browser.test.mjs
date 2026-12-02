@@ -1059,6 +1059,9 @@ test('standalone CycloneDX models that share an ID give no verdict on one associ
     [{ version: 'other-revision', externalReferences: link('11111111-1111-4111-8111-111111111111') },
       { version: 'aibom-revision', externalReferences: link('3e671687-395b-41f5-a30f-a58921a69b79') }],
     [{ version: 'first-revision' }, { version: 'second-revision' }],
+    // A component tagged as a model counts the same as one typed as a model.
+    [{ version: 'first-revision' },
+      { version: 'second-revision', type: 'library', properties: [{ name: 'acs:kind', value: 'model' }] }],
   ]) {
     const row = await openStandaloneAssociation(t, [
       { refId: edgeModel.id, type: 'machine-learning-model', name: 'OrgA/model', ...first },

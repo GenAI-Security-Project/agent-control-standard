@@ -113,16 +113,16 @@ const agbomModelEvidence = (() => {
 
   function sameWholeLink(value, link) {
     const other = parseBomLink(value);
-    return !!other && other.fragment !== undefined && sameBomReference(other.document, link.document) &&
-      (other.fragment === link.fragment || other.rawFragment === link.rawFragment);
+    return !!other?.fragment && sameBomReference(other.document, link.document) &&
+      [other.fragment, other.rawFragment].some((fragment) => fragment === link.fragment || fragment === link.rawFragment);
   }
 
   function resolveReference(entries, reference, document) {
     if (typeof reference !== 'string' && !isParsedLink(reference)) return [];
     const link = typeof reference === 'string' ? parseBomLink(reference) : reference;
     if (!link) return entries.filter(({entry}) => hasModelReference(entry, reference));
-    // A link with no fragment names a document, never a component.
-    if (link.fragment === undefined) return [];
+    // A link with no fragment, or an empty one, names a document, never a component.
+    if (!link.fragment) return [];
     const inDocument = sameBomReference(link.document, document);
     const named = entries.filter(({entry}) => modelReferences(entry).some((value) => sameWholeLink(value, link)) ||
       (inDocument && hasModelReference(entry, link.fragment)));
@@ -216,7 +216,7 @@ const agbomModelEvidence = (() => {
     if (selectorLink && !sameBomReference(selectorLink.document, document) && !named(selectorLink).length) {
       return { status: 'Mismatch', detail: document
         ? 'The association component reference points to a different document UUID or BOM revision.' : noDocument,
-        disagreements: [associationFact('Association component reference', selector, 'aibomComponentRef')] };
+        disagreements: [associationFact('Association component reference', selector, 'aibomComponentRef'), ...links.map(linkFact)] };
     }
     // A selector comes from a JSON file, so only a string can name an entry.
     const selected = !selector ? entries : typeof selector === 'string' ? named(selector) : [];
