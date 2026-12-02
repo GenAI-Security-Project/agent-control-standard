@@ -72,6 +72,8 @@ The Viewer orders ACS snapshots by the `generated_at` timestamp recorded in the 
 
 Open a model AIBOM through its linked AgBOM. Select the agent and capture, set **Focus area** to **Model**, then choose **Open AIBOM JSON** in **Referenced model AIBOM**. Keep the linked file under `inventory/` so the Viewer can resolve it.
 
+**Local data notices** lists the path of each recognized AIBOM that has no link from a local AgBOM.
+
 The Viewer detects model AIBOMs that include library or framework components from their contents. For model AIBOMs that also include data components, use an `.aibom.json` suffix. When a BOM-Link includes a component fragment, the viewer checks the document UUID and BOM revision, then looks up that exact component reference. When model entries share a reference and disagree, **Mismatch** shows the conflicting values and their sources.
 
 A BOM-Link resolves byte-identical copies across folders as one AIBOM document. If files claim the same document UUID and BOM revision with different bytes, **Conflicting AIBOM copies** lists the paths. **BOM revision** comes from the AIBOM document’s top-level `version`. **Recorded model revision** comes from the model component.

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, readdir } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import { aibomDocumentLink, lifecyclePhases, modelEntries } from './src/local-evidence.mjs';
+import { aibomDocumentLink, aibomReferenceKey, draftInventoryIndices, lifecyclePhases, modelEntries } from './src/local-evidence.mjs';
 
 const maxInventoryFiles = 100;
 const maxInventoryFileMiB = 1;
@@ -242,6 +242,7 @@ export async function discover(roots) {
     if (inventory.exportIssue) notices.push(acs.path + ' and ' + cdx.path + ' · ' + inventory.exportIssue);
     return inventory;
   });
+  const highestRankByExport = new Map();
   const remoteMatches = separated.map(({acs, inventory}) => {
     let rank = 0;
     let candidates = [];
@@ -253,14 +254,19 @@ export async function discover(roots) {
       rank = score;
       candidates.push(cdx);
     }
+    for (const cdx of candidates) {
+      highestRankByExport.set(cdx, Math.max(highestRankByExport.get(cdx) ?? 0, rank));
+    }
     return { inventory, candidates, rank };
   });
-  for (const {inventory, candidates, rank} of remoteMatches) {
+  for (const match of remoteMatches) {
+    const { inventory, rank } = match;
+    const candidates = match.candidates.filter((cdx) => highestRankByExport.get(cdx) === rank);
     if (!candidates.length) continue;
     const [cdx] = candidates;
-    const otherClaims = remoteMatches.filter((match) => match.inventory !== inventory && match.candidates.includes(cdx));
-    const exclusivelyClaimed = otherClaims.every((claim) => claim.rank < rank);
-    if (candidates.length === 1 && exclusivelyClaimed) {
+    const contested = remoteMatches.some((other) =>
+      other !== match && other.rank === rank && other.candidates.includes(cdx));
+    if (candidates.length === 1 && !contested) {
       inventory.cdxFile = cdx.path;
       inventory.cdxText = cdx.source;
       handledExports.add(cdx.path);
@@ -287,10 +293,11 @@ export async function discover(roots) {
         notices.push(index.path + ' · ' + location + ' has an unavailable inventory or missing model ID.');
         continue;
       }
-      const aibom = files.get(relativeFile(index, association.aibom));
+      const aibomPath = relativeFile(index, association.aibom);
+      const aibom = files.get(aibomPath);
       for (const inventory of associated) {
         inventory.associations.push({ record: association, file: index.path, location,
-          aibomFile: aibom?.path ?? relativeFile(index, association.aibom),
+          aibomFile: aibomPath,
           aibomSha256: aibom?.sha256,
           aibom: aibom?.kind === 'aibom' || aibom?.kind === 'cdx' ? aibom.value : undefined });
       }
@@ -298,23 +305,19 @@ export async function discover(roots) {
   }
   const events = byKind('event').map(({path, value}) => ({file: path, payload: value}));
   const phases = lifecyclePhases(new Map(acsFiles.map(({path, value}) => [path, value])), events.map(({payload}) => payload));
-  const series = [];
   for (const index of byKind('index')) {
-    if (!Array.isArray(index.value?.series)) notices.push(index.path + ' · Expected a series array.');
     for (const [i, entry] of list(index.value?.series).entries()) {
-      const location = '$.series[' + i + ']';
-      const captures = list(entry?.captures).map((capture) => ({
-        id: relativeFile(index, capture?.file), label: capture?.label, phase: capture?.phase,
-      }));
-      for (const [j, {id, label, phase}] of captures.entries()) {
+      for (const [j, capture] of list(entry?.captures).entries()) {
+        const id = relativeFile(index, capture?.file);
         const inventory = byPath.get(id);
         if (!inventory) continue;
-        if (Object.hasOwn(entry.captures[j], 'phase')) {
+        const { label, phase } = capture;
+        if (Object.hasOwn(capture, 'phase')) {
           if (phase === 'startup' || phase === 'runtime') {
             if (!phases.has(id)) phases.set(id, new Set());
             phases.get(id).add(phase);
           } else {
-            notices.push(index.path + ' · ' + location + '.captures[' + j + '].phase must be "startup" or "runtime".');
+            notices.push(index.path + ' · $.series[' + i + '].captures[' + j + '].phase must be "startup" or "runtime".');
           }
         }
         if (!inventory.label && typeof label === 'string' && label.trim()) {
@@ -322,12 +325,6 @@ export async function discover(roots) {
           inventory.labelFile = index.path;
         }
       }
-      if (typeof entry?.id !== 'string' || captures.length < 2 || captures.some(({id}) => !byPath.has(id)) ||
-          new Set(captures.map(({id}) => id)).size !== captures.length) {
-        notices.push(index.path + ' · ' + location + ' needs a series ID and at least two distinct available captures.');
-        continue;
-      }
-      series.push({ id: index.path + '#' + i, label: entry.label ?? entry.id, captures, file: index.path, location });
     }
   }
   for (const [id, evidence] of phases) {
@@ -336,15 +333,39 @@ export async function discover(roots) {
   }
   const aiboms = byKind('aibom').map(({path, source, value, sha256}) =>
     ({ file: path, cdxText: source, doc: value, sha256 }));
+  const captures = [...inventories, ...standalone];
+  const linkedAiboms = new Set();
+  for (const {acsFile, cdxFile, cdxText, inventoryIndex, associations} of captures) {
+    const acs = files.get(acsFile)?.value;
+    const cdx = cdxText ? files.get(cdxFile).value : undefined;
+    const indices = inventoryIndex === undefined ? draftInventoryIndices(cdx, acs?.agent?.agent_id) : [inventoryIndex];
+    const components = indices.flatMap((index) => list(cdx.inventories[index].components));
+    const acsComponents = list(acs?.components);
+    const modelIds = new Set(acsComponents.filter((component) => component?.type === 'model').map(({id}) => id));
+    for (const component of components) {
+      if (component?.type !== 'machine-learning-model' || typeof component.refId !== 'string') continue;
+      if (acsComponents.some((entry) => entry?.id === component.refId) && !modelIds.has(component.refId)) continue;
+      modelIds.add(component.refId);
+      for (const reference of list(component.externalReferences)) {
+        if (reference?.type === 'bom') linkedAiboms.add(aibomReferenceKey(cdxFile, reference.url));
+      }
+    }
+    for (const {record, aibomFile} of associations) {
+      if (modelIds.has(record.modelId)) linkedAiboms.add(aibomFile);
+    }
+  }
   const documents = new Map();
   for (const aibom of aiboms) {
     const link = aibomDocumentLink(aibom.doc)?.toLowerCase();
     if (link) documents.set(link, [...(documents.get(link) ?? []), aibom]);
+    if (!linkedAiboms.has(aibom.file) && !(link && linkedAiboms.has(link))) {
+      notices.push(aibom.file + ' · No local AgBOM links to this AIBOM.');
+    }
   }
   for (const [link, copies] of documents) {
     if (new Set(copies.map(({sha256}) => sha256)).size > 1) {
       notices.push('Conflicting AIBOM copies · ' + link + ' · ' + copies.map(({file}) => file).join(', '));
     }
   }
-  return { inventories: [...inventories, ...standalone], aiboms, notices, limitReached, series, events };
+  return { inventories: captures, aiboms, notices, limitReached, events };
 }

@@ -82,19 +82,12 @@ function exportAvailability(current) {
   return current.exportIssue ? `No paired CycloneDX export · ${current.exportIssue}` : 'No CycloneDX export supplied';
 }
 
-function draftInventories(cdx, agentId) {
-  const inventories = items(cdx?.inventories).map((_, index) => locate(cdx, ['inventories', index]));
-  const matches = inventories.filter(({ value }) => value?.subject?.refId === agentId);
-  if (matches.length) return matches;
-  if (inventories.length === 1 && inventories[0].value?.subject?.refId == null) return inventories;
-  return [];
-}
-
 function snapshot(label, files) {
   const acs = files.acsText == null ? null : parseJson(files.acsText);
   const cdx = files.cdxText == null ? null : parseJson(files.cdxText);
-  const inventories = files.inventoryIndex === undefined ? draftInventories(cdx, acs?.agent?.agent_id) :
-    [locate(cdx, ['inventories', files.inventoryIndex])];
+  const indices = files.inventoryIndex === undefined ? agbomModelEvidence.draftInventoryIndices(cdx, acs?.agent?.agent_id) :
+    [files.inventoryIndex];
+  const inventories = indices.map((index) => locate(cdx, ['inventories', index]));
   const subject = files.inventoryIndex === undefined ? undefined : inventories[0].value?.subject;
   return {
     ...files, label: nonemptyText(label) ?? fileLabel(files.acsFile ?? files.cdxFile), acs, cdx, inventories,
@@ -174,10 +167,14 @@ function agentOptions(select, groups, selected) {
   if (groups.has(selected)) select.value = selected;
 }
 
+function compatibleSessions(left, right) {
+  return left.sessionId === undefined || right.sessionId === undefined || left.sessionId === right.sessionId;
+}
+
 function comparisonSelection(current, candidates, baselineId, comparisonId) {
   const captures = candidates.filter((capture) => capture.id === current.id ||
     (current.agentId !== undefined && capture.agentId === current.agentId &&
-      (current.sessionId === undefined || capture.sessionId === current.sessionId)));
+      compatibleSessions(current, capture)));
   captures.sort(compareCaptureTimes);
   const index = captures.findIndex(({id}) => id === current.id);
   const baseline = captures.find(({id}) => id === baselineId) ?? captures[Math.max(0, index - 1)];
@@ -668,11 +665,11 @@ const modelQuestion = 'Which AIBOM file describes this model revision?';
 let localModelEvidence;
 
 function resolveAibom(current, attachments, reference, bomLink) {
-  const parent = current.cdxFile?.slice(0, current.cdxFile.lastIndexOf('/') + 1) ?? '';
+  const key = agbomModelEvidence.aibomReferenceKey(current.cdxFile, reference);
   const matches = attachments.filter(({file, doc}) => {
     if (!doc) return false;
-    if (bomLink) return agbomModelEvidence.sameBomReference(agbomModelEvidence.aibomDocumentLink(doc), bomLink.document);
-    return typeof reference === 'string' && file === parent + reference.replace(/^\.\//, '');
+    if (bomLink) return agbomModelEvidence.aibomDocumentLink(doc)?.toLowerCase() === key;
+    return file === key;
   });
   if (matches.length < 2) return {attachment: matches[0]};
   if (bomLink && matches[0].sha256 && matches.every(({sha256}) => sha256 === matches[0].sha256)) {

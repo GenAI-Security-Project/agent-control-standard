@@ -300,8 +300,10 @@ function snapshotComparison({current, candidates, ids, state, expanded, source, 
   function renderPair() {
     before = captures.find(({id}) => id === baselineSelect.value);
     after = captures.find(({id}) => id === comparisonSelect.value);
-    swap.disabled = before === after;
-    const diff = before === after ? undefined : compare(before, after);
+    const incompatible = !compatibleSessions(before, after);
+    swap.disabled = before === after || incompatible;
+    const diff = incompatible ? {message: 'Select captures with matching session IDs or a capture without a session ID.'} :
+      before === after ? undefined : compare(before, after);
     rows = diff?.rows;
     modes.hidden = !rows?.length;
     layout.replaceChildren();

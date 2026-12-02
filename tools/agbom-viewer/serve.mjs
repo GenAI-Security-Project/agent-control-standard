@@ -68,6 +68,7 @@ export async function createViewerServer({ mode = 'local', roots = inventoryRoot
   if (localMode) {
     const html = files.get('index.html').toString('utf8')
       .replace("font-src 'self' file:", "connect-src 'self'; font-src 'self' file:")
+      .replace('id="inspect-link" href="../"', 'id="inspect-link" href="https://owaspacs.org/docs/spec/inspect/"')
       .replace('<!-- LOCAL_SCRIPT -->', '<script type="module" src="./local.js"></script>')
       .replace('<!-- LOCAL_NAV -->', '<a href="#your-inventories" data-view="your-inventories">Local BOMs</a>')
       .replace('<!-- LOCAL_VIEWS -->', await readFile(join(root, 'src', 'local.html'), 'utf8'))

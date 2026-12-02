@@ -79,7 +79,7 @@ summary::marker { color: var(--accent); }
 .mark { display: grid; place-items: center; flex: 0 0 38px; height: 36px; border-radius: 7px; background: #1b4f72; font-weight: 800; }
 .brand { display: grid; line-height: 1.32; }
 .brand strong { font-size: 14px; letter-spacing: -0.01em; }
-.brand span { color: #a6afbd; font-size: 11px; }
+.brand a { color: #a6afbd; font-size: 11px; justify-self: start; }
 .theme { margin-left: auto; flex: none; min-height: 36px; display: flex; align-items: center; gap: 0.45rem; background: transparent; color: #f7f7f7; border: 1px solid #50555b; border-radius: 100px; padding: 0.25rem 0.8rem; cursor: pointer; font-size: 12px; }
 .theme:hover { background: #26282b; }
 .theme-symbol { font-size: 1.15rem; line-height: 1; }
@@ -248,7 +248,7 @@ footer { padding: 1.15rem 0 1.6rem; color: var(--muted); font-size: 12px; }
 @media (max-width: 550px) {
   .topbar-inner, .layout { padding-inline: 0.8rem; }
   .brand strong { font-size: 12px; }
-  .brand span { font-size: 10px; }
+  .brand a { font-size: 10px; }
   .theme { font-size: 11px; }
   .selection { grid-template-columns: minmax(0, 1fr); }
   .inventory-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }

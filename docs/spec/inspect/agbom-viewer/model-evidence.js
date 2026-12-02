@@ -42,6 +42,21 @@ const agbomModelEvidence = (() => {
     if (serial && Number.isInteger(bom.version) && bom.version > 0) return 'urn:cdx:' + serial[1] + '/' + bom.version;
   }
 
+  function aibomReferenceKey(cdxFile, reference) {
+    if (typeof reference !== 'string') return undefined;
+    const link = parseBomLink(reference);
+    if (link) return link.document.toLowerCase();
+    const parent = cdxFile?.slice(0, cdxFile.lastIndexOf('/') + 1) ?? '';
+    return parent + reference.replace(/^\.\//, '');
+  }
+
+  function draftInventoryIndices(cdx, agentId) {
+    const inventories = items(cdx?.inventories);
+    const matches = inventories.flatMap((inventory, index) => inventory?.subject?.refId === agentId ? [index] : []);
+    if (matches.length) return matches;
+    return inventories.length === 1 && inventories[0]?.subject?.refId == null ? [0] : [];
+  }
+
   function bomReferenceKey(value) {
     if (typeof value !== 'string') return value;
     return value.replace(bomLinkPattern, (_, prefix, uuid, revision, fragment) =>
@@ -248,7 +263,8 @@ const agbomModelEvidence = (() => {
     return { ...facts, status: 'Matching recorded identifier and revision' };
   }
 
-  return { aibomDocumentLink, inspectModelIdentity, modelEntries, parseBomLink, sameBomReference };
+  return { aibomDocumentLink, aibomReferenceKey, draftInventoryIndices, inspectModelIdentity,
+    modelEntries, parseBomLink, sameBomReference };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = agbomModelEvidence;

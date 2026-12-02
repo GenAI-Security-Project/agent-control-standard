@@ -68,7 +68,9 @@ test('public sample at the nested ACS path, with mobile keyboard review and exac
   await page.goto(origin + docsPath);
   assert.equal(await bodyText(page, '#sample-title'), 'Sample AgBOM');
   assert.equal(await bodyText(page, 'h1'), 'AgBOM Viewer');
-  assert.equal(await bodyText(page, '.brand'), 'OWASP ACS - AgBOM Viewer');
+  assert.equal(await bodyText(page, '.brand strong'), 'OWASP ACS - AgBOM Viewer');
+  assert.equal(await page.getByRole('link', { name: 'Back to Inspect' }).evaluate((link) => link.href),
+    origin + '/docs/spec/inspect/');
   assert.match(await bodyText(page, '#sample-json'), /"specVersion": "2\.0-dev"/);
   assert.equal(await page.getByRole('link', { name: 'Local BOMs', exact: true }).count(), 0);
   assert.equal(await page.locator('#your-inventories').count(), 0);
@@ -226,15 +228,16 @@ for (const mode of ['public', 'local']) {
     ]) {
       assert.equal(await link(label).getAttribute('href'), hash);
     }
-    const repo = 'https://github.com/GenAI-Security-Project/agent-control-standard/';
-    for (const [label, path] of [
-      ['Inspect Local BOMs', 'blob/integration/docs/spec/inspect/agbom_viewer_local.md'],
-      ['Museum BERT fixture', 'tree/integration/tests/agbom_viewer/fixtures/museum-collections-hf-bert/'],
-      ['Test the Viewer with the Museum BERT pack', 'blob/integration/docs/spec/inspect/agbom_viewer_museum.md'],
+    for (const [label, url] of [
+      ['Inspect Local BOMs', 'https://owaspacs.org/docs/spec/inspect/agbom_viewer_local/'],
+      ['Museum BERT fixture', 'https://github.com/GenAI-Security-Project/agent-control-standard/tree/integration/tests/agbom_viewer/fixtures/museum-collections-hf-bert/'],
+      ['Test the Viewer with the Museum BERT pack', 'https://owaspacs.org/docs/spec/inspect/agbom_viewer_museum/'],
     ]) {
-      assert.equal(await link(label).getAttribute('href'), repo + path);
+      assert.equal(await link(label).evaluate((anchor) => anchor.href), url);
     }
     if (mode === 'local') {
+      assert.equal(await page.getByRole('link', { name: 'Back to Inspect' }).evaluate((anchor) => anchor.href),
+        'https://owaspacs.org/docs/spec/inspect/');
       await link('Local BOMs').press('Enter');
       assert.equal(new URL(page.url()).hash, '#your-inventories');
       assert.equal(await page.locator(':focus').textContent(), 'Local BOMs');
@@ -707,6 +710,7 @@ test('component BOM-Links resolve the exact document and model without verifying
   };
   await saveFixture(directory, 'model-one.json', aibom);
   await saveFixture(directory, 'model-two.json', { ...aibom, version: 2 });
+  await saveFixture(directory, 'unlinked.aibom.json', { ...aibom, version: 4 });
   const cases = [
     ['exact-target', document + '1#Model-A', document + '1#Model-A'],
     ['without-association', document + '2#Model-A'],
@@ -731,6 +735,10 @@ test('component BOM-Links resolve the exact document and model without verifying
   const origin = await httpViewer(t, { roots: [['inventory', directory]] });
   const { page } = await monitoredPage(t);
   await openLocal(page, origin);
+  const notices = page.locator('#local-notices details');
+  await notices.locator('summary').click();
+  assert.deepEqual(await notices.locator('li').allTextContents(),
+    ['inventory/unlinked.aibom.json · No local AgBOM links to this AIBOM.']);
   const selector = page.locator('#your-inventories').getByLabel('ACS Capture', { exact: true });
   const row = page.locator('#personal-evidence tr').filter({ hasText: 'Referenced model AIBOM' });
   const action = row.getByRole('button', { name: 'Open AIBOM JSON' });
@@ -929,10 +937,13 @@ test('Local BOMs shows an empty state when the inventory has models and unsuppor
   const notices = page.locator('#local-notices details');
   assert.equal(await notices.evaluate(({open}) => open), true);
   assert.deepEqual((await notices.locator('li').allTextContents()).sort(), [
+    ...['dataset.aibom.json', 'framework.aibom.json', 'framework.json', 'legacy.aibom.json',
+      'library.aibom.json', 'library.json', 'model.aibom.json', 'model.json']
+      .map((file) => 'inventory/' + file + ' · No local AgBOM links to this AIBOM.'),
     'inventory/dataset.json · Unsupported standalone CycloneDX 1.6 document.',
     'inventory/legacy.json · Unsupported standalone CycloneDX 1.6 document.',
     'inventory/missing-id.acs.json · ACS capture needs a nonblank agent.agent_id.',
-  ]);
+  ].sort());
 });
 
 const edgeModel = { id: 'model', type: 'model', name: 'Example/Model', version: 'acs-revision' };
@@ -1284,12 +1295,15 @@ test('mixed capture-index labels and duplicate filenames stay selectable in Loca
       generated_at: '2026-11-20T12:0' + i + ':00Z'});
   }
   await saveFixture(directory, 'fallback.acs.json', edgeCapture('id-fallback', undefined));
-  await saveFixture(directory, 'capture-index.json', {series: [{id: 'review', label: 'Review',
-    captures: [{file: paths[0], label: 'Ready for review'}, {file: paths[2]}]}]});
+  await saveFixture(directory, 'capture-index.json', {series: [
+    {captures: [{file: paths[0], label: 'Ready for review'}]},
+    {captures: [{file: paths[2]}, {file: paths[2]}, {file: 'missing.acs.json'}]},
+  ]});
   const origin = await httpViewer(t, {roots: [['inventory', directory]]});
   const {page} = await monitoredPage(t);
   await openLocal(page, origin);
   await localAgent(page).selectOption('agent:capture-agent');
+  assert.equal(await page.locator('#local-notices').innerText(), '');
   assert.equal(await localAgent(page).locator('option:checked').textContent(), 'Example assistant');
   assert.equal(await localAgent(page).locator('option[value="agent:id-fallback"]').textContent(), 'id-fallback');
   const label = async (select, name) => (await select.locator('option:not([disabled])').filter({hasText: name}).textContent()).split(' · ')[0];
@@ -1393,8 +1407,7 @@ test('Agent and Capture scope comparisons in Sample AgBOM, Explore Use Cases and
   await select('#agbom-json', 'Agent').selectOption('agent:agent');
   const sampleCapture = select('#agbom-json', 'ACS Capture');
   await assertCaptureGroups(sampleCapture, [['Startup'], ['After tool discovery'], []]);
-  await sampleCapture.press('Home');
-  await sampleCapture.press('ArrowDown');
+  await sampleCapture.selectOption('ledger-after-discovery');
   assert.equal(await sampleCapture.inputValue(), 'ledger-after-discovery');
   await page.locator('#sample-comparison summary').first().click();
   assert.equal(await select('#sample-comparison', 'Baseline').inputValue(), 'ledger-startup');
@@ -1434,19 +1447,26 @@ test('Agent and Capture scope comparisons in Sample AgBOM, Explore Use Cases and
     assert.equal(await baseline.inputValue(), file(before));
     assert.equal(await comparison.inputValue(), file(after));
   };
-  await assertScope(['01-alpha-one', '04-alpha-one', '06-alpha-one'], '01-alpha-one', '04-alpha-one');
+  await assertScope(['01-alpha-one', '04-alpha-one', '05-alpha-unknown', '06-alpha-one'], '01-alpha-one', '04-alpha-one');
   await assertCaptureGroups(localCapture(page), [[], [], cases.filter(([, agent]) => agent === 'alpha').map(([name]) => name + '.acs.json')]);
   for (const selector of [baseline, comparison]) {
-    await assertCaptureGroups(selector, [[], [], ['01-alpha-one.acs.json', '04-alpha-one.acs.json', '06-alpha-one.acs.json']]);
+    await assertCaptureGroups(selector, [[], [], [
+      '01-alpha-one.acs.json', '04-alpha-one.acs.json', '05-alpha-unknown.acs.json', '06-alpha-one.acs.json',
+    ]]);
   }
   await localCapture(page).selectOption(file('06-alpha-one'));
-  await assertScope(['01-alpha-one', '04-alpha-one', '06-alpha-one'], '04-alpha-one', '06-alpha-one');
+  await assertScope(['01-alpha-one', '04-alpha-one', '05-alpha-unknown', '06-alpha-one'], '05-alpha-unknown', '06-alpha-one');
   await localCapture(page).selectOption(file('03-alpha-two'));
-  await assertScope(['03-alpha-two'], '03-alpha-two', '03-alpha-two');
-  assert.ok(await panel.getByText('A second ACS capture in this scope is required.').isVisible());
+  await assertScope(['03-alpha-two', '05-alpha-unknown'], '03-alpha-two', '05-alpha-unknown');
   await localCapture(page).selectOption(file('05-alpha-unknown'));
   await assertScope(['01-alpha-one', '03-alpha-two', '04-alpha-one', '05-alpha-unknown', '06-alpha-one'],
     '04-alpha-one', '05-alpha-unknown');
+  await panel.getByRole('button', {name: 'Swap snapshots'}).click();
+  assert.equal(await baseline.inputValue(), file('05-alpha-unknown'));
+  assert.equal(await comparison.inputValue(), file('04-alpha-one'));
+  await baseline.selectOption(file('03-alpha-two'));
+  assert.ok(await panel.getByText('Select captures with matching session IDs or a capture without a session ID.').isVisible());
+  assert.equal(await panel.getByRole('table', {name: 'Snapshot matrix'}).count(), 0);
   await localAgent(page).selectOption('agent:beta');
   await assertScope(['02-beta-one', '07-beta-one'], '02-beta-one', '07-beta-one');
   await localCapture(page).selectOption(file('07-beta-one'));

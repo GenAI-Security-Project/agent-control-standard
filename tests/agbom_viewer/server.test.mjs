@@ -162,6 +162,7 @@ test('detects supported AIBOM layouts and reports a CycloneDX 1.6 ACS export as 
   assert.deepEqual(notices, [
     'inventory/legacy.cdx.json · Unsupported standalone CycloneDX 1.6 document.',
     'inventory/mixed.cdx.json · Unsupported standalone CycloneDX 1.6 document.',
+    ...aiboms.map(({file}) => file + ' · No local AgBOM links to this AIBOM.'),
   ]);
 });
 
@@ -257,6 +258,13 @@ test('pairs split inventory folders with recorded evidence and reports competing
     'exports/wrong-session.cdx.json': exportFor('time', [property('generated_at', time), property('session_id', 'session-b')]),
     'captures/same-name.json': captureFor('name'),
     'exports/same-name.cdx.json': exportFor('name'),
+    'captures/claimed.acs.json': captureFor('ranked'),
+    'other-captures/stronger.acs.json': { ...captureFor('ranked'), agbom_hash: 'stronger-hash' },
+    'exports/claimed.cdx.json': exportFor('ranked', [property('agbom_hash', 'stronger-hash')]),
+    'captures/ranked-time.acs.json': { ...captureFor('ranked-time'), generated_at: time },
+    'other-captures/ranked-hash.acs.json': { ...captureFor('ranked-time'), agbom_hash: 'ranked-hash' },
+    'exports/stronger.cdx.json': exportFor('ranked-time', [property('agbom_hash', 'ranked-hash'), property('generated_at', time)]),
+    'exports/available.cdx.json': exportFor('ranked-time', [property('generated_at', time)]),
     'captures/competing.acs.json': captureFor('competing'),
     'other-captures/competing.agbom.json': captureFor('competing'),
     'exports/competing.cdx.json': exportFor('competing'),
@@ -267,9 +275,14 @@ test('pairs split inventory folders with recorded evidence and reports competing
   const result = await discover([['inventory', directory]]);
   const scoped = new Map(result.inventories.filter(({acsFile}) => acsFile).map((row) => [row.acsFile, row]));
   for (const [acs, cdx] of [
-    ['by-hash.acs.json', 'renamed.cdx.json'], ['by-time.agbom.json', 'timed.cdx.json'], ['same-name.json', 'same-name.cdx.json'],
+    ['captures/by-hash.acs.json', 'renamed.cdx.json'],
+    ['captures/by-time.agbom.json', 'timed.cdx.json'],
+    ['captures/same-name.json', 'same-name.cdx.json'],
+    ['other-captures/stronger.acs.json', 'claimed.cdx.json'],
+    ['other-captures/ranked-hash.acs.json', 'stronger.cdx.json'],
+    ['captures/ranked-time.acs.json', 'available.cdx.json'],
   ]) {
-    const match = scoped.get('inventory/captures/' + acs);
+    const match = scoped.get('inventory/' + acs);
     assert.equal(match.cdxFile, 'inventory/exports/' + cdx);
     assert.deepEqual(JSON.parse(match.cdxText), files['exports/' + cdx]);
   }
@@ -279,6 +292,10 @@ test('pairs split inventory folders with recorded evidence and reports competing
     assert.equal(match.cdxText, undefined);
     assert.ok(result.notices.some((message) => message.includes(path) && message.includes('exports/competing.cdx.json')));
   }
+  const lowerRanked = scoped.get('inventory/captures/claimed.acs.json');
+  assert.equal(lowerRanked.cdxFile, undefined);
+  assert.equal(lowerRanked.exportIssue, undefined);
+  assert.ok(!result.notices.some((message) => message.includes(lowerRanked.acsFile)));
   assert.equal(scoped.get('inventory/captures/identity-only.acs.json').cdxFile, undefined);
 });
 
@@ -319,7 +336,7 @@ test('discovers model-only and explicitly named model AIBOMs', async (t) => {
   const { aiboms, inventories, notices } = await discover([['inventory', directory]]);
   assert.deepEqual(aiboms.map(({ file }) => file), ['inventory/components.json', 'inventory/metadata.aibom.json', 'inventory/repeated.json']);
   assert.deepEqual(inventories.map(({ acsFile, acsText }) => [acsFile, JSON.parse(acsText)]), [['inventory/old.acs.json', memoryCapture]]);
-  assert.deepEqual(notices, []);
+  assert.deepEqual(notices, aiboms.map(({file}) => file + ' · No local AgBOM links to this AIBOM.'));
 });
 
 test('detects models with libraries or frameworks and preserves data and legacy filename handling', async (t) => {
