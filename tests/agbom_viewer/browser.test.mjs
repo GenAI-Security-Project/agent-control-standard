@@ -1025,8 +1025,9 @@ test('a standalone CycloneDX association compares and credits the CycloneDX mode
   assert.ok(!sources.some((source) => source.startsWith('ACS AgBOM source')), JSON.stringify(sources));
 });
 
-async function openStandaloneAssociation(t, components) {
+async function openStandaloneAssociation(t, components, extra = []) {
   const directory = await temporaryInventory(t);
+  for (const [name, doc] of extra) await saveFixture(directory, name, doc);
   const entry = { type: 'machine-learning-model', name: edgeModel.name, version: 'aibom-revision',
     purl: 'pkg:huggingface/' + edgeModel.name, 'bom-ref': 'shared-model' };
   await saveFixture(directory, 'model.aibom.json', { bomFormat: 'CycloneDX', specVersion: '1.6',
@@ -1078,6 +1079,9 @@ test('standalone CycloneDX models that share an ID give no verdict on one associ
       const other = models[1 - i].name;
       assert.ok(text.includes('Insufficient evidence · The association points to an ambiguous AgBOM model ID.'), text);
       assert.ok((other === models[i].name || !text.includes(other)) && !text.includes('ACS AgBOM source'), text);
+      // No link on an ambiguous row shows a verdict or a resolved component.
+      assert.ok(!text.includes('Matching recorded identifier and revision') && !text.includes('BOM-Link model component')
+        && !text.includes('undefined'), text);
     }
   }
 });
@@ -1093,6 +1097,21 @@ test('a standalone model tagged by acs:kind reads its own BOM-Link', async (t) =
     externalReferences: [{ type: 'bom', url: 'urn:cdx:3e671687-395b-41f5-a30f-a58921a69b79/1#other' }] }]);
   // Its link names an entry the association does not, so there is no match.
   assert.equal(await row.locator('.association-evidence > strong').innerText(), 'Mismatch');
+});
+
+test('an ambiguous row shows no verdict from a link to an AIBOM without an association', async (t) => {
+  const other = '22222222-2222-4222-8222-222222222222';
+  const entry = { type: 'machine-learning-model', name: edgeModel.name, version: 'cdx-revision',
+    purl: 'pkg:huggingface/' + edgeModel.name, 'bom-ref': 'shared-model' };
+  const row = await openStandaloneAssociation(t, [
+    { refId: edgeModel.id, type: 'machine-learning-model', name: edgeModel.name, version: 'cdx-revision',
+      externalReferences: [{ type: 'bom', url: 'urn:cdx:' + other + '/1#shared-model' }] },
+    { refId: edgeModel.id, type: 'machine-learning-model', name: edgeModel.name, version: 'cdx-revision' },
+  ], [['other.aibom.json', { bomFormat: 'CycloneDX', specVersion: '1.6', serialNumber: 'urn:uuid:' + other, version: 1,
+    components: [entry] }]]);
+  const text = await row.nth(0).innerText();
+  assert.ok(text.includes('ambiguous AgBOM model ID'), text);
+  assert.ok(!text.includes('Matching recorded identifier and revision') && !text.includes('undefined'), text);
 });
 
 test('an ACS model never borrows from a CycloneDX model whose links it does not read', async (t) => {

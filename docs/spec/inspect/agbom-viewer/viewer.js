@@ -792,12 +792,14 @@ function showLinkedModel(container, attachment, link, current, component, hit) {
   const model = pairedModel(component, hit);
   const outcome = agbomModelEvidence.inspectModelIdentity(model, {record, aibom, aibomFile}, [{...link, path: hit.path}]);
   // A row whose model ID is ambiguous gets no verdict from the association
-  // card, so it shows no resolved component either.
-  if (outcome.entry && outcome.status !== 'Mismatch' && !ambiguousModelId(current, component)) {
+  // card, so this link shows neither a resolved component nor a verdict.
+  if (ambiguousModelId(current, component)) return;
+  if (outcome.entry && outcome.status !== 'Mismatch') {
     container.append(element('p', '', 'BOM-Link model component · ', element('code', '', locate(aibom, outcome.path).path)));
   } else if (!attachment.association) {
     const facts = creditModelFacts(outcome.disagreements ?? [], component, hit);
-    container.append(element('strong', '', outcome.status), element('p', 'diagnostics', outcome.detail),
+    container.append(element('strong', '', outcome.status),
+      ...(outcome.detail ? [element('p', 'diagnostics', outcome.detail)] : []),
       ...identityEvidence(facts, {
         aibom: {label: 'AIBOM source', file: aibomFile},
         cdx: {label: 'CycloneDX AgBOM source', file: current.cdxFile},
