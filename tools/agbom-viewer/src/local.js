@@ -214,7 +214,12 @@ function modelAssociationCard(current, component, association, cdxRefs, copyConf
 localModelEvidence = (current, component, cdxRefs, copyConflict) => {
   const matches = items(current.associations).filter(({record}) => record.modelId === component.value.id);
   if (!matches.length) return [];
-  if (current.acsComponents.filter(({value}) => value.id === component.value.id).length > 1) {
+  // Two model entries with this ID, in the ACS AgBOM or as standalone
+  // CycloneDX rows, would each give its own verdict on one association.
+  const sameId = component.acsAbsent
+    ? current.cdxComponents.filter(({value}) => value.refId === component.value.id && value.type === 'machine-learning-model')
+    : current.acsComponents.filter(({value}) => value.id === component.value.id);
+  if (sameId.length > 1) {
     return [element('p', 'diagnostics', 'Insufficient evidence · The association points to an ambiguous AgBOM model ID.')];
   }
   return matches.map((association) => modelAssociationCard(current, component, association, cdxRefs, copyConflict));

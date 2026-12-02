@@ -1053,37 +1053,26 @@ test('a standalone CycloneDX association with no BOM-Link compares the CycloneDX
   assert.ok(!sources.some((source) => source.startsWith('ACS AgBOM source')), JSON.stringify(sources));
 });
 
-test('each standalone CycloneDX model row reads only its own model', async (t) => {
+test('standalone CycloneDX models that share an ID give no verdict on one association', async (t) => {
   const link = (uuid) => [{ type: 'bom', url: 'urn:cdx:' + uuid + '/1#shared-model' }];
-  const row = await openStandaloneAssociation(t, [
-    { refId: edgeModel.id, type: 'machine-learning-model', name: 'OrgA/model', version: 'other-revision',
-      externalReferences: link('11111111-1111-4111-8111-111111111111') },
-    { refId: edgeModel.id, type: 'machine-learning-model', name: 'OrgB/model', version: 'linked-revision',
-      externalReferences: link('3e671687-395b-41f5-a30f-a58921a69b79') },
-  ]);
-  // Both models carry this ID, so each gets a row, and neither row borrows
-  // the other model's name, revision or path.
-  const first = await row.nth(0).locator('.association-evidence').innerText();
-  assert.ok(!first.includes('linked-revision') && !first.includes('OrgB/model'), first);
-  const second = await row.nth(1).locator('.association-evidence .identity-source dd code').allTextContents();
-  assert.ok(second.includes('linked-revision'), JSON.stringify(second));
-  assert.ok(second.every((value) => !value.includes('inventories[0].components[0]') && value !== 'OrgA/model'), JSON.stringify(second));
-  const sources = await row.locator('.association-evidence .evidence-source').allTextContents();
-  assert.ok(!sources.some((source) => source.startsWith('ACS AgBOM source')), JSON.stringify(sources));
-});
-
-test('standalone CycloneDX models with one ID and no BOM-Link never name an ACS source', async (t) => {
-  const row = await openStandaloneAssociation(t, [
-    { refId: edgeModel.id, type: 'machine-learning-model', name: 'OrgA/model', version: 'first-revision' },
-    { refId: edgeModel.id, type: 'machine-learning-model', name: 'OrgB/model', version: 'second-revision' },
-  ]);
-  const sources = await row.locator('.association-evidence .evidence-source').allTextContents();
-  assert.ok(sources.length, 'expected identity evidence');
-  assert.ok(!sources.some((source) => source.startsWith('ACS AgBOM source')), JSON.stringify(sources));
-  const first = await row.nth(0).locator('.association-evidence').innerText();
-  assert.ok(!first.includes('second-revision') && !first.includes('OrgB/model'), first);
-  const second = await row.nth(1).locator('.association-evidence').innerText();
-  assert.ok(!second.includes('first-revision') && !second.includes('OrgA/model'), second);
+  for (const [first, second] of [
+    [{ version: 'other-revision', externalReferences: link('11111111-1111-4111-8111-111111111111') },
+      { version: 'aibom-revision', externalReferences: link('3e671687-395b-41f5-a30f-a58921a69b79') }],
+    [{ version: 'first-revision' }, { version: 'second-revision' }],
+  ]) {
+    const row = await openStandaloneAssociation(t, [
+      { refId: edgeModel.id, type: 'machine-learning-model', name: 'OrgA/model', ...first },
+      { refId: edgeModel.id, type: 'machine-learning-model', name: 'OrgB/model', ...second },
+    ]);
+    // Each model gets a row, and neither row may give its own verdict on the
+    // one association, or borrow the other model's values.
+    assert.equal(await row.count(), 2);
+    for (const [i, other] of [[0, 'OrgB/model'], [1, 'OrgA/model']]) {
+      const text = await row.nth(i).innerText();
+      assert.ok(text.includes('Insufficient evidence · The association points to an ambiguous AgBOM model ID.'), text);
+      assert.ok(!text.includes(other) && !text.includes('ACS AgBOM source'), text);
+    }
+  }
 });
 
 const edgeExport = (id, revision) => ({

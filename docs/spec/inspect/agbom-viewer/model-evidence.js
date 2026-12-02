@@ -103,24 +103,25 @@ const agbomModelEvidence = (() => {
 
   // The one place a reference becomes model entries, so a component BOM-Link
   // and an association selector are judged by the entry they name, never by
-  // how each spells it. An entry whose bom-ref is the whole BOM-Link matches
-  // first. Otherwise the fragment names an entry, and only in this AIBOM's
-  // document: the decoded fragment first, as BOM-Link requires encoding, and
-  // the raw one only when the decoded form names nothing, for a producer
-  // that wrote a literal "%" without encoding it.
+  // how each spells it. A BOM-Link names every entry whose bom-ref is the
+  // whole link in either encoding, and, in this AIBOM's document, every entry
+  // its decoded fragment names. All of them count, so two entries a link
+  // could mean surface as ambiguous. The raw fragment counts only when
+  // nothing else matched, for a producer that wrote a literal "%" unencoded.
+  const isParsedLink = (value) => typeof value?.reference === 'string' && typeof value?.document === 'string';
+
   function resolveReference(entries, reference, document) {
+    if (typeof reference !== 'string' && !isParsedLink(reference)) return [];
     const link = typeof reference === 'string' ? parseBomLink(reference) : reference;
     if (!link) return entries.filter(({entry}) => hasModelReference(entry, reference));
     // A link with no fragment names a document, never a component.
     if (link.fragment === undefined) return [];
     const spellings = [...new Set([link.reference, link.document + '#' + link.fragment, link.document + '#' + link.rawFragment])];
-    const whole = entries.filter(({entry}) => spellings.some((spelling) => hasModelReference(entry, spelling)));
-    if (whole.length || !sameBomReference(link.document, document)) return whole;
-    for (const fragment of [link.fragment, link.rawFragment]) {
-      const named = entries.filter(({entry}) => hasModelReference(entry, fragment));
-      if (named.length) return named;
-    }
-    return [];
+    const inDocument = sameBomReference(link.document, document);
+    const named = entries.filter(({entry}) => spellings.some((spelling) => hasModelReference(entry, spelling)) ||
+      (inDocument && hasModelReference(entry, link.fragment)));
+    if (named.length || !inDocument) return named;
+    return entries.filter(({entry}) => hasModelReference(entry, link.rawFragment));
   }
 
   function shareModelReference(left, right) {
@@ -194,18 +195,24 @@ const agbomModelEvidence = (() => {
     const selector = record.aibomComponentRef;
     const entries = modelEntries(aibom);
     const document = aibomDocumentLink(aibom);
-    const links = componentLinks.filter((link) => sameBomReference(document, link.document));
+    const named = (reference) => resolveReference(entries, reference, document);
+    // A link outside this AIBOM's document counts only when an entry records
+    // that exact link as its bom-ref, for a component link and a selector alike.
+    const outside = (link) => link && !sameBomReference(document, link.document) && !named(link).length;
+    const links = componentLinks.filter((link) => !outside(link));
     if (componentLinks.length && !links.length) {
-      return { status: 'Mismatch', detail: 'The component BOM-Link points to a different document UUID or BOM revision.' };
+      return { status: 'Mismatch', detail: document
+        ? 'The component BOM-Link points to a different document UUID or BOM revision.'
+        : 'The AIBOM records no serial number and version, so a component BOM-Link cannot name it.' };
     }
-    const selectorLink = parseBomLink(selector);
-    if (selectorLink && !sameBomReference(selectorLink.document, document) &&
-        !entries.some(({entry}) => hasModelReference(entry, selector))) {
-      return { status: 'Mismatch', detail: 'The association component reference points to a different document UUID or BOM revision.',
+    if (outside(parseBomLink(selector))) {
+      return { status: 'Mismatch', detail: document
+        ? 'The association component reference points to a different document UUID or BOM revision.'
+        : 'The AIBOM records no serial number and version, so the association component reference cannot name it.',
         disagreements: [associationFact('Association component reference', selector, 'aibomComponentRef')] };
     }
-    const named = (reference) => resolveReference(entries, reference, document);
-    const selected = selector ? named(selector) : entries;
+    // A selector comes from a JSON file, so only a string can name an entry.
+    const selected = !selector ? entries : typeof selector === 'string' ? named(selector) : [];
     const linked = new Set(links.flatMap(named));
     const matches = links.length ? entries.filter((candidate) => linked.has(candidate)) : selected;
     const conflicts = new Set();

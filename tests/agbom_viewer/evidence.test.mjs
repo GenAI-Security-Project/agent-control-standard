@@ -266,6 +266,22 @@ test('a percent-encoded BOM-Link fragment identifies the same model component as
     aibomComponentRef: 'urn:cdx:11111111-1111-4111-8111-111111111111/1#' + encodeURIComponent(bomRef) }, aibom },
     [{ ...encoded, path: '$' }]);
   assert.equal(elsewhere.detail, 'The association component reference points to a different document UUID or BOM revision.');
+  // A link that could mean a whole-link entry or a fragment entry is ambiguous.
+  const twoMeanings = { ...aibom, components: [{ ...entry, 'bom-ref': document + '#foo' }, { ...entry, 'bom-ref': 'foo', version: 'zzz' }] };
+  assert.equal(inspectModelIdentity(model, { record: {}, aibom: twoMeanings, aibomFile: 'model.aibom.json' },
+    [{ ...parseBomLink(document + '#foo'), path: '$' }]).status, 'Insufficient evidence');
+  // A whole link to another document names its entry in either encoding, as a selector or a component link.
+  const other = 'urn:cdx:11111111-1111-4111-8111-111111111111/1';
+  const foreign = { ...aibom, components: [{ ...entry, 'bom-ref': other + '#a b' }] };
+  const viaSelector = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json', aibomComponentRef: other + '#a%20b' }, aibom: foreign });
+  assert.equal(viaSelector.entry, foreign.components[0]);
+  const viaLink = inspectModelIdentity(model, { record: {}, aibom: foreign, aibomFile: 'model.aibom.json' },
+    [{ ...parseBomLink(other + '#a%20b'), path: '$' }]);
+  assert.equal(viaLink.entry, foreign.components[0]);
+  // A selector that is not a string names nothing.
+  const objectSelector = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json',
+    aibomComponentRef: { fragment: bomRef, rawFragment: bomRef, reference: 'q', document } }, aibom });
+  assert.equal(objectSelector.entry, undefined);
   // A malformed escape is kept as written and matches nothing, without throwing.
   const malformed = parseBomLink(document + '#pkg%E0%A4%A');
   assert.equal(malformed.fragment, 'pkg%E0%A4%A');
