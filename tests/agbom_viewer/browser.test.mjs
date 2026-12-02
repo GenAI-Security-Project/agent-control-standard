@@ -1083,6 +1083,14 @@ const edgeExport = (id, revision) => ({
     { refId: edgeModel.id, type: 'machine-learning-model', name: edgeModel.name, version: revision },
   ] }],
 });
+test('a standalone CycloneDX model listed twice still gets a verdict', async (t) => {
+  const twin = { refId: edgeModel.id, type: 'machine-learning-model', name: edgeModel.name, version: 'cdx-revision' };
+  const row = await openStandaloneAssociation(t, [twin, { ...twin }]);
+  for (const i of [0, 1]) {
+    assert.equal(await row.nth(i).locator('.association-evidence > strong').innerText(), 'Mismatch');
+  }
+});
+
 test('an ACS model pairs with the CycloneDX model whose link names the association entry', async (t) => {
   const directory = await temporaryInventory(t);
   const uuid = '3e671687-395b-41f5-a30f-a58921a69b79';

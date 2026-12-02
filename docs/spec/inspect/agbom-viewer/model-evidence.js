@@ -111,10 +111,12 @@ const agbomModelEvidence = (() => {
   // literal "%" unencoded.
   const isParsedLink = (value) => typeof value?.reference === 'string' && typeof value?.document === 'string';
 
-  function sameWholeLink(value, link) {
+  // Two whole links are the same when their decoded fragments are equal, or,
+  // as the last resort below, when their raw fragments are.
+  function sameWholeLink(value, link, raw = false) {
     const other = parseBomLink(value);
     return !!other?.fragment && sameBomReference(other.document, link.document) &&
-      [other.fragment, other.rawFragment].some((fragment) => fragment === link.fragment || fragment === link.rawFragment);
+      (raw ? other.rawFragment === link.rawFragment : other.fragment === link.fragment);
   }
 
   function resolveReference(entries, reference, document) {
@@ -126,8 +128,9 @@ const agbomModelEvidence = (() => {
     const inDocument = sameBomReference(link.document, document);
     const named = entries.filter(({entry}) => modelReferences(entry).some((value) => sameWholeLink(value, link)) ||
       (inDocument && hasModelReference(entry, link.fragment)));
-    if (named.length || !inDocument) return named;
-    return entries.filter(({entry}) => hasModelReference(entry, link.rawFragment));
+    if (named.length) return named;
+    return entries.filter(({entry}) => modelReferences(entry).some((value) => sameWholeLink(value, link, true)) ||
+      (inDocument && hasModelReference(entry, link.rawFragment)));
   }
 
 

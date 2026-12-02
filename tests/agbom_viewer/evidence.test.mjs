@@ -303,6 +303,10 @@ test('a percent-encoded BOM-Link fragment identifies the same model component as
   const strayed = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json',
     aibomComponentRef: 'urn:cdx:11111111-1111-4111-8111-111111111111/1#x' }, aibom }, [{ ...encoded, path: '$.link' }]);
   assert.deepEqual(strayed.disagreements.map(({source}) => source), ['association', 'cdx']);
+  // Whole links one decoding level apart name different entries.
+  const doubly = { ...aibom, components: [{ ...entry, 'bom-ref': document + '#a%252F' }] };
+  assert.equal(inspectModelIdentity(model, { record: {}, aibom: doubly, aibomFile: 'model.aibom.json' },
+    [{ ...parseBomLink(document + '#a%2F'), path: '$' }]).entry, undefined);
   // A malformed escape is kept as written and matches nothing, without throwing.
   const malformed = parseBomLink(document + '#pkg%E0%A4%A');
   assert.equal(malformed.fragment, 'pkg%E0%A4%A');
