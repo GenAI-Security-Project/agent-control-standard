@@ -270,14 +270,21 @@ test('a percent-encoded BOM-Link fragment identifies the same model component as
   const twoMeanings = { ...aibom, components: [{ ...entry, 'bom-ref': document + '#foo' }, { ...entry, 'bom-ref': 'foo', version: 'zzz' }] };
   assert.equal(inspectModelIdentity(model, { record: {}, aibom: twoMeanings, aibomFile: 'model.aibom.json' },
     [{ ...parseBomLink(document + '#foo'), path: '$' }]).status, 'Insufficient evidence');
-  // A whole link to another document names its entry in either encoding, as a selector or a component link.
+  // A selector naming a whole link to another document finds an entry that records it, in either encoding.
   const other = 'urn:cdx:11111111-1111-4111-8111-111111111111/1';
-  const foreign = { ...aibom, components: [{ ...entry, 'bom-ref': other + '#a b' }] };
-  const viaSelector = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json', aibomComponentRef: other + '#a%20b' }, aibom: foreign });
-  assert.equal(viaSelector.entry, foreign.components[0]);
-  const viaLink = inspectModelIdentity(model, { record: {}, aibom: foreign, aibomFile: 'model.aibom.json' },
-    [{ ...parseBomLink(other + '#a%20b'), path: '$' }]);
-  assert.equal(viaLink.entry, foreign.components[0]);
+  for (const [recorded, written] of [['a b', 'a%20b'], ['a%20b', 'a b']]) {
+    const foreign = { ...aibom, components: [{ ...entry, 'bom-ref': other + '#' + recorded }] };
+    const viaSelector = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json', aibomComponentRef: other + '#' + written }, aibom: foreign });
+    assert.equal(viaSelector.entry, foreign.components[0], recorded + ' / ' + written);
+    // A component link counts only in this AIBOM's document.
+    const viaLink = inspectModelIdentity(model, { record: {}, aibom: foreign, aibomFile: 'model.aibom.json' },
+      [{ ...parseBomLink(other + '#' + written), path: '$' }]);
+    assert.equal(viaLink.detail, 'The component BOM-Link points to a different document UUID or BOM revision.');
+  }
+  // An AIBOM whose document cannot be named says why.
+  const unversioned = { ...aibom, version: undefined };
+  assert.match(inspectModelIdentity(model, { record: {}, aibom: unversioned, aibomFile: 'model.aibom.json' },
+    [{ ...encoded, path: '$' }]).detail, /no urn:uuid serial number with a positive integer version/);
   // A selector that is not a string names nothing.
   const objectSelector = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json',
     aibomComponentRef: { fragment: bomRef, rawFragment: bomRef, reference: 'q', document } }, aibom });

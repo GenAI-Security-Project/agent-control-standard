@@ -104,11 +104,18 @@ const agbomModelEvidence = (() => {
   // The one place a reference becomes model entries, so a component BOM-Link
   // and an association selector are judged by the entry they name, never by
   // how each spells it. A BOM-Link names every entry whose bom-ref is the
-  // whole link in either encoding, and, in this AIBOM's document, every entry
-  // its decoded fragment names. All of them count, so two entries a link
-  // could mean surface as ambiguous. The raw fragment counts only when
-  // nothing else matched, for a producer that wrote a literal "%" unencoded.
+  // same whole link, compared decoded on both sides, and, in this AIBOM's
+  // document, every entry its decoded fragment names. All of them count, so
+  // two entries a link could mean surface as ambiguous. The raw fragment
+  // counts only when nothing else matched, for a producer that wrote a
+  // literal "%" unencoded.
   const isParsedLink = (value) => typeof value?.reference === 'string' && typeof value?.document === 'string';
+
+  function sameWholeLink(value, link) {
+    const other = parseBomLink(value);
+    return !!other && other.fragment !== undefined && sameBomReference(other.document, link.document) &&
+      (other.fragment === link.fragment || other.rawFragment === link.rawFragment);
+  }
 
   function resolveReference(entries, reference, document) {
     if (typeof reference !== 'string' && !isParsedLink(reference)) return [];
@@ -116,13 +123,13 @@ const agbomModelEvidence = (() => {
     if (!link) return entries.filter(({entry}) => hasModelReference(entry, reference));
     // A link with no fragment names a document, never a component.
     if (link.fragment === undefined) return [];
-    const spellings = [...new Set([link.reference, link.document + '#' + link.fragment, link.document + '#' + link.rawFragment])];
     const inDocument = sameBomReference(link.document, document);
-    const named = entries.filter(({entry}) => spellings.some((spelling) => hasModelReference(entry, spelling)) ||
+    const named = entries.filter(({entry}) => modelReferences(entry).some((value) => sameWholeLink(value, link)) ||
       (inDocument && hasModelReference(entry, link.fragment)));
     if (named.length || !inDocument) return named;
     return entries.filter(({entry}) => hasModelReference(entry, link.rawFragment));
   }
+
 
   function shareModelReference(left, right) {
     return modelReferences(left).some((reference) => hasModelReference(right, reference));
@@ -196,19 +203,19 @@ const agbomModelEvidence = (() => {
     const entries = modelEntries(aibom);
     const document = aibomDocumentLink(aibom);
     const named = (reference) => resolveReference(entries, reference, document);
-    // A link outside this AIBOM's document counts only when an entry records
-    // that exact link as its bom-ref, for a component link and a selector alike.
-    const outside = (link) => link && !sameBomReference(document, link.document) && !named(link).length;
-    const links = componentLinks.filter((link) => !outside(link));
+    const noDocument = 'The AIBOM has no urn:uuid serial number with a positive integer version, so a BOM-Link cannot name its document.';
+    // A component BOM-Link counts only in this AIBOM's document.
+    const links = componentLinks.filter((link) => sameBomReference(document, link.document));
     if (componentLinks.length && !links.length) {
       return { status: 'Mismatch', detail: document
-        ? 'The component BOM-Link points to a different document UUID or BOM revision.'
-        : 'The AIBOM records no serial number and version, so a component BOM-Link cannot name it.' };
+        ? 'The component BOM-Link points to a different document UUID or BOM revision.' : noDocument };
     }
-    if (outside(parseBomLink(selector))) {
+    // A selector written as a BOM-Link to another document still counts when
+    // an entry records that whole link as its bom-ref.
+    const selectorLink = typeof selector === 'string' ? parseBomLink(selector) : undefined;
+    if (selectorLink && !sameBomReference(selectorLink.document, document) && !named(selectorLink).length) {
       return { status: 'Mismatch', detail: document
-        ? 'The association component reference points to a different document UUID or BOM revision.'
-        : 'The AIBOM records no serial number and version, so the association component reference cannot name it.',
+        ? 'The association component reference points to a different document UUID or BOM revision.' : noDocument,
         disagreements: [associationFact('Association component reference', selector, 'aibomComponentRef')] };
     }
     // A selector comes from a JSON file, so only a string can name an entry.

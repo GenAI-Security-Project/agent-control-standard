@@ -151,10 +151,12 @@ function modelAssociationCard(current, component, association, cdxRefs, copyConf
   const entries = aibom ? modelEntries(aibom) : [];
   const aibomDocument = aibom ? aibomDocumentLink(aibom) : undefined;
   const resolve = (reference) => resolveReference(entries, reference, aibomDocument);
-  const selected = record.aibomComponentRef ? resolve(record.aibomComponentRef) : [];
+  const selected = typeof record.aibomComponentRef === 'string' && record.aibomComponentRef
+    ? resolve(record.aibomComponentRef) : [];
   const refLinks = cdxRefs.map((ref) => ({ref, link: parseBomLink(ref.value)}));
-  const sameEntry = refLinks.filter(({link}) => link && resolve(link).some((entry) => selected.includes(entry)));
+  // Only a link into this AIBOM's document can pair, the same rule the verdict applies.
   const sameDocument = refLinks.filter(({link}) => aibomDocument && link && sameBomReference(link.document, aibomDocument));
+  const sameEntry = sameDocument.filter(({link}) => resolve(link).some((entry) => selected.includes(entry)));
   const models = current.cdxComponents.filter(({value}) =>
     value.refId === component.value.id && value.type === 'machine-learning-model')
     .map(({value, path}) => ({cdxModel: value, modelPath: path}));
