@@ -90,7 +90,7 @@ export type JsonRpcResponse = JsonRpcSuccessResponse | JsonRpcErrorResponse;
 export class GuardianResponseMismatchError extends Error {
   constructor(requestId: string | number, responseId: string | number | null) {
     super(
-      `GuardianClient.post: response id ${JSON.stringify(responseId)} does not correlate with request id ${JSON.stringify(requestId)}`,
+      `GuardianClient.post: response id ${printable(responseId)} does not correlate with request id ${printable(requestId)}`,
     );
     this.name = "GuardianResponseMismatchError";
   }
@@ -105,7 +105,7 @@ export class GuardianResponseMismatchError extends Error {
 export class GuardianResultCorrelationError extends Error {
   constructor(requestId: unknown, resultRequestId: unknown) {
     super(
-      `GuardianClient.post: result.request_id ${JSON.stringify(resultRequestId)} does not correlate with the request's request_id ${JSON.stringify(requestId)}`,
+      `GuardianClient.post: result.request_id ${printable(resultRequestId)} does not correlate with the request's request_id ${printable(requestId)}`,
     );
     this.name = "GuardianResultCorrelationError";
   }
@@ -126,7 +126,14 @@ export class GuardianSignatureError extends Error {
  * refusal whose message threw while being printed would stop being a refusal.
  */
 export function printable(value: unknown): string {
-  return typeof value === "string" ? value : String(JSON.stringify(value));
+  if (typeof value === "string") return value;
+  // JSON.stringify throws on a value nested deeper than the engine's stack,
+  // and a peer controls that depth.
+  try {
+    return String(JSON.stringify(value));
+  } catch {
+    return "<unprintable value>";
+  }
 }
 
 /** Thrown for a signed `-32603`: the Guardian answered, verifiably, that it
@@ -271,10 +278,10 @@ export function createGuardianClient(url: string, clientOptions: GuardianClientO
         throw new GuardianSignatureError("request metadata carries no string session_id");
       }
       // The reply is peer input, so checking its signature can throw (a
-      // field whose toString is not a function, a result nested too deep to
-      // canonicalise, a body of JSON null). A throw here used to be filed as
-      // a transport failure, so the posture answered and, under proceed, the
-      // step ran. A reply that cannot be verified is a bad signature.
+      // result nested too deep to canonicalise, a body of JSON null). A throw
+      // here used to be filed as a transport failure, so the posture answered
+      // and, under proceed, the step ran. A reply that cannot be verified is a
+      // bad signature.
       let verified: ReturnType<typeof verifyResponseSignature>;
       try {
         verified = verifyResponseSignature(

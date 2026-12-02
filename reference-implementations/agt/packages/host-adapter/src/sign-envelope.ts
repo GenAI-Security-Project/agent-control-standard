@@ -108,10 +108,10 @@ export function verifyResponseSignature(
   }
   const fields = signature as Record<string, unknown>;
   if (fields.algorithm !== "HMAC-SHA256") {
-    // fields.algorithm is peer input: String() throws on an object whose
-    // toString is not a function, so name only its type when it is not a string.
-    const named = typeof fields.algorithm === "string" ? fields.algorithm : `<${typeof fields.algorithm}>`;
-    return { valid: false, reason: `unsupported response signature algorithm: ${named}` };
+    // fields.algorithm is unauthenticated peer input. String() can throw on
+    // it, and its text would reach the audit entry and the agent's deny
+    // reason, so the reason names only its type.
+    return { valid: false, reason: `unsupported response signature algorithm (${typeof fields.algorithm})` };
   }
   if (fields.key_id !== key.keyId) {
     return { valid: false, reason: "response signature key_id does not name this host's key" };

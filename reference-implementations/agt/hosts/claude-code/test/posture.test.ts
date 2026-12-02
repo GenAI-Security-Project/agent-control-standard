@@ -1452,9 +1452,7 @@ describe("acs-hook — a reply that fails verification blocks the step under pro
     }
   });
 
-  it("blocks a step reply whose signature check throws", async () => {
-    // String() throws on {toString: 0}. The check must report a bad
-    // signature, not a transport failure the posture would answer.
+  it("blocks a step reply whose signature algorithm is not a string", async () => {
     const { decision, audit } = await viaProxy((request, reply) => {
       if (!isHello(request)) reply.result.signature = { algorithm: { toString: 0 } };
       return reply;
@@ -1463,7 +1461,7 @@ describe("acs-hook — a reply that fails verification blocks the step under pro
     expect(audit).toMatchObject({ posture: "proceed", outcome: "blocked", failure: { kind: "signature_invalid" } });
   });
 
-  it("blocks a stalled step after a hello whose signature check throws", async () => {
+  it("blocks a stalled step after a hello whose signature algorithm is not a string", async () => {
     const { decision } = await viaProxy((request, reply) => {
       if (isHello(request)) {
         reply.result.signature = { algorithm: { toString: 0 } };
@@ -1472,6 +1470,44 @@ describe("acs-hook — a reply that fails verification blocks the step under pro
       return new Response("bad gateway", { status: 502 });
     });
     expect(decision).toBe("deny");
+  });
+
+  // Replies that make the signature check itself throw. Each must block as a
+  // bad signature, not follow the posture as a transport failure.
+  const deep = (depth: number) => "[".repeat(depth) + "]".repeat(depth);
+  const raw = (body: string) => new Response(body, { headers: { "content-type": "application/json" } });
+
+  it("blocks a step reply whose body is JSON null", async () => {
+    const { decision, audit } = await viaProxy((request, reply) => (isHello(request) ? reply : raw("null")));
+    expect(decision).toBe("deny");
+    expect(audit).toMatchObject({ outcome: "blocked", failure: { kind: "signature_invalid" } });
+  });
+
+  it("blocks a stalled step after a hello whose body is JSON null", async () => {
+    const { decision } = await viaProxy((request) => (isHello(request) ? raw("null") : new Response("bad gateway", { status: 502 })));
+    expect(decision).toBe("deny");
+  });
+
+  it("blocks a step reply nested too deep to canonicalise", async () => {
+    const { decision, audit } = await viaProxy((request, reply) => {
+      if (isHello(request)) return reply;
+      const signature = JSON.stringify({ ...reply.result.signature, algorithm: "HMAC-SHA256", key_id: "test-key" });
+      return raw(`{"jsonrpc":"2.0","id":${JSON.stringify(request.id)},"result":{"x":${deep(100000)},"signature":${signature}}}`);
+    });
+    expect(decision).toBe("deny");
+    expect(audit).toMatchObject({ outcome: "blocked", failure: { kind: "signature_invalid" } });
+  });
+
+  it("blocks an unsigned error whose message or id is nested too deep to print", async () => {
+    for (const field of ["message", "id"]) {
+      const { decision } = await viaProxy((request, reply) => {
+        if (isHello(request)) return reply;
+        const id = field === "id" ? deep(100000) : JSON.stringify(request.id);
+        const message = field === "message" ? deep(100000) : '"refused"';
+        return raw(`{"jsonrpc":"2.0","id":${id},"error":{"code":-32000,"message":${message}}}`);
+      });
+      expect(decision).toBe("deny");
+    }
   });
 
   it("blocks an unsigned allow from a Guardian that holds no key", async () => {
