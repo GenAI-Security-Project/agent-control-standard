@@ -754,12 +754,13 @@ function rowCdxModel(component, candidates) {
 
 // The model as both AgBOMs record it: the ACS component's own fields, with
 // any field it lacks taken from the paired CycloneDX model. A field the ACS
-// component holds as null counts as lacking.
-const recordsField = (component, field) => !component.acsAbsent && component.value[field] != null;
+// component holds as null or as an empty string counts as lacking.
+const recorded = (value) => value != null && value !== '';
+const recordsField = (component, field) => !component.acsAbsent && recorded(component.value[field]);
 
 function pairedModel(component, hit) {
   if (!hit?.cdxModel) return component.value;
-  const own = Object.fromEntries(Object.entries(component.value).filter(([, value]) => value != null));
+  const own = Object.fromEntries(Object.entries(component.value).filter(([, value]) => recorded(value)));
   return {...hit.cdxModel, ...own};
 }
 
@@ -776,7 +777,11 @@ function showLinkedModel(container, attachment, link, current, component, hit) {
   const record = attachment.association?.record ?? {};
   const model = pairedModel(component, hit);
   const outcome = agbomModelEvidence.inspectModelIdentity(model, {record, aibom, aibomFile}, [{...link, path: hit.path}]);
-  if (outcome.entry && outcome.status !== 'Mismatch') {
+  // A standalone row whose ID other model rows share gets no verdict from
+  // localModelEvidence, so it shows no resolved component either.
+  const ambiguous = component.acsAbsent && attachment.association &&
+    mappingComponents(current).filter(({value, acsAbsent}) => acsAbsent && value.id === component.value.id && value.type === 'model').length > 1;
+  if (outcome.entry && outcome.status !== 'Mismatch' && !ambiguous) {
     container.append(element('p', '', 'BOM-Link model component · ', element('code', '', locate(aibom, outcome.path).path)));
   } else if (!attachment.association) {
     const facts = creditModelFacts(outcome.disagreements ?? [], component, hit);
@@ -791,9 +796,10 @@ function showLinkedModel(container, attachment, link, current, component, hit) {
 
 function renderAibomReference(cell, current, component) {
   const modelId = component.value.id;
-  // A standalone CycloneDX row reads only its own model's links.
-  const refs = current.cdxComponents.filter(({value}) => value.refId === modelId && value.type === 'machine-learning-model' &&
-      (!component.acsAbsent || value === component.display))
+  // A standalone CycloneDX row reads only its own model's links, whatever
+  // its type, since mappingComponents also makes model rows from acs:kind.
+  const refs = current.cdxComponents.filter(({value}) => component.acsAbsent
+      ? value === component.display : value.refId === modelId && value.type === 'machine-learning-model')
     .flatMap(({value, path}) => items(value.externalReferences).flatMap((entry, i) =>
       entry?.type === 'bom' ? [{ ...locate(value, ['externalReferences', i, 'url'], path), cdxModel: value, modelPath: path }] : []));
   const associations = items(current.associations).filter(({record}) => record.modelId === modelId);

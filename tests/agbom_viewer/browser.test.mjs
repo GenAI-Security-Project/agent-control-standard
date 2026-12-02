@@ -1087,6 +1087,14 @@ const edgeExport = (id, revision) => ({
     { refId: edgeModel.id, type: 'machine-learning-model', name: edgeModel.name, version: revision },
   ] }],
 });
+test('a standalone model tagged by acs:kind reads its own BOM-Link', async (t) => {
+  const row = await openStandaloneAssociation(t, [{ refId: edgeModel.id, type: 'library',
+    properties: [{ name: 'acs:kind', value: 'model' }], name: edgeModel.name, version: 'aibom-revision',
+    externalReferences: [{ type: 'bom', url: 'urn:cdx:3e671687-395b-41f5-a30f-a58921a69b79/1#other' }] }]);
+  // Its link names an entry the association does not, so there is no match.
+  assert.equal(await row.locator('.association-evidence > strong').innerText(), 'Mismatch');
+});
+
 test('an ACS model pairs with the CycloneDX model whose link names the association entry', async (t) => {
   const directory = await temporaryInventory(t);
   const uuid = '3e671687-395b-41f5-a30f-a58921a69b79';

@@ -160,8 +160,9 @@ function modelAssociationCard(current, component, association, cdxRefs, copyConf
   // Only a link into this AIBOM's document can pair, the same rule the verdict applies.
   const sameDocument = refLinks.filter(({link}) => aibomDocument && link && sameBomReference(link.document, aibomDocument));
   const sameEntry = sameDocument.filter(({link}) => resolve(link).some((entry) => selected.includes(entry)));
-  const models = current.cdxComponents.filter(({value}) =>
-    value.refId === component.value.id && value.type === 'machine-learning-model')
+  // The same rule mappingComponents uses: typed as a model, or tagged as one.
+  const models = current.cdxComponents.filter(({value}) => value.refId === component.value.id &&
+      (value.type === 'machine-learning-model' || items(value.properties).some((p) => p?.name === 'acs:kind' && p.value === 'model')))
     .map(({value, path}) => ({cdxModel: value, modelPath: path}));
   const hit = rowCdxModel(component, sameEntry.length ? sameEntry.map(({ref}) => ref)
     : sameDocument.length ? sameDocument.map(({ref}) => ref) : models);

@@ -115,10 +115,10 @@ const agbomModelEvidence = (() => {
   // and an association selector are judged by the entry they name, never by
   // how each spells it. A BOM-Link names every entry whose bom-ref or refId
   // is the same whole link, compared decoded on both sides, and, in this AIBOM's
-  // document, every entry its decoded fragment names. All of them count, so
-  // two entries a link could mean surface as ambiguous. The raw fragment
-  // counts only when nothing else matched, for a producer that wrote a
-  // literal "%" unencoded.
+  // document, every entry its decoded fragment names. All of those count, so
+  // two entries the decoded link could mean surface as ambiguous. The raw
+  // fragment is a last resort, read only when nothing decoded matched, for a
+  // producer that wrote a literal "%" unencoded.
   function resolveReference(entries, reference, document) {
     if (typeof reference !== 'string' && !isParsedLink(reference)) return [];
     const link = typeof reference === 'string' ? parseBomLink(reference) : reference;
