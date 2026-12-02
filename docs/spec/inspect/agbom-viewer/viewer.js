@@ -760,6 +760,7 @@ const recordsField = (component, field) => !component.acsAbsent && recorded(comp
 
 function pairedModel(component, hit) {
   if (!hit?.cdxModel) return component.value;
+  if (component.acsAbsent) return hit.cdxModel;
   const own = Object.fromEntries(Object.entries(component.value).filter(([, value]) => recorded(value)));
   return {...hit.cdxModel, ...own};
 }

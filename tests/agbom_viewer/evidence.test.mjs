@@ -320,9 +320,9 @@ test('a percent-encoded BOM-Link fragment identifies the same model component as
   assert.equal(modelEntries(subject).length, 2);
   assert.equal(inspectModelIdentity(model, { record: { aibom: 'model.aibom.json', aibomComponentRef: 'subject-only' }, aibom: subject })
     .entry, subject.metadata.component);
-  // A malformed escape is kept as written and matches nothing, without throwing.
+  // A malformed escape rejects the component fragment and matches nothing, without throwing.
   const malformed = parseBomLink(document + '#pkg%E0%A4%A');
-  assert.equal(malformed.fragment, 'pkg%E0%A4%A');
+  assert.equal(malformed.fragment, null);
   assert.equal(inspectModelIdentity(model, { record: {}, aibom, aibomFile: 'model.aibom.json' }, [{ ...malformed, path: '$' }]).status, 'Mismatch');
 });
 
@@ -572,6 +572,18 @@ test('BOM-Link lookup preserves document ID, document revision and fragment case
 test('BOM-Link lookup folds UUID case while keeping fragments case sensitive', () => {
   assert.equal(identity(linkedModel, equivalentBomLink + '#Model').status, matching);
   assert.equal(identity(linkedModel, equivalentBomLink + '#model').status, 'Mismatch');
+});
+
+test('a malformed component BOM-Link fragment does not identify a model', () => {
+  const fragment = 'Model%2G';
+  const aibom = { serialNumber: bomLink.replace('urn:cdx:', 'urn:uuid:').slice(0, -2), version: 1,
+    components: [{ ...entry, 'bom-ref': fragment }] };
+  const link = parseBomLink(bomLink + '#' + fragment);
+  const outcome = inspectModelIdentity(model, { record: { aibom: 'model.json', aibomComponentRef: fragment }, aibom }, [link]);
+
+  assert.equal(link.document, bomLink);
+  assert.equal(outcome.status, 'Mismatch');
+  assert.equal(outcome.detail, 'The BOM-Link fragment does not identify a machine-learning-model entry.');
 });
 
 test('the checked-in bundle matches its inputs and only uses indexed public examples', async () => {

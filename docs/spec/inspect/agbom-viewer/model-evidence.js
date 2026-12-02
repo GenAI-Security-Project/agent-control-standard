@@ -44,11 +44,12 @@ const agbomModelEvidence = (() => {
 
   // BOM-Link percent-encodes a bom-ref that holds reserved characters, such
   // as a purl with qualifiers, so the decoded form is the one to compare. A
-  // fragment with any malformed escape is kept as written. resolveReference
-  // reads the raw form only as a last resort, in this AIBOM's document.
+  // fragment with a malformed escape keeps its document link but names no
+  // component (null). resolveReference reads the raw form only as a last
+  // resort, in this AIBOM's document.
   function decodeFragment(raw) {
     if (raw === undefined) return undefined;
-    try { return decodeURIComponent(raw); } catch { return raw; }
+    try { return decodeURIComponent(raw); } catch { return null; }
   }
 
   function aibomDocumentLink(bom) {
