@@ -180,7 +180,7 @@ hooks:
         #     records a `host_configuration` fail-open.
         #   - `deny`: the hook exits 2. Claude Code does not treat that as a
         #     block at PostToolUse (#375), so the output still reaches the
-        #     model while the audit log records it as blocked.
+        #     model, and the audit log records it as unenforced.
         # Governing these types needs a replacement in each type's own shape,
         # and is #568, the follow-up to #330.
         Read:
