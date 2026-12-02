@@ -133,6 +133,9 @@ func (e *Engine) Decide(ctx context.Context, in guardian.PolicyInput) (guardian.
 	}
 	p, err := project(in.Request, in.Session.MCPCalls)
 	if errors.Is(err, errMCPResultUnreadable) {
+		if point, ok := e.mapping.point(acs.StepToolCallResult); !ok || !e.evaluator.Governs(point) {
+			return guardian.PolicyDecision{Decision: acs.Decision{Disposition: acs.Allow}}, nil
+		}
 		return guardian.PolicyDecision{Decision: acs.Decision{
 			Disposition: acs.Deny,
 			Reasoning:   "The result policy cannot check this MCP response: " + err.Error() + ".",

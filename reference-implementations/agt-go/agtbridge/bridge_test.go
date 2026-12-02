@@ -734,6 +734,22 @@ func TestWrappedMCPUndecodableResponse(t *testing.T) {
 	}
 }
 
+// With no result policy, an MCP result the bridge cannot translate for AGT is
+// allowed: no policy reads results, so it is allowed like every result.
+func TestWrappedMCPUndecodableResponseWithoutAResultPolicy(t *testing.T) {
+	e := engineOver(t, verdictEvaluator{Decision: "allow"})
+	broken := map[string]any{"jsonrpc": "2.0", "id": 3, "result": map[string]any{"content": "text"}}
+	in := input(t, "protocols/MCP/tools/call", broken)
+	in.Session.MCPCalls = map[string]string{"3": "Bash"}
+	d, err := e.Decide(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Disposition != acs.Allow || len(d.ReasonCodes) != 0 {
+		t.Fatalf("got %s %v, want ALLOW", d.Disposition, d.ReasonCodes)
+	}
+}
+
 // cannotModify is an engine whose Observed Agent cannot apply a MODIFY, so
 // the Guardian answers DENY modify_unsupported in its place.
 type cannotModify struct{ guardian.PolicyEngine }
