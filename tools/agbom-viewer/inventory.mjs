@@ -346,8 +346,14 @@ export async function discover(roots) {
     const acsComponents = list(acs?.components);
     const modelIds = new Set(acsComponents.filter((component) => component?.type === 'model').map(({id}) => id));
     for (const component of components) {
-      if (component?.type !== 'machine-learning-model' || typeof component.refId !== 'string') continue;
-      if (acsComponents.some((entry) => entry?.id === component.refId) && !modelIds.has(component.refId)) continue;
+      if (typeof component?.refId !== 'string') continue;
+      // The Viewer reads links the same way: an ACS model's CycloneDX
+      // counterpart when it is typed as a model, and a standalone component
+      // when mappingComponents makes it a model row (acs:kind first, then type).
+      const paired = acsComponents.some((entry) => entry?.id === component.refId);
+      const kind = list(component.properties).find((entry) => entry?.name === 'acs:kind')?.value ??
+        (component.type === 'machine-learning-model' ? 'model' : undefined);
+      if (paired ? component.type !== 'machine-learning-model' || !modelIds.has(component.refId) : kind !== 'model') continue;
       modelIds.add(component.refId);
       for (const reference of list(component.externalReferences)) {
         if (reference?.type === 'bom') linkedAiboms.add(aibomReferenceKey(cdxFile, reference.url));

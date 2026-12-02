@@ -1097,6 +1097,8 @@ test('a standalone model tagged by acs:kind reads its own BOM-Link', async (t) =
     externalReferences: [{ type: 'bom', url: 'urn:cdx:3e671687-395b-41f5-a30f-a58921a69b79/1#other' }] }]);
   // Its link names an entry the association does not, so there is no match.
   assert.equal(await row.locator('.association-evidence > strong').innerText(), 'Mismatch');
+  // The loader counts that link too, so it raises no unlinked-AIBOM notice.
+  assert.equal(await row.page().getByText('No local AgBOM links to this AIBOM.', { exact: false }).count(), 0);
 });
 
 test('an ambiguous row shows no verdict from a link to an AIBOM without an association', async (t) => {
