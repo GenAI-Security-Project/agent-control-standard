@@ -171,15 +171,15 @@ export class GuardianTimeoutError extends Error {
 }
 
 /**
- * Thrown when the endpoint answers with an HTTP 4xx other than 408 or 429.
+ * Thrown when the endpoint answers with an HTTP 4xx other than 408.
  *
  * Something on the deployment's side answered and refused this request: the
  * Guardian, or whatever authenticates in front of it rejecting the adapter's
  * credential (401, 403). That is a refusal, not a decision that failed to
  * arrive, so failure-posture.ts classifies it as `refused` and the step is
- * blocked whatever the posture. 408 and 429 stay with the posture, as does
- * every 5xx: those say "not now", which a timeout or an outage also says
- * (#32).
+ * blocked whatever the posture. A 429 is a refusal too (D-046). 408 stays
+ * with the posture, as does every 5xx: those say "not now", which a timeout
+ * or an outage also says (#32).
  *
  * Read before the body, because the body of a refusal from an intermediary
  * is rarely JSON-RPC. Parsing it first turned a 401 into a SyntaxError,
@@ -195,9 +195,10 @@ export class GuardianHttpRefusalError extends Error {
 }
 
 /** An HTTP status that means the request was refused rather than not served:
- * any 4xx except 408 (Request Timeout) and 429 (Too Many Requests). */
+ * any 4xx except 408 (Request Timeout). A 429 (Too Many Requests) is a refusal
+ * too, the same as the other 4xx: the leads ruled that in D-046. */
 function isRefusalStatus(status: number): boolean {
-  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+  return status >= 400 && status < 500 && status !== 408;
 }
 
 export type PostOptions = {
@@ -244,7 +245,7 @@ export type GuardianClient = {
    * response, and returns it once it is confirmed to answer this request --
    * at the transport layer by `id`, and, when the result carries one, at the
    * ACS layer by `request_id`. Throws for every delivery failure, and
-   * throws GuardianHttpRefusalError for an HTTP 4xx other than 408 and 429
+   * throws GuardianHttpRefusalError for an HTTP 4xx other than 408
    * (#32).
    *
    * One exception to the id check, and it is a correctness fix rather than a

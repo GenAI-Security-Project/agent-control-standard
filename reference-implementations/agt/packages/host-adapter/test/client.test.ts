@@ -721,6 +721,7 @@ describe("GuardianClient — an HTTP 4xx is a refusal (#32)", () => {
     [401, "Unauthorized", "text/plain"],
     [403, "Forbidden", "text/plain"],
     [404, "Not Found", "text/plain"],
+    [429, "Too Many Requests", "text/plain"],
     [401, JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "unauthorized" } }), "application/json"],
   ] as const) {
     it(`denies a step answered with HTTP ${status} (${contentType}) under a proceed posture`, async () => {
@@ -736,9 +737,9 @@ describe("GuardianClient — an HTTP 4xx is a refusal (#32)", () => {
     });
   }
 
-  // 408, 429 and 5xx say "not now", which a timeout or an outage also says, so
-  // they stay with the negotiated posture.
-  for (const status of [408, 429, 500, 503]) {
+  // 408 and 5xx say "not now", which a timeout or an outage also says, so they
+  // stay with the negotiated posture. A 429 is a refusal (D-046), above.
+  for (const status of [408, 500, 503]) {
     it(`leaves HTTP ${status} to the posture`, async () => {
       const { decision, events } = await decideAgainst(status, "try again later", "text/plain");
 
