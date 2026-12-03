@@ -80,8 +80,9 @@ def test_opens_a_pull_request_when_integration_moves_ahead(tmp_path):
     git(repo, "update-ref", "refs/remotes/origin/integration", "HEAD")
     done = run_script(repo, bindir)
     assert done.returncode == 0, done.stderr
+    # The description spans several lines, so find the call rather than the last line.
     calls = log.read_text().splitlines()
-    assert calls[-1].startswith("pr create --base release/0.2 --head integration")
+    assert sum(line.startswith("pr create --base release/0.2 --head integration") for line in calls) == 1
 
 
 def test_exits_quietly_once_the_release_branch_is_gone(tmp_path):
@@ -91,3 +92,18 @@ def test_exits_quietly_once_the_release_branch_is_gone(tmp_path):
     assert done.returncode == 0, done.stderr
     assert "does not exist" in done.stdout
     assert not log.exists()
+
+
+def test_the_pull_request_description_passes_the_closing_choice_check():
+    """PR #734, the first sync into release/0.2, failed closing-choice: its description had
+    no issue section, and the check only exempts the old sync from main."""
+    import re
+    import sys
+
+    sys.path.insert(0, str(WORKFLOW.parents[2] / "tools"))
+    from closing_choice import violations
+
+    script = load()["jobs"]["sync"]["steps"][1]["run"]
+    body = re.search(r'--body "([^"]*)"', script).group(1).replace("$RELEASE_BRANCH", "release/0.2")
+    title = re.search(r'--title "([^"]*)"', script).group(1).replace("$RELEASE_BRANCH", "release/0.2")
+    assert violations(title, body) == []
