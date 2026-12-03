@@ -67,9 +67,9 @@ permissions: {}
 jobs:
   reconcile:
     runs-on: ubuntu-latest
-    # The reconciler makes one API call per drifted item and the board carries roughly
-    # a hundred. A normal night is a handful of calls; a backfill after an outage is
-    # the case this limit is sized for.
+    # The reconciler makes one API call per drifted item, and the board carried about
+    # 700 items in December 2026. A normal night is a handful of calls; a backfill after
+    # an outage is the case this limit is sized for.
     timeout-minutes: 15
     permissions:
       contents: read
@@ -156,7 +156,9 @@ jobs:
     # issue when the result changes (tools/board_alarm.py). A manual dry run changes
     # nothing on the board, so it raises no alarm.
     needs: reconcile
-    if: always() && (github.event_name == 'schedule' || inputs.apply)
+    # Only on the default branch: a run from any other branch cannot read the App key, so
+    # its failure says nothing about the board.
+    if: always() && github.ref_name == github.event.repository.default_branch && (github.event_name == 'schedule' || inputs.apply)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # The Actions token, not the App token: it can comment on this repository's issues and
