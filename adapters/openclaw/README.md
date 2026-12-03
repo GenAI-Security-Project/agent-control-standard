@@ -41,7 +41,7 @@ Regardless of the settings, the adapter cannot send a step when OpenClaw does no
 
 The OpenClaw settings listed above do not restrict direct input to the gateway. [Gaps in `mapping.md`](mapping.md#gaps) lists paths the adapter cannot govern. OpenClaw's `chat.send` method and voice controls put text into a running turn. No plugin hook sees that text first. Both require the gateway's `operator.write` scope. Only people trusted by the Guardian's policy should have that scope, a Control UI session, or a paired node or mobile client.
 
-The adapter is tested on OpenClaw 2026.10.9, the release its `package.json` names.
+The adapter is tested on OpenClaw 2026.12.1, the release its `package.json` names.
 
 ## Configuration
 
@@ -200,7 +200,7 @@ bun demo/stub-model.ts &        # the stub model on :8899
 docker run --rm -d --name openclaw-demo --network host \
   -v "$PWD/../..:/acs:ro" -v "$PWD/demo/openclaw.json:/demo/openclaw.json:ro" \
   -e OPENCLAW_CONFIG_PATH=/demo/openclaw.json -e ACS_HMAC_SECRET -e A2A_DEMO_TOKEN \
-  --entrypoint openclaw ghcr.io/openclaw/openclaw:2026.10.9 gateway run
+  --entrypoint openclaw ghcr.io/openclaw/openclaw:2026.12.1 gateway run
 ```
 
 The gateway uses OpenClaw's official image. It mounts this tree read-only, so a command allowed by the Guardian runs inside the container. The demo config disables gateway authentication (`auth.mode: none`) and binds the gateway to loopback. Do not use this config on a gateway that other people can reach. Wait until `docker logs openclaw-demo` shows `[gateway] ready`. Then send tasks as the A2A peer `demo`:

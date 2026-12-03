@@ -9,11 +9,13 @@ const named = new Set(
     .flatMap((line) => [...line.split("|")[1]!.matchAll(/`([^`]+)`/g)].map((match) => match[1]!)),
 );
 
-it("names every hook of the installed OpenClaw, as used or not used", () => {
+it("names every hook of the installed OpenClaw, as used or not used", async () => {
   const dist = new URL("../node_modules/openclaw/dist/", import.meta.url);
-  const contracts = readdirSync(dist).filter((file) => file.startsWith("config-contracts-") && file.endsWith(".d.ts"));
-  const declared = contracts.map((file) => /PLUGIN_HOOK_NAMES: readonly \[([^\]]+)\]/.exec(readFileSync(new URL(file, dist), "utf8"))?.[1]).find(Boolean);
-  const hooks = [...declared!.matchAll(/"([a-z_]+)"/g)].map((match) => match[1]!);
+  // OpenClaw keeps its hook names as the keys of PLUGIN_HOOK_METADATA, in a hashed `hook-types-*.mjs` file.
+  const file = readdirSync(dist).find((name) => /^hook-types-.*\.mjs$/.test(name));
+  const exported = Object.values(await import(new URL(file!, dist).href)) as unknown[];
+  const metadata = exported.find((value) => typeof value === "object" && value !== null && "before_tool_call" in value);
+  const hooks = Object.keys(metadata as object);
   expect(hooks.length).toBeGreaterThan(30);
   expect(hooks.filter((hook) => !named.has(hook))).toEqual([]);
 });
