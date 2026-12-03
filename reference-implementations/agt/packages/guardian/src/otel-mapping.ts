@@ -251,10 +251,13 @@ function policyColumn(references: unknown, field: string): string[] | undefined 
 
 /** `content[].type` of a message payload, one entry per item in the wire's
  * order and not deduplicated, so a reader can count the items of each type.
- * An item without a string `type` adds nothing. Absent when no item has one. */
+ * An item without a string `type` adds nothing. Absent when no item has one.
+ * Cut at PROVENANCE_COLUMN_LIMIT entries for the same reason the provenance
+ * columns are: hook payloads for these methods are not schema-validated, so
+ * one message with many items would otherwise grow a span without limit. */
 function contentTypes(content: unknown): string[] | undefined {
   if (!Array.isArray(content)) return undefined;
-  const types = content.flatMap((item) => asString(asObject(item)?.type) ?? []);
+  const types = content.flatMap((item) => asString(asObject(item)?.type) ?? []).slice(0, PROVENANCE_COLUMN_LIMIT);
   return types.length === 0 ? undefined : types;
 }
 

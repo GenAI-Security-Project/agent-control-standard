@@ -780,6 +780,18 @@ describe("createOtelTraceExporter -- the session and message steps", () => {
     });
   }
 
+  // The provenance columns stop at 64 entries for the same reason, so one
+  // message with many content items cannot grow a span without limit. The
+  // kept entries are the first 64, in wire order.
+  it("caps acs.content.types at the first 64 content items", async () => {
+    const content = Array.from({ length: 200 }, (_, i) => ({ type: i % 2 === 0 ? "text" : "image", value: `${i}` }));
+    const span = await onlySpan("steps/userMessage", stepEnvelope("steps/userMessage", { content }));
+
+    const types = span.attributes["acs.content.types"] as string[];
+    expect(types).toHaveLength(64);
+    expect(types).toEqual(content.slice(0, 64).map((item) => item.type));
+  });
+
   // The provenance rule is the tool gates' (one column per attribute, one
   // element per Provenance object, source_id padded with ""), read from
   // where these payloads attach Provenance: each content item, and the
