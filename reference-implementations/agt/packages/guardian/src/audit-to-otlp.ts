@@ -72,7 +72,9 @@ import { createFileSpanExporter } from "./otlp-file-exporter.ts";
  * `transport` is a request that never reached the Guardian, which is what
  * `unreachable` names. `error_without_decision` and `refused` both mean an
  * error came back instead of a decision (§6.4), so both are `guardian_error`;
- * the code goes in `acs.failure.error_code`. `host_configuration` is the host
+ * the code goes in `acs.failure.error_code`. `signature_invalid` is a reply
+ * that failed verification or answered another request, which #37 keeps apart
+ * so tampering does not blend into organic failures. `host_configuration` is the host
  * failing before any request existed. `decision_unrenderable` is a decision
  * that did arrive and that this host could not express, which none of the
  * other classes describe, so it falls to `other` with its own detail.
@@ -84,6 +86,7 @@ export const FAILURE_CLASS_BY_KIND: Readonly<Record<string, FailureClass>> = {
   transport: "unreachable",
   error_without_decision: "guardian_error",
   refused: "guardian_error",
+  signature_invalid: "signature_invalid",
   host_configuration: "observed_agent_error",
 };
 
@@ -104,6 +107,7 @@ export const FAILURE_DETAIL_BY_KIND: Readonly<Record<string, string>> = {
   transport: "The host could not reach the Guardian.",
   error_without_decision: GUARDIAN_ERROR_STATUS,
   refused: "The Guardian refused the request, and this host blocked the step.",
+  signature_invalid: "A reply arrived that failed verification, and this host blocked the step.",
   host_configuration: "The host could not build a request for this hook.",
   decision_unrenderable: "A decision arrived, and this host could not express it in its hook output.",
 };
@@ -152,6 +156,8 @@ export type ConversionSummary = {
   skippedReplay: number;
   /** Steps no gate asked about. */
   skippedUngoverned: number;
+  /** Denies the host could not carry out (#568): the agent received the output. */
+  skippedUnenforced: number;
   /** Lines that were not JSON, not an audit entry, or had no posture. */
   skippedUnreadable: number;
 };
@@ -235,6 +241,7 @@ export async function convertAuditLog(auditPath: string, otelPath: string, mappi
     skippedNoMethod: {},
     skippedReplay: 0,
     skippedUngoverned: 0,
+    skippedUnenforced: 0,
     skippedUnreadable: 0,
   };
 
@@ -253,6 +260,10 @@ export async function convertAuditLog(auditPath: string, otelPath: string, mappi
     const outcome = readString(entry.outcome);
     if (outcome === "ungoverned") {
       summary.skippedUngoverned += 1;
+      continue;
+    }
+    if (outcome === "unenforced") {
+      summary.skippedUnenforced += 1;
       continue;
     }
     // acs.failure.posture is the deployment's posture (#228), which the host
@@ -344,7 +355,8 @@ if (import.meta.main) {
   console.log(
     `wrote ${summary.written} of ${summary.converted} span(s) to ${otelPath}; skipped ${summary.skippedUnmapped} with no mapping entry, ` +
       `${noMethod === "" ? 0 : noMethod} with no method, ${summary.skippedReplay} replay, ` +
-      `${summary.skippedUngoverned} ungoverned, ${summary.skippedUnreadable} unreadable`,
+      `${summary.skippedUngoverned} ungoverned, ${summary.skippedUnenforced} unenforced, ` +
+      `${summary.skippedUnreadable} unreadable`,
   );
   if (summary.written !== summary.converted) {
     console.error(`only ${summary.written} of ${summary.converted} span(s) reached ${otelPath}`);

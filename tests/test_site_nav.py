@@ -126,7 +126,9 @@ BUILD_SIDE = frozenset({"page_not_in_nav", "section_rules", "not_found_base", "n
 # Row ceilings for the landing pane, enforced in tests/test_landing_page.py. They live
 # here because the repair message sends the author here to raise them.
 CEILING_WITH_PAGE_OPEN_SET = 20
-CEILING_WITH_EVERY_GROUP_CLOSED = 12
+# 13 since Labs became a top-level group (2026-11-26). At 1366x768 with every group closed, the last pane row ends
+# near 712 px, inside the fold.
+CEILING_WITH_EVERY_GROUP_CLOSED = 13
 
 
 def load_mkdocs() -> dict:
@@ -280,7 +282,7 @@ def test_out_of_nav_prefixes_are_declared_and_end_with_a_slash():
 
 def test_nav_order_puts_faq_at_the_top_level_and_drops_acs_home():
     titles = [next(iter(entry)) for entry in load_mkdocs()["nav"]]
-    assert titles == ["Trustworthy Agents", "ACS", "FAQ", "Topics", "Concepts", "Specification", "About"]
+    assert titles == ["Trustworthy Agents", "ACS", "FAQ", "Topics", "Labs", "Concepts", "Specification", "About"]
 
 
 def test_mkdocs_build_surface_is_pinned():
@@ -904,6 +906,21 @@ def test_built_pages_carry_no_handler_or_script_scheme(built_docs, page):
     for built in sorted(built_docs.rglob("*.html")):
         found = _handlers_and_schemes(built.read_text(encoding="utf-8"))
         assert not found, REPAIR["handler"].format(page=built.relative_to(built_docs).as_posix(), found=found)
+
+
+def test_built_viewer_links_to_inspect_and_the_published_guides(built_docs):
+    viewer_dir = "spec/inspect/agbom-viewer/"
+    markup = (built_docs / viewer_dir / "index.html").read_text(encoding="utf-8")
+    links = [attrs for tag, attrs in _Tags(markup).tags if tag == "a" and "href" in attrs]
+    viewer_url = urljoin(DOCS_BASE, viewer_dir)
+    index_url = urljoin(DOCS_BASE, "spec/inspect/")
+    assert [urljoin(viewer_url, link["href"]) for link in links if link.get("id") == "inspect-link"] == [index_url]
+    assert _built_path(built_docs, index_url).is_file()
+    hrefs = {link["href"] for link in links}
+    for name in ("agbom_viewer_local", "agbom_viewer_museum"):
+        guide_path = f"spec/inspect/{name}/"
+        assert urljoin("https://owaspacs.org/docs/", guide_path) in hrefs
+        assert _built_path(built_docs, urljoin(DOCS_BASE, guide_path)).is_file()
 
 
 def test_built_site_carries_no_override_bookkeeping(built_docs):

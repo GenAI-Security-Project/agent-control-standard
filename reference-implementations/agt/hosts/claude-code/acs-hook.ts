@@ -41,7 +41,10 @@
  *     a string `hook_event_name`/`session_id`, the hookmap fails to load,
  *     or `session_id` is unsafe to use as a path segment. Every one of
  *     those is a broken deployment, not a policy question, and a loud,
- *     blocking stop beats a silent, ungoverned proceed.
+ *     blocking stop beats a silent, ungoverned proceed. Exit 2 also ends a
+ *     posture `deny` at PostToolUse that no replacement can be built for,
+ *     such as a Read of an image. There it does not block: Claude Code
+ *     delivers the output, so the step is audited `unenforced` (#568).
  *
  *     Exit 1 never appears anywhere in this file, including for anything
  *     unexpected that escapes `main`. Claude Code reads exit 1
@@ -82,14 +85,18 @@
  *     from leftover variables.
  */
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createAuditSink,
+  createFileAppliedRequestStore,
   createFileSessionConfigStore,
   createGuardianClient,
+  hmacKeyFromEnv,
   DEFAULT_TIMEOUT_MS,
   governStep,
   loadHookmap,
+  negotiateSessionConfig,
   resolveSessionConfig,
   toSessionUuid,
   withholdsAtResultGate,
@@ -518,18 +525,29 @@ async function main(): Promise<void> {
   // proceed a non-blocking exit code would produce. Nothing is written
   // anywhere before this succeeds: createFileSessionConfigStore's
   // InvalidSessionIdError throws synchronously, before its first write.
+  // Anchored on the project when Claude Code says where it is, because each
+  // hook is its own process and a request gate and its result gate must find
+  // the same directory even if the session's working directory moved between
+  // them. Relative to the working directory otherwise, as before.
+  const sessionDir = process.env.ACS_SESSION_DIR ?? join(process.env.CLAUDE_PROJECT_DIR ?? ".", ".acs/sessions");
   let hookmap: Hookmap;
   let store: SessionConfigStore;
   try {
     hookmap = loadHookmap(HOOKMAP_PATH);
     assertHostAcceptsEveryDecision(hookmap, HOOKMAP_PATH);
-    store = createFileSessionConfigStore({
-      dir: process.env.ACS_SESSION_DIR ?? ".acs/sessions",
-      sessionId,
-    });
+    store = createFileSessionConfigStore({ dir: sessionDir, sessionId });
   } catch (error) {
     throw new BlockingConfigurationError(error);
   }
+
+  // Where this process tells the next one that a call's decision came from a
+  // retry, so the result names the request this host acted on rather than
+  // the one it derived (issue #351). Under the session dir because it is the
+  // same kind of fact as the negotiated config: per session, written by one
+  // hook process, read by a later one. Total by construction, like the
+  // audit sink: a record it cannot write is reported on stderr, never a
+  // reason to drop the decision the retry brought back.
+  const appliedRequests = createFileAppliedRequestStore({ dir: join(sessionDir, "applied") });
 
   // Step 3: the audit log -- total by construction, so building it cannot
   // itself throw, and a write to it never happens unless a fail-open
@@ -537,7 +555,8 @@ async function main(): Promise<void> {
   const audit = createAuditSink({ path: process.env.ACS_AUDIT_LOG ?? ".acs/audit.jsonl" });
 
   const guardianUrl = process.env.ACS_GUARDIAN_URL ?? DEFAULT_GUARDIAN_URL;
-  const guardian = createGuardianClient(guardianUrl);
+  const hmacKey = hmacKeyFromEnv();
+  const guardian = createGuardianClient(guardianUrl, { hmacKey });
 
   // Step 4: this session's negotiated config, and whatever went wrong getting
   // it -- one call, and this shim is told both rather than running the
@@ -558,15 +577,15 @@ async function main(): Promise<void> {
   // without a bound, a Guardian that accepts the connection and never answers
   // would hang this hook until Claude Code's own hook timeout kills the
   // process.
-  const session = await resolveSessionConfig(
-    {
-      guardian,
-      agentId: hookmap.host,
-      sessionId: toSessionUuid(sessionId),
-      timeoutMs: DEFAULT_TIMEOUT_MS,
-    },
-    store,
-  );
+  const handshake = {
+    guardian,
+    agentId: hookmap.host,
+    sessionId: toSessionUuid(sessionId),
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    hmacKey,
+  };
+  const session = await resolveSessionConfig(handshake, store);
+  const renegotiate = () => negotiateSessionConfig(handshake, store);
 
   // Step 5: resolve the attempt. One call, one answer, and this shim branches
   // on nothing: `governStep` builds the ACS request, asks the Guardian for a
@@ -578,7 +597,22 @@ async function main(): Promise<void> {
   // rules produce for it, is stated once inside `governStep`, host-agnostically,
   // so a second host inherits it by calling the function rather than
   // reimplementing it.
-  const governed = await governStep({ hookEventName, payload, hookmap, guardian, session, sessionId, audit });
+  // Exit 2 at PostToolUse does not withhold: Claude Code "Shows stderr to
+  // Claude; the tool already ran". So a deny this shim cannot render there is
+  // audited as unenforced, not blocked (#568).
+  const governed = await governStep({
+    hookEventName,
+    payload,
+    hookmap,
+    guardian,
+    session,
+    sessionId,
+    audit,
+    appliedRequests,
+    hmacKey,
+    renegotiate,
+    resultGateStopWithholds: false,
+  });
 
   process.stdout.write(JSON.stringify(asClaudeCodeOutput(governed.output, hookEventName)));
 }

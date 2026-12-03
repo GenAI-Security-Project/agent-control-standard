@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
-import { repoRoot, root as viewerRoot } from '../../tools/agbom-viewer/build.mjs';
+import { publicDir, repoRoot, root as viewerRoot } from '../../tools/agbom-viewer/build.mjs';
 import { discover } from '../../tools/agbom-viewer/inventory.mjs';
 import { createViewerServer, docsPath } from '../../tools/agbom-viewer/serve.mjs';
+import { temporaryInventory } from './support.mjs';
 
 async function start(t, options) {
   const server = await createViewerServer(options);
@@ -21,16 +21,6 @@ async function start(t, options) {
     return new Promise((done) => server.close(done));
   });
   return 'http://127.0.0.1:' + server.address().port;
-}
-
-async function temporaryInventory(t) {
-  const base = resolve(tmpdir());
-  const directory = await mkdtemp(join(base, 'agbom-viewer-test-'));
-  t.after(() => {
-    assert.match(relative(base, directory), /^agbom-viewer-test-[a-z0-9]+$/i);
-    return rm(directory, { recursive: true, force: true });
-  });
-  return directory;
 }
 
 async function inventoryRoot(t, files) {
@@ -64,7 +54,12 @@ test('the viewer command reports an occupied port and exits with an error', asyn
 });
 
 test('the local server serves the read-only inventory workflow over loopback', async (t) => {
-  const origin = await start(t, { roots: [['inventory', join(repoRoot, 'tests', 'agbom_viewer', 'fixtures')]] });
+  const directory = await temporaryInventory(t);
+  const acs = 'example-ledger-agent_startup.acs.json';
+  const cdx = 'example-ledger-agent_startup.cdx.json';
+  await Promise.all([acs, cdx].map((name) =>
+    copyFile(join(publicDir, 'examples', name), join(directory, name))));
+  const origin = await start(t, { roots: [['inventory', directory]] });
   const page = await fetch(origin);
   assert.match(await page.text(), /Local BOMs/);
   const endpoint = origin + '/api/agbom';
@@ -72,14 +67,19 @@ test('the local server serves the read-only inventory workflow over loopback', a
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   const { inventories } = await response.json();
-  assert.ok(inventories.some(({ acsFile, cdxText }) => acsFile === 'inventory/startup.acs.json' && cdxText));
+  assert.equal(inventories.length, 1);
+  const [{ acsFile, acsText, cdxFile, cdxText }] = inventories;
+  assert.equal(acsFile, 'inventory/' + acs);
+  assert.equal(cdxFile, 'inventory/' + cdx);
+  assert.equal(acsText, await readFile(join(directory, acs), 'utf8'));
+  assert.equal(cdxText, await readFile(join(directory, cdx), 'utf8'));
   const head = await fetch(endpoint, { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal(await head.text(), '');
   const write = await fetch(endpoint, { method: 'POST' });
   assert.equal(write.status, 405);
   assert.equal(write.headers.get('allow'), 'GET, HEAD');
-  assert.equal((await fetch(origin + '/inventory/startup.acs.json')).status, 404);
+  assert.equal((await fetch(origin + '/' + acsFile)).status, 404);
   const forbiddenHost = await new Promise((resolve, reject) => {
     request(endpoint, { headers: { Host: 'example.org' } }, (response) => {
       response.resume();
@@ -93,7 +93,7 @@ test('the local server applies one file count limit across inventory subfolders'
   const dir = await temporaryInventory(t);
   const nested = join(dir, 'captures');
   await mkdir(nested);
-  const snapshot = '{"agbom_version":"0.1.0"}';
+  const snapshot = JSON.stringify(capture);
   await Promise.all(Array.from({ length: 98 }, (_, i) => writeFile(join(nested, `capture-${i}.json`), snapshot)));
   await writeFile(join(nested, 'malformed.json'), '{');
   await writeFile(join(dir, 'last.json'), snapshot);
@@ -115,8 +115,9 @@ test('the local server applies one file count limit across inventory subfolders'
 test('the local server skips oversized files and accepts a file at the byte limit', async (t) => {
   const dir = await temporaryInventory(t);
   const maxBytes = 1024 * 1024;
-  await writeFile(join(dir, 'a-oversized.json'), '{"agbom_version":"0.1.0","name":"é"}'.padEnd(maxBytes));
-  await writeFile(join(dir, 'b-at-limit.json'), '{"agbom_version":"0.1.0"}'.padEnd(maxBytes));
+  const multibyte = JSON.stringify({ ...capture, agent: { ...capture.agent, name: 'Ledger é' } });
+  await writeFile(join(dir, 'a-oversized.json'), multibyte.padEnd(maxBytes));
+  await writeFile(join(dir, 'b-at-limit.json'), JSON.stringify(capture).padEnd(maxBytes));
 
   const origin = await start(t, { roots: [['inventory', dir]] });
   const { inventories, notices, limitReached } = await (await fetch(origin + '/api/agbom')).json();
@@ -161,7 +162,293 @@ test('detects supported AIBOM layouts and reports a CycloneDX 1.6 ACS export as 
   assert.deepEqual(notices, [
     'inventory/legacy.cdx.json · Unsupported standalone CycloneDX 1.6 document.',
     'inventory/mixed.cdx.json · Unsupported standalone CycloneDX 1.6 document.',
+    ...aiboms.map(({file}) => file + ' · No local AgBOM links to this AIBOM.'),
   ]);
+});
+
+const capture = {
+  agbom_version: '0.1.0', agent: { agent_id: 'ledger', name: 'Ledger' }, components: [],
+};
+const draft = { specFormat: 'CycloneDX', specVersion: '2.0-dev', inventories: [{ subject: { refId: 'ledger' }, components: [] }] };
+const legacy = { bomFormat: 'CycloneDX', specVersion: '1.6' };
+const model = { type: 'machine-learning-model', name: 'Model', version: '1', 'bom-ref': 'model' };
+const writeJson = (directory, name, value) => writeFile(join(directory, name), JSON.stringify(value));
+
+test('discovers all supported ACS filenames, refreshes additions and removals, and isolates bad neighbors', async (t) => {
+  const directory = await temporaryInventory(t);
+  await Promise.all([
+    writeJson(directory, 'first.json', capture),
+    writeJson(directory, 'first.cdx.json', draft),
+    writeJson(directory, 'second.acs.json', capture),
+    writeJson(directory, 'second.cdx.json', draft),
+    writeJson(directory, 'third.agbom.json', capture),
+    writeJson(directory, 'third.cdx.json', draft),
+    writeJson(directory, 'legacy.json', { ...legacy, components: [{ type: 'library' }] }),
+    writeFile(join(directory, 'bad.json'), '{'),
+  ]);
+  const origin = await start(t, { roots: [['inventory', directory]] });
+  async function inventory() {
+    const response = await fetch(origin + '/api/agbom');
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const initial = await inventory();
+  const pairs = ({ inventories }) => inventories.map(({ acsFile, cdxFile, cdxText, exportIssue }) =>
+    [acsFile, cdxFile, cdxText ? JSON.parse(cdxText) : null, exportIssue]);
+  assert.deepEqual(pairs(initial), [
+    ['inventory/first.json', 'inventory/first.cdx.json', draft, undefined],
+    ['inventory/second.acs.json', 'inventory/second.cdx.json', draft, undefined],
+    ['inventory/third.agbom.json', 'inventory/third.cdx.json', draft, undefined],
+  ]);
+  assert.deepEqual(initial.notices, [
+    'inventory/bad.json · Malformed JSON', 'inventory/legacy.json · Unsupported standalone CycloneDX 1.6 document.',
+  ]);
+
+  await rm(join(directory, 'first.cdx.json'));
+  await rm(join(directory, 'bad.json'));
+  await writeJson(directory, 'new.acs.json', capture);
+  const refreshed = await inventory();
+  assert.deepEqual(pairs(refreshed), [
+    ['inventory/first.json', undefined, null, undefined],
+    ['inventory/new.acs.json', undefined, null, undefined],
+    ...pairs(initial).slice(1),
+  ]);
+  assert.deepEqual(refreshed.notices, [initial.notices[1]]);
+});
+
+test('pairs by agent ID and reports mismatches without attaching either export to the wrong capture', async (t) => {
+  const directory = await temporaryInventory(t);
+  const acs = { ...capture, agbom_hash: 'recorded-hash' };
+  const other = { subject: { refId: 'other' }, components: [] };
+  const multiple = { ...draft, inventories: [other, ...draft.inventories] };
+  await Promise.all([
+    writeJson(directory, 'valid.acs.json', acs),
+    writeJson(directory, 'valid.cdx.json', multiple),
+    writeJson(directory, 'wrong-agent.acs.json', acs),
+    writeJson(directory, 'wrong-agent.cdx.json', { ...draft, inventories: [other] }),
+    writeJson(directory, 'wrong-hash.acs.json', acs),
+    writeJson(directory, 'wrong-hash.cdx.json', { ...draft, properties: [{ name: 'acs:agbom_hash', value: 'different' }] }),
+  ]);
+  const result = await discover([['inventory', directory]]);
+  const records = result.inventories.filter(({ acsFile }) => acsFile);
+  assert.deepEqual(records.map(({ acsFile, exportIssue, cdxText }) => [acsFile, exportIssue, Boolean(cdxText)]), [
+    ['inventory/valid.acs.json', undefined, true],
+    ['inventory/wrong-agent.acs.json', 'Pairing mismatch (agent ID)', false],
+    ['inventory/wrong-hash.acs.json', 'Pairing mismatch (AgBOM hash)', false],
+  ]);
+  assert.deepEqual(JSON.parse(records[0].cdxText), multiple);
+  assert.deepEqual(result.inventories.filter(({ acsFile }) => !acsFile).map(({ id }) => id), [
+    'inventory/wrong-agent.cdx.json#inventory-0', 'inventory/wrong-hash.cdx.json#inventory-0',
+  ]);
+});
+
+test('pairs split inventory folders with recorded evidence and reports competing matches', async (t) => {
+  const directory = await temporaryInventory(t);
+  for (const folder of ['captures', 'other-captures', 'exports', 'other-exports']) await mkdir(join(directory, folder));
+  const time = '2026-11-20T12:00:00Z';
+  const captureFor = (agent_id) => ({ ...capture, agent: {agent_id} });
+  const exportFor = (refId, properties = []) => ({ ...draft, inventories: [{subject: {refId}, components: []}], properties });
+  const property = (name, value) => ({ name: 'acs:' + name, value });
+  const files = {
+    'captures/by-hash.acs.json': { ...captureFor('hash'), agbom_hash: 'same-hash' },
+    'exports/renamed.cdx.json': exportFor('hash', [property('agbom_hash', 'same-hash')]),
+    'exports/wrong-agent.cdx.json': exportFor('other', [property('agbom_hash', 'same-hash')]),
+    'captures/by-time.agbom.json': { ...captureFor('time'), generated_at: time, metadata: {session_id: 'session-a'} },
+    'exports/timed.cdx.json': exportFor('time', [property('generated_at', time), property('session_id', 'session-a')]),
+    'exports/wrong-session.cdx.json': exportFor('time', [property('generated_at', time), property('session_id', 'session-b')]),
+    'captures/same-name.json': captureFor('name'),
+    'exports/same-name.cdx.json': exportFor('name'),
+    'captures/claimed.acs.json': { ...captureFor('ranked'), session_id: 'session-a' },
+    'other-captures/stronger.acs.json': { ...captureFor('ranked'), agbom_hash: 'stronger-hash' },
+    'exports/claimed.cdx.json': exportFor('ranked', [property('agbom_hash', 'stronger-hash')]),
+    'other-exports/claimed.cdx.json': exportFor('ranked', [property('session_id', 'session-b')]),
+    'captures/ranked-time.acs.json': { ...captureFor('ranked-time'), generated_at: time },
+    'other-captures/ranked-hash.acs.json': { ...captureFor('ranked-time'), agbom_hash: 'ranked-hash' },
+    'exports/stronger.cdx.json': exportFor('ranked-time', [property('agbom_hash', 'ranked-hash'), property('generated_at', time)]),
+    'exports/available.cdx.json': exportFor('ranked-time', [property('generated_at', time)]),
+    'captures/competing.acs.json': captureFor('competing'),
+    'other-captures/competing.agbom.json': captureFor('competing'),
+    'exports/competing.cdx.json': exportFor('competing'),
+    'captures/identity-only.acs.json': captureFor('identity-only'),
+    'exports/unrelated-name.cdx.json': exportFor('identity-only'),
+  };
+  for (const [name, doc] of Object.entries(files)) await writeJson(directory, name, doc);
+  const result = await discover([['inventory', directory]]);
+  const scoped = new Map(result.inventories.filter(({acsFile}) => acsFile).map((row) => [row.acsFile, row]));
+  for (const [acs, cdx] of [
+    ['captures/by-hash.acs.json', 'renamed.cdx.json'],
+    ['captures/by-time.agbom.json', 'timed.cdx.json'],
+    ['captures/same-name.json', 'same-name.cdx.json'],
+    ['other-captures/stronger.acs.json', 'claimed.cdx.json'],
+    ['other-captures/ranked-hash.acs.json', 'stronger.cdx.json'],
+    ['captures/ranked-time.acs.json', 'available.cdx.json'],
+  ]) {
+    const match = scoped.get('inventory/' + acs);
+    assert.equal(match.cdxFile, 'inventory/exports/' + cdx);
+    assert.deepEqual(JSON.parse(match.cdxText), files['exports/' + cdx]);
+  }
+  for (const path of ['captures/competing.acs.json', 'other-captures/competing.agbom.json']) {
+    const match = scoped.get('inventory/' + path);
+    assert.equal(match.exportIssue, 'Ambiguous CycloneDX pair across inventory folders');
+    assert.equal(match.cdxText, undefined);
+    assert.ok(result.notices.some((message) => message.includes(path) && message.includes('exports/competing.cdx.json')));
+  }
+  const lowerRanked = scoped.get('inventory/captures/claimed.acs.json');
+  assert.equal(lowerRanked.cdxFile, undefined);
+  assert.equal(lowerRanked.exportIssue, undefined);
+  assert.ok(!result.notices.some((message) => message.includes(lowerRanked.acsFile)));
+  assert.ok(result.inventories.some(({acsFile, cdxFile}) => !acsFile && cdxFile === 'inventory/other-exports/claimed.cdx.json'));
+  assert.equal(scoped.get('inventory/captures/identity-only.acs.json').cdxFile, undefined);
+});
+
+test('split-folder pairing falls back to the filename after a hash match claims the timestamp candidate', async (t) => {
+  const directory = await temporaryInventory(t);
+  const roots = ['fallback', 'hash', 'exports'].map((name) => [name, join(directory, name)]);
+  await Promise.all(roots.map(([, folder]) => mkdir(folder)));
+  const time = '2026-11-20T12:00:00Z';
+  const snapshot = { ...capture, generated_at: time };
+  const strongExport = { ...draft, properties: [
+    { name: 'acs:agbom_hash', value: 'matching-hash' },
+    { name: 'acs:generated_at', value: time },
+  ] };
+  await Promise.all([
+    writeJson(directory, 'hash/startup.acs.json', { ...snapshot, agbom_hash: 'matching-hash' }),
+    writeJson(directory, 'fallback/discovery.acs.json', snapshot),
+    writeJson(directory, 'exports/renamed.cdx.json', strongExport),
+    writeJson(directory, 'exports/discovery.cdx.json', draft),
+  ]);
+
+  for (const order of [roots, roots.toReversed()]) {
+    const { inventories, notices } = await discover(order);
+    const byCapture = new Map(inventories.filter(({acsFile}) => acsFile).map((row) => [row.acsFile, row]));
+    const startup = byCapture.get('hash/startup.acs.json');
+    assert.equal(startup.cdxFile, 'exports/renamed.cdx.json');
+    assert.deepEqual(JSON.parse(startup.cdxText), strongExport);
+    const discovery = byCapture.get('fallback/discovery.acs.json');
+    assert.equal(discovery.cdxFile, 'exports/discovery.cdx.json');
+    assert.deepEqual(JSON.parse(discovery.cdxText), draft);
+    assert.deepEqual(inventories.filter(({acsFile}) => !acsFile), []);
+    assert.deepEqual(notices, []);
+  }
+});
+
+test('an export needs a matching inventory, which may have an empty component list', async (t) => {
+  const directory = await temporaryInventory(t);
+  const roots = [['inventory', directory]];
+  const acsFile = 'inventory/ledger.acs.json';
+  const cdxFile = 'inventory/ledger.cdx.json';
+  const exportIssue = 'CycloneDX export contains no inventories to pair with the ACS snapshot';
+  const timedCapture = { ...capture, generated_at: '2026-11-20T14:00:00Z' };
+  await writeJson(directory, 'ledger.acs.json', timedCapture);
+  await writeJson(directory, 'ledger.cdx.json', { ...draft, inventories: [] });
+
+  const unpaired = await discover(roots);
+  const acsOnly = { id: acsFile, acsFile, acsText: JSON.stringify(timedCapture),
+    captureTime: Date.parse(timedCapture.generated_at), role: 'personal', associations: [], cdxFile };
+  assert.deepEqual(unpaired.inventories, [{ ...acsOnly, exportIssue }]);
+  assert.deepEqual(unpaired.notices, [acsFile + ' and ' + cdxFile + ' · ' + exportIssue]);
+
+  await writeJson(directory, 'ledger.cdx.json', draft);
+  const paired = await discover(roots);
+  assert.deepEqual(paired.inventories, [{ ...acsOnly, cdxText: JSON.stringify(draft) }]);
+  assert.deepEqual(paired.notices, []);
+});
+
+test('discovers model-only and explicitly named model AIBOMs', async (t) => {
+  const directory = await temporaryInventory(t);
+  const repeated = { ...legacy, metadata: { component: model }, components: [model] };
+  const memoryCapture = { ...capture, agbom_version: '0.0.9', components: [
+    { id: 'model', type: 'model' }, { id: 'memory', type: 'memory_store' },
+  ] };
+  await Promise.all([
+    writeJson(directory, 'components.json', { ...legacy, components: [model] }),
+    writeJson(directory, 'metadata.aibom.json', { ...legacy, metadata: { component: model } }),
+    writeJson(directory, 'repeated.json', repeated),
+    writeJson(directory, 'old.acs.json', memoryCapture),
+  ]);
+  const { aiboms, inventories, notices } = await discover([['inventory', directory]]);
+  assert.deepEqual(aiboms.map(({ file }) => file), ['inventory/components.json', 'inventory/metadata.aibom.json', 'inventory/repeated.json']);
+  assert.deepEqual(inventories.map(({ acsFile, acsText }) => [acsFile, JSON.parse(acsText)]), [['inventory/old.acs.json', memoryCapture]]);
+  assert.deepEqual(notices, aiboms.map(({file}) => file + ' · No local AgBOM links to this AIBOM.'));
+});
+
+test('detects models with libraries or frameworks and preserves data and legacy filename handling', async (t) => {
+  const directory = await temporaryInventory(t);
+  const mixed = (type) => ({ ...legacy, components: [model, { type, name: type }] });
+  const dataset = { ...legacy, metadata: { component: model }, components: [{ type: 'data', name: 'Dataset' }] };
+  const memoryStore = {
+    type: 'data', name: 'Ledger memory', properties: [{ name: 'acs:kind', value: 'memory_store' }],
+  };
+  const oldAcs = { ...legacy, metadata: { component: { type: 'application', name: 'Ledger agent' } }, components: [model, memoryStore] };
+  const files = {
+    'metadata.json': { ...legacy, metadata: { component: model } },
+    'library.json': mixed('library'), 'library.aibom.json': mixed('library'),
+    'framework.json': mixed('framework'), 'framework.aibom.json': mixed('framework'),
+    'nested-library.json': { ...legacy, components: [{ type: 'library', components: [model] }] },
+    'framework-only.json': { ...legacy, components: [{ type: 'framework' }] },
+    'dataset.json': mixed('data'), 'dataset.aibom.json': mixed('data'),
+    'metadata-dataset.json': dataset, 'metadata-dataset.aibom.json': dataset,
+    'legacy.json': oldAcs, 'legacy.aibom.json': oldAcs,
+    'legacy-library.json': { ...mixed('library'), properties: [{ name: 'acs:agbom_version', value: '0.1.0' }] },
+  };
+  await Promise.all(Object.entries(files).map(([name, value]) => writeJson(directory, name, value)));
+  const { aiboms, inventories, notices } = await discover([['inventory', directory]]);
+  const expected = {
+    'dataset.aibom.json': 'AIBOM', 'dataset.json': 'unsupported',
+    'framework.aibom.json': 'AIBOM', 'framework.json': 'AIBOM', 'framework-only.json': 'unsupported',
+    'library.aibom.json': 'AIBOM', 'library.json': 'AIBOM', 'nested-library.json': 'AIBOM',
+    'legacy.aibom.json': 'AIBOM', 'legacy.json': 'unsupported',
+    'legacy-library.json': 'unsupported',
+    'metadata-dataset.aibom.json': 'AIBOM', 'metadata-dataset.json': 'unsupported', 'metadata.json': 'AIBOM',
+  };
+  const unsupported = (name) => 'inventory/' + name + ' · Unsupported standalone CycloneDX 1.6 document.';
+  const actual = Object.fromEntries(Object.keys(expected).map((name) => [name,
+    aiboms.some(({ file }) => file === 'inventory/' + name) ? 'AIBOM' : notices.includes(unsupported(name)) ? 'unsupported' : 'missing',
+  ]));
+  assert.deepEqual(actual, expected);
+  assert.deepEqual(inventories, []);
+});
+
+test('the inventory count allows exactly 100 JSON files across roots and subdirectories', async (t) => {
+  const directory = await temporaryInventory(t);
+  const first = join(directory, 'first-root');
+  const nested = join(first, 'captures');
+  const second = join(directory, 'second-root');
+  await mkdir(nested, { recursive: true });
+  await mkdir(second);
+  await Promise.all(Array.from({ length: 98 }, (_, index) => writeJson(nested, `capture-${index}.acs.json`, capture)));
+  await writeFile(join(nested, 'malformed.json'), '{');
+  await writeJson(second, 'a-last.acs.json', capture);
+  await writeFile(join(second, 'ignored.txt'), '{}');
+  const origin = await start(t, { roots: [['first', first], ['second', second]] });
+  const inventory = async () => (await fetch(origin + '/api/agbom')).json();
+
+  const exact = await inventory();
+  assert.equal(exact.limitReached, false);
+  assert.equal(exact.inventories.length, 99);
+  assert.equal(exact.inventories.at(-1).acsFile, 'second/a-last.acs.json');
+  assert.deepEqual(exact.notices, ['first/captures/malformed.json · Malformed JSON']);
+  await writeJson(second, 'z-overflow.acs.json', capture);
+  const overflow = await inventory();
+  assert.equal(overflow.limitReached, true);
+  assert.deepEqual(overflow.inventories, exact.inventories);
+  assert.deepEqual(overflow.notices, [...exact.notices,
+    'Local inventory limit reached (100 JSON files per refresh). The scan stopped at second/z-overflow.acs.json. Move some files out of inventory/ and refresh.']);
+});
+
+test('the inventory accepts exactly 1 MiB and skips a JSON file one byte larger', async (t) => {
+  const directory = await temporaryInventory(t);
+  const bytes = 1024 * 1024;
+  const exact = JSON.stringify(capture).padEnd(bytes);
+  const multibyte = JSON.stringify({ ...capture, agent: { ...capture.agent, name: 'Ledger é' } });
+  const tooLarge = multibyte.padEnd(bytes);
+  assert.equal(Buffer.byteLength(tooLarge), bytes + 1);
+  await writeFile(join(directory, 'a-oversized.json'), tooLarge);
+  await writeFile(join(directory, 'b-exact.json'), exact);
+  const result = await discover([['inventory', directory]]);
+  assert.equal(result.limitReached, true);
+  assert.deepEqual(result.inventories.map(({ acsFile, acsText }) => [acsFile, Buffer.byteLength(acsText)]), [['inventory/b-exact.json', bytes]]);
+  assert.deepEqual(result.notices, ['inventory/a-oversized.json · Skipped because it exceeds the 1 MiB per-file limit.']);
 });
 
 test('the public preview serves only public viewer files', async (t) => {

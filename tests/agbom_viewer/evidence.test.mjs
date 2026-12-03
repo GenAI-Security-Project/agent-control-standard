@@ -1,33 +1,18 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { buildPublicData, publicDir, root } from '../../tools/agbom-viewer/build.mjs';
-import { compareSnapshots, corroborateDiff, inspectModelIdentity, modelEntries, reportedEvent, sameBomReference } from '../../tools/agbom-viewer/src/local-evidence.mjs';
+import { compareSnapshots, corroborateDiff, inspectModelIdentity, modelEntries, parseBomLink, reportedEvent, sameBomReference } from '../../tools/agbom-viewer/src/local-evidence.mjs';
+import { assertPairSemantics, assertRuleBindings } from './mapping-semantics.mjs';
+import { canonicalHash, mappingPairs, mappingRules } from './mapping-support.mjs';
 
 const text = (path) => readFile(join(root, path), 'utf8');
 const json = async (path) => JSON.parse(await text(path));
 const publicText = (path) => readFile(join(publicDir, path), 'utf8');
 const example = async (path) => JSON.parse(await publicText('examples/' + path));
-const fixture = async (name) => JSON.parse(await readFile(new URL('fixtures/' + name, import.meta.url), 'utf8'));
 const scenario = 'data/examples/developer-support/';
-const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
-
-function canonical(value) {
-  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
-  if (value && typeof value === 'object') {
-    return '{' + Object.keys(value).sort().map((key) => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
-  }
-  return JSON.stringify(value);
-}
-
-async function mappingRules(csv) {
-  const src = await publicText('viewer.js');
-  return vm.runInNewContext(src.slice(0, src.indexOf('const questions')) + '\nrules',
-    { agbomViewerData: { csv } });
-}
 
 test('54 unique links survive reordering the CSV', async () => {
   const csv = await text('data/mapping.csv');
@@ -40,54 +25,25 @@ test('54 unique links survive reordering the CSV', async () => {
   assert.equal(rules.map(({id}) => id).join(' '), reversed.map(({id}) => id).reverse().join(' '));
 });
 
-test('primary and minimal fixtures preserve identities, hashes, kinds, lineage and directed edges', async () => {
-  const rules = await mappingRules(await text('data/mapping.csv'));
-  const examples = await example('index.json');
-  const pairs = [
-    ...examples.map(({acs, cdx}) => [example, acs, acs, cdx]),
-    ...['minimal', 'all-kinds', 'startup', 'runtime'].map((name) => [fixture, name, name + '.acs.json', name + '.cdx.json']),
-  ];
-  for (const [load, label, a, c] of pairs) {
-    const acs = await load(a);
-    const cdx = await load(c);
-    const [{subject, components}] = cdx.inventories;
-    assert.equal(subject.refId, acs.agent.agent_id);
-    const nameFallback = subject.properties?.some(({name,value}) => name === 'acs:name-is-id' && value === 'true');
-    if (acs.agent.name === undefined) assert.equal(nameFallback, true);
-    else assert.equal(subject.name, acs.agent.name);
-    assert.equal(components.length, acs.components.length);
-    const {agbom_hash, ...rest} = acs;
-    if (agbom_hash) {
-      assert.equal(hash(canonical(rest)), agbom_hash, label);
-      assert.equal(cdx.properties.find(({name}) => name === 'acs:agbom_hash').value, agbom_hash);
-    }
-    const ids = new Map(acs.components.map((component) => [component.id, component]));
-    assert.equal(ids.size, acs.components.length);
-    const nodes = new Set(acs.components.map((component) => component.registration_provenance?.provenance_id).filter(Boolean));
-    for (const component of acs.components) {
-      const mapped = components.find(({refId}) => refId === component.id);
-      assert.ok(mapped);
-      assert.equal(mapped.version, component.version);
-      assert.equal(mapped.type === 'machine-learning-model' ? 'model' : mapped.properties.find(({name}) => name === 'acs:kind').value, component.type);
-      const parents = component.registration_provenance?.derived_from;
-      if (parents) {
-        assert.ok(parents.every((id) => nodes.has(id)));
-        assert.deepEqual(JSON.parse(mapped.properties.find(({name}) => name === 'acs:provenance:derived_from').value), parents);
-      }
-      for (const rule of rules.filter(({kind, edge}) => kind === component.type && edge)) {
-        const targets = rule.path.reduce((value, field) => value?.[field], component);
-        const edges = (cdx.blueprints ?? []).flatMap(({relationships}) => relationships)
-          .filter(({ref}) => ref === component.id).flatMap(({custom}) => custom).filter(({type}) => type === rule.edge);
-        if (targets?.length) {
-          const targetKind = { tools: 'tool', mcp_servers: 'mcp_server', a2a_peers: 'a2a_peer', models: 'model', composed_skills: 'skill' }[rule.field];
-          assert.ok(targets.every((id) => ids.get(id)?.type === targetKind));
-          assert.deepEqual(edges.flatMap((edge) => edge.targets), targets);
-        } else {
-          assert.equal(edges.length, 0);
-          if (targets) assert.ok(mapped.properties.some(({name,value}) => name === rule.edge.replace('acs:', 'acs:empty:') && value === 'true'));
-        }
-      }
-    }
+test('shipped example pairs preserve source facts for all 54 mapping rules', async (t) => {
+  const [rules, pairs] = await Promise.all([mappingRules(), mappingPairs()]);
+  const ids = Array.from(rules, ({ id }) => id).sort();
+  t.diagnostic('Mapping rule inventory (' + ids.length + '): ' + ids.join(', '));
+  assertRuleBindings(rules);
+  const covered = new Set();
+  const coverageByExport = new Map();
+  for (const pair of pairs) {
+    const pairCoverage = new Set();
+    assertPairSemantics(pair, canonicalHash, pairCoverage);
+    coverageByExport.set(basename(pair.cdxFile), pairCoverage);
+    for (const id of pairCoverage) covered.add(id);
+  }
+  const uncovered = ids.filter((id) => !covered.has(id));
+  t.diagnostic('Shipped example coverage (' + covered.size + '/' + ids.length + '): ' + [...covered].sort().join(', '));
+  t.diagnostic('Uncovered mapping rule IDs: ' + (uncovered.join(', ') || 'none'));
+  assert.deepEqual([...covered].sort(), ids, 'Each mapping rule must have an independently asserted example value');
+  for (const { id, 'Positive fixture': exportName } of rules) {
+    assert.ok(coverageByExport.get(exportName)?.has(id), id + ' must be covered by its listed export ' + exportName);
   }
 });
 
@@ -165,6 +121,49 @@ test('CycloneDX stage diff compares stable references, typed edges and order-ins
     [{ kind: 'Component field changed', id: model.refId, field: 'version', before: '1', after: '2' }]);
 });
 
+test('ACS Ledger captures show the Search tool and its outgoing MCP relationship', async () => {
+  const rules = await mappingRules(await text('data/mapping.csv'));
+  const [startup, discovery] = await Promise.all([
+    example('example-ledger-agent_startup.acs.json'),
+    example('example-ledger-agent_after-discovery.acs.json'),
+  ]);
+  const summarize = ({ id, edge, path, before, after }) => ({ id, edge, path, before, after });
+  const expected = {
+    id: 'ledger-mcp-server', edge: 'acs:exposes-tool', path: ['mcp_server_fields', 'tools'],
+    before: ['balance-tool'], after: ['balance-tool', 'search-tool'],
+  };
+  for (const [before, after, membership, relationship] of [
+    [startup, discovery, 'added', expected],
+    [discovery, startup, 'removed', { ...expected, before: expected.after, after: expected.before }],
+  ]) {
+    const result = compareSnapshots(before, after, rules);
+    assert.deepEqual(result[membership].map(({ value: { id, name, type } }) => ({ id, name, type })),
+      [{ id: 'search-tool', name: 'Search', type: 'tool' }]);
+    assert.deepEqual(result[membership === 'added' ? 'removed' : 'added'], []);
+    assert.deepEqual(result.relationships.map(summarize), [relationship]);
+    assert.deepEqual(result.changed, []);
+    assert.deepEqual(result.issues, []);
+  }
+});
+
+test('an added or removed block reports its ordinary field and typed relationship once', async () => {
+  const rules = await mappingRules(await text('data/mapping.csv'));
+  const server = { id: 'ledger', type: 'mcp_server' };
+  const snapshot = (component) => ({ agent: { agent_id: 'agent' }, components: [component] });
+  const absent = snapshot(server);
+  const present = snapshot({ ...server, mcp_server_fields: { protocol_version: '2025-03-26', tools: ['search'] } });
+  const project = ({ path, before, after, edge }) => [path.join('.'), before, after, edge];
+  const diffs = [compareSnapshots(absent, present, rules), compareSnapshots(present, absent, rules)];
+  assert.deepEqual(diffs.map(({ relationships }) => relationships.map(project)), [
+    [['mcp_server_fields.tools', undefined, ['search'], 'acs:exposes-tool']],
+    [['mcp_server_fields.tools', ['search'], undefined, 'acs:exposes-tool']],
+  ]);
+  assert.deepEqual(diffs.map(({ changed }) => changed.map(project)), [
+    [['mcp_server_fields.protocol_version', undefined, '2025-03-26', undefined]],
+    [['mcp_server_fields.protocol_version', '2025-03-26', undefined, undefined]],
+  ]);
+});
+
 test('public model references identify the bundled sample file and resolve the Ledger document revision', async () => {
   const modelReference = (bom) => bom.inventories[0].components.find(({type}) => type === 'machine-learning-model')
     .externalReferences.find(({type}) => type === 'bom').url;
@@ -184,13 +183,11 @@ test('sample event payloads match their recorded captures only with corroboratin
   const later = await json(scenario + 'after-discovery.agbom.json');
   for (const capture of [start, later]) {
     const { agbom_hash, ...contents } = capture;
-    assert.equal(hash(canonical(contents)), agbom_hash);
+    assert.equal(canonicalHash(contents), agbom_hash);
   }
   assert.deepEqual(reportedEvent(await json(scenario + 'session-start.event.json')).snapshot, start);
   const full = reportedEvent(await json(scenario + 'discovery-full.event.json'));
   const increment = reportedEvent(await json(scenario + 'discovery-diff.event.json'));
-  const ledgerEvent = reportedEvent(await fixture('change-event.acs.json'));
-  assert.deepEqual(ledgerEvent.snapshot, await fixture('runtime.acs.json'));
   assert.deepEqual(full.snapshot, later);
   assert.ok(corroborateDiff(increment.diff, start, later));
   assert.equal(corroborateDiff(increment.diff, undefined, later), false);
@@ -216,6 +213,117 @@ test('original model evidence preserves precision and shows missing, conflicting
     const weak = { ...aibom, components: [{type: 'machine-learning-model', name: model.name, version: model.version}] };
     assert.equal(inspectModelIdentity(model, {record: {...record, aibomComponentRef: undefined}, aibom: weak}).status, 'Insufficient evidence');
   }
+});
+
+test('a percent-encoded BOM-Link fragment identifies the same model component as its bom-ref', () => {
+  const identifier = 'Example/Model';
+  const version = 'abc1234';
+  const bomRef = 'pkg:huggingface/' + identifier + '@' + version + '?file=model weights.safetensors';
+  const entry = {
+    type: 'machine-learning-model', name: identifier, version, 'bom-ref': bomRef,
+    externalReferences: [{ url: 'https://huggingface.co/' + identifier + '/commit/' + version + '0'.repeat(33) }],
+  };
+  const aibom = { serialNumber: 'urn:uuid:3e671687-395b-41f5-a30f-a58921a69b79', version: 1, components: [entry] };
+  const document = 'urn:cdx:3e671687-395b-41f5-a30f-a58921a69b79/1';
+  const encoded = parseBomLink(document + '#' + encodeURIComponent(bomRef));
+  assert.equal(encoded.fragment, bomRef);
+  const model = { name: identifier, version };
+  const outcome = inspectModelIdentity(model, { record: {}, aibom, aibomFile: 'model.aibom.json' }, [{ ...encoded, path: '$.components[0]' }]);
+  assert.notEqual(outcome.status, 'Mismatch');
+  assert.equal(outcome.entry, entry);
+  // A producer that writes a literal "%" into the bom-ref without encoding it still matches.
+  const literal = { ...entry, 'bom-ref': 'model%20v1' };
+  const literalBom = { ...aibom, components: [literal] };
+  const raw = parseBomLink(document + '#model%20v1');
+  assert.equal(inspectModelIdentity(model, { record: {}, aibom: literalBom, aibomFile: 'model.aibom.json' },
+    [{ ...raw, path: '$' }]).entry, literal);
+  // An association that writes the same BOM-Link encoded agrees with a link written raw.
+  const selector = document + '#' + encodeURIComponent(bomRef);
+  const rawLink = parseBomLink(document + '#' + bomRef);
+  const agreed = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json', aibomComponentRef: selector }, aibom },
+    [{ ...rawLink, path: '$' }]);
+  assert.notEqual(agreed.detail, 'The BOM-Link fragment and the local association identify different model components.');
+  assert.equal(agreed.entry, entry);
+  // When the decoded and the raw fragment each name an entry, the decoded one wins.
+  const both = { ...aibom, components: [{ ...entry, 'bom-ref': 'a b' }, { ...entry, 'bom-ref': 'a%20b', version: 'other' }] };
+  const preferred = inspectModelIdentity(model, { record: {}, aibom: both, aibomFile: 'model.aibom.json' },
+    [{ ...parseBomLink(document + '#a%20b'), path: '$' }]);
+  assert.equal(preferred.entry, both.components[0]);
+  // A raw selector and an encoded link that resolve to the same entry agree.
+  const literalAgreed = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json',
+    aibomComponentRef: document + '#model%20v1' }, aibom: literalBom }, [{ ...parseBomLink(document + '#model%2520v1'), path: '$' }]);
+  assert.equal(literalAgreed.entry, literal);
+  // A selector written as a full BOM-Link names its entry when the CycloneDX AgBOM has no link.
+  const selectorOnly = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json',
+    aibomComponentRef: document + '#' + encodeURIComponent(bomRef) }, aibom });
+  assert.equal(selectorOnly.entry, entry);
+  // An entry whose bom-ref is the whole BOM-Link matches in either encoding.
+  const wholeLinked = { ...aibom, components: [{ ...entry, 'bom-ref': document + '#a b' }] };
+  assert.equal(inspectModelIdentity(model, { record: {}, aibom: wholeLinked, aibomFile: 'model.aibom.json' },
+    [{ ...parseBomLink(document + '#a%20b'), path: '$' }]).entry, wholeLinked.components[0]);
+  // A selector that points at another document says so.
+  const elsewhere = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json',
+    aibomComponentRef: 'urn:cdx:11111111-1111-4111-8111-111111111111/1#' + encodeURIComponent(bomRef) }, aibom },
+    [{ ...encoded, path: '$' }]);
+  assert.equal(elsewhere.detail, 'The association component reference points to a different document UUID or BOM revision.');
+  // A link that could mean a whole-link entry or a fragment entry is ambiguous.
+  const twoMeanings = { ...aibom, components: [{ ...entry, 'bom-ref': document + '#foo' }, { ...entry, 'bom-ref': 'foo', version: 'zzz' }] };
+  assert.equal(inspectModelIdentity(model, { record: {}, aibom: twoMeanings, aibomFile: 'model.aibom.json' },
+    [{ ...parseBomLink(document + '#foo'), path: '$' }]).status, 'Insufficient evidence');
+  // A selector naming a whole link to another document finds an entry that records it, in either encoding.
+  const other = 'urn:cdx:11111111-1111-4111-8111-111111111111/1';
+  for (const [recorded, written] of [['a b', 'a%20b'], ['a%20b', 'a b']]) {
+    const foreign = { ...aibom, components: [{ ...entry, 'bom-ref': other + '#' + recorded }] };
+    const viaSelector = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json', aibomComponentRef: other + '#' + written }, aibom: foreign });
+    assert.equal(viaSelector.entry, foreign.components[0], recorded + ' / ' + written);
+    // A component link counts only in this AIBOM's document.
+    const viaLink = inspectModelIdentity(model, { record: {}, aibom: foreign, aibomFile: 'model.aibom.json' },
+      [{ ...parseBomLink(other + '#' + written), path: '$' }]);
+    assert.equal(viaLink.detail, 'The component BOM-Link points to a different document UUID or BOM revision.');
+  }
+  // An AIBOM whose document cannot be named says why.
+  const unversioned = { ...aibom, version: undefined };
+  assert.match(inspectModelIdentity(model, { record: {}, aibom: unversioned, aibomFile: 'model.aibom.json' },
+    [{ ...encoded, path: '$' }]).detail, /no urn:uuid serial number with a positive integer version/);
+  // A selector that is not a string names nothing.
+  const objectSelector = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json',
+    aibomComponentRef: { fragment: bomRef, rawFragment: bomRef, reference: 'q', document } }, aibom });
+  assert.equal(objectSelector.entry, undefined);
+  // A link with an empty fragment names a document, never a component.
+  const emptyLinked = { ...aibom, components: [{ ...entry, 'bom-ref': document + '#' }] };
+  assert.equal(inspectModelIdentity(model, { record: {}, aibom: emptyLinked, aibomFile: 'model.aibom.json' },
+    [{ ...parseBomLink(document + '#'), path: '$' }]).entry, undefined);
+  // A whole-link bom-ref written encoded matches a link written raw, and the reverse.
+  for (const [recorded, written] of [[encodeURIComponent(bomRef), bomRef], [bomRef, encodeURIComponent(bomRef)]]) {
+    const whole = { ...aibom, components: [{ ...entry, 'bom-ref': document + '#' + recorded }] };
+    assert.equal(inspectModelIdentity(model, { record: {}, aibom: whole, aibomFile: 'model.aibom.json' },
+      [{ ...parseBomLink(document + '#' + written), path: '$' }]).entry, whole.components[0]);
+  }
+  // A selector in another document keeps the component BOM-Link it disagrees with as evidence.
+  const strayed = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json',
+    aibomComponentRef: 'urn:cdx:11111111-1111-4111-8111-111111111111/1#x' }, aibom }, [{ ...encoded, path: '$.link' }]);
+  assert.deepEqual(strayed.disagreements.map(({source}) => source), ['association', 'cdx']);
+  // Whole links one decoding level apart name different entries.
+  const doubly = { ...aibom, components: [{ ...entry, 'bom-ref': document + '#a%252F' }] };
+  assert.equal(inspectModelIdentity(model, { record: {}, aibom: doubly, aibomFile: 'model.aibom.json' },
+    [{ ...parseBomLink(document + '#a%2F'), path: '$' }]).entry, undefined);
+  // Entries whose whole-link bom-refs differ only in encoding share a reference:
+  // a conflict is reported as one, and a duplicate subject collapses.
+  const spelled = (version, ref) => ({ ...entry, version, 'bom-ref': document + '#' + ref });
+  const conflicting = { ...aibom, components: [spelled('abc1234', 'a%20b'), spelled('fff9999', 'a b')] };
+  assert.equal(inspectModelIdentity(model, { record: {}, aibom: conflicting, aibomFile: 'model.aibom.json' },
+    [{ ...parseBomLink(document + '#a%20b'), path: '$' }]).detail, 'Model entries share a BOM reference but record different identity fields.');
+  // A subject repeated in the other encoding stays its own entry, so a
+  // reference only the subject carries still finds it.
+  const subject = { ...aibom, metadata: { component: { ...spelled('abc1234', 'a%20b'), refId: 'subject-only' } },
+    components: [spelled('abc1234', 'a b')] };
+  assert.equal(modelEntries(subject).length, 2);
+  assert.equal(inspectModelIdentity(model, { record: { aibom: 'model.aibom.json', aibomComponentRef: 'subject-only' }, aibom: subject })
+    .entry, subject.metadata.component);
+  // A malformed escape rejects the component fragment and matches nothing, without throwing.
+  const malformed = parseBomLink(document + '#pkg%E0%A4%A');
+  assert.equal(malformed.fragment, null);
+  assert.equal(inspectModelIdentity(model, { record: {}, aibom, aibomFile: 'model.aibom.json' }, [{ ...malformed, path: '$' }]).status, 'Mismatch');
 });
 
 test('metadata model evidence matches hexadecimal revisions and preserves case-sensitive identifiers', () => {
@@ -320,6 +428,162 @@ test('BOM references fold only the hexadecimal UUID', () => {
   assert.equal(sameBomReference(document, upperUuid + '/1#Model-A'), false);
   assert.equal(sameBomReference(document, upperUuid + '/2'), false);
   assert.equal(sameBomReference('Model-A', 'model-a'), false);
+});
+
+const model = { name: 'Example/Model', version: 'abc1234' };
+const componentRef = 'pkg:huggingface/Example/Model@abc1234';
+const entry = { type: 'machine-learning-model', version: model.version, purl: componentRef, 'bom-ref': componentRef };
+const matching = 'Matching recorded identifier and revision';
+
+function identity(aibom, aibomComponentRef, observedModel = model) {
+  const record = { aibom: 'model.json' };
+  if (aibomComponentRef !== undefined) record.aibomComponentRef = aibomComponentRef;
+  return inspectModelIdentity(observedModel, { record, aibom });
+}
+
+test('one top-level model resolves with an omitted, empty or exact selector', () => {
+  const aibom = { components: [entry] };
+  assert.deepEqual(modelEntries(aibom), [{ entry, path: ['components', 0] }]);
+  for (const selector of [undefined, '', componentRef]) {
+    const result = identity(aibom, selector);
+    assert.equal(result.status, matching);
+    assert.deepEqual(result.path, ['components', 0]);
+  }
+  assert.equal(identity(aibom, 'unmatched').status, 'Mismatch');
+});
+
+test('one metadata model resolves with or without its explicit reference', () => {
+  const aibom = { metadata: { component: entry } };
+  const results = [undefined, componentRef].map((selector) => identity(aibom, selector));
+  const expected = { status: matching, path: ['metadata', 'component'] };
+  assert.deepEqual(results.map(({ status, path }) => ({ status, path })), [expected, expected]);
+  assert.deepEqual(modelEntries(aibom), [{ entry, path: ['metadata', 'component'] }]);
+});
+
+test('one non-empty BOM reference deduplicates a model repeated across both locations', () => {
+  const aibom = { metadata: { component: { ...entry } }, components: [entry] };
+  assert.deepEqual(modelEntries(aibom), [{ entry, path: ['components', 0] }]);
+  for (const selector of [undefined, componentRef]) {
+    const result = identity(aibom, selector);
+    assert.equal(result.status, matching);
+    assert.strictEqual(result.entry, entry);
+    assert.deepEqual(result.path, ['components', 0]);
+  }
+});
+
+test('a shared BOM reference preserves different model identity fields with their source paths', () => {
+  const entryWithCommit = {
+    ...entry,
+    name: 'Model',
+    group: 'Example',
+    externalReferences: [{url: 'https://huggingface.co/Example/Model/commit/abc1234' + '0'.repeat(33)}],
+  };
+  for (const change of [
+    {name: 'Other model'},
+    {group: 'Other'},
+    {purl: 'pkg:huggingface/Example/Other@abc1234'},
+    {version: 'abc1235'},
+    {externalReferences: [{url: 'https://huggingface.co/Example/Model/commit/abc1234' + '1'.repeat(33)}]},
+  ]) {
+    const subject = { ...entryWithCommit, ...change };
+    const aibom = { metadata: { component: subject }, components: [entryWithCommit] };
+    for (const selector of [undefined, componentRef]) {
+      const result = identity(aibom, selector);
+      assert.equal(result.status, 'Mismatch');
+      assert.deepEqual(result.candidates.map(({entry, path}) => [entry, path]), [
+        [subject, ['metadata', 'component']], [entryWithCommit, ['components', 0]],
+      ]);
+    }
+  }
+});
+
+test('metadata duplicates compare identity and BOM-Link references in nested and draft inventories', () => {
+  const lower = 'urn:cdx:abcdef01-2345-6789-abcd-ef0123456789/1#Model-A';
+  const upper = 'urn:cdx:ABCDEF01-2345-6789-ABCD-EF0123456789/1#Model-A';
+  const subject = { ...entry, 'bom-ref': lower };
+  const shapes = [
+    [(listed) => ({components: [{type: 'library', components: [listed]}]}), ['components', 0, 'components', 0]],
+    [(listed) => ({inventories: [{components: [listed]}]}), ['inventories', 0, 'components', 0]],
+  ];
+  for (const [shape, path] of shapes) {
+    const listed = { ...entry, 'bom-ref': undefined, refId: upper, version: 'ABC1234' };
+    const bom = (candidate) => ({metadata: {component: subject}, ...shape(candidate)});
+    assert.deepEqual(modelEntries(bom(listed)), [{entry: listed, path}]);
+    assert.equal(identity(bom(listed), lower).status, matching);
+    const conflict = identity(bom({ ...listed, version: 'abc1235' }), lower);
+    assert.equal(conflict.status, 'Mismatch');
+    assert.deepEqual(conflict.candidates.map((candidate) => candidate.path), [['metadata', 'component'], path]);
+    const differentFragment = bom({ ...listed, refId: upper.replace('#Model-A', '#model-a') });
+    assert.equal(modelEntries(differentFragment).length, 2);
+    assert.equal(identity(differentFragment).status, 'Insufficient evidence');
+    assert.deepEqual(identity(differentFragment, lower).path, ['metadata', 'component']);
+  }
+});
+
+test('distinct, omitted or empty BOM references in both locations preserve ambiguous lookup', () => {
+  const observed = {};
+  for (const [label, refs] of [
+    ['distinct', ['metadata-model', 'listed-model']], ['omitted', []], ['empty', ['', '']],
+  ]) {
+    const candidates = refs.length ? refs.map((ref) => ({ ...entry, 'bom-ref': ref })) :
+      Array.from({ length: 2 }, () => ({ type: entry.type, version: entry.version, purl: entry.purl }));
+    const aibom = { metadata: { component: candidates[0] }, components: [candidates[1]] };
+    observed[label] = [undefined, '', 'unmatched', ...refs.filter(Boolean)].map((selector) => {
+      const { status, detail, path } = identity(aibom, selector);
+      return status === 'Insufficient evidence' ? [status, detail] : [status, path];
+    });
+  }
+  const insufficient = ['Insufficient evidence', 'Multiple machine-learning-model entries match.'];
+  const ambiguous = [insufficient, insufficient, ['Mismatch', undefined]];
+  assert.deepEqual(observed, {
+    distinct: [...ambiguous, [matching, ['metadata', 'component']], [matching, ['components', 0]]],
+    omitted: ambiguous,
+    empty: ambiguous,
+  });
+});
+
+test('distinct hexadecimal revisions and case-sensitive tags differ', () => {
+  const aibom = { components: [entry] };
+  assert.equal(identity(aibom, undefined, { ...model, version: 'abc1235' }).status, 'Mismatch');
+  const tagged = { components: [{ type: entry.type, version: 'Release-A', purl: 'pkg:huggingface/Example/Model' }] };
+  assert.equal(identity(tagged, undefined, { ...model, version: 'Release-A' }).status, matching);
+  assert.equal(identity(tagged, undefined, { ...model, version: 'release-a' }).status, 'Mismatch');
+});
+
+test('mixed-case hexadecimal revisions and upstream commit prefixes agree', () => {
+  const revision = 'ABC1234' + '0'.repeat(33);
+  const aibom = { components: [{ ...entry, externalReferences: [{ url: 'https://huggingface.co/Example/Model/commit/' + revision }] }] };
+  const result = identity(aibom, componentRef, { ...model, version: 'AbC1234' });
+  assert.equal(result.status, matching);
+  assert.deepEqual(result.upstreamCommits, [{ id: model.name, revision, path: ['components', 0, 'externalReferences', 0, 'url'] }]);
+});
+
+const bomLink = 'urn:cdx:12345678-abcd-4321-9876-abcdef123456/1';
+const equivalentBomLink = 'urn:cdx:12345678-ABCD-4321-9876-ABCDEF123456/1';
+const linkedModel = { components: [{ ...entry, 'bom-ref': bomLink + '#Model' }] };
+
+test('BOM-Link lookup preserves document ID, document revision and fragment case', () => {
+  assert.equal(identity(linkedModel, bomLink + '#Model').status, matching);
+  for (const different of [bomLink.replace('12345678', '87654321') + '#Model', bomLink.slice(0, -1) + '2#Model', bomLink + '#model']) {
+    assert.equal(identity(linkedModel, different).status, 'Mismatch', different);
+  }
+});
+
+test('BOM-Link lookup folds UUID case while keeping fragments case sensitive', () => {
+  assert.equal(identity(linkedModel, equivalentBomLink + '#Model').status, matching);
+  assert.equal(identity(linkedModel, equivalentBomLink + '#model').status, 'Mismatch');
+});
+
+test('a malformed component BOM-Link fragment does not identify a model', () => {
+  const fragment = 'Model%2G';
+  const aibom = { serialNumber: bomLink.replace('urn:cdx:', 'urn:uuid:').slice(0, -2), version: 1,
+    components: [{ ...entry, 'bom-ref': fragment }] };
+  const link = parseBomLink(bomLink + '#' + fragment);
+  const outcome = inspectModelIdentity(model, { record: { aibom: 'model.json', aibomComponentRef: fragment }, aibom }, [link]);
+
+  assert.equal(link.document, bomLink);
+  assert.equal(outcome.status, 'Mismatch');
+  assert.equal(outcome.detail, 'The BOM-Link fragment does not identify a machine-learning-model entry.');
 });
 
 test('the checked-in bundle matches its inputs and only uses indexed public examples', async () => {
