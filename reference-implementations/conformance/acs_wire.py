@@ -143,9 +143,16 @@ class WireError(Exception):
 class GuardianClient:
     """A thin JSON-RPC-over-HTTP client for an ACS Guardian endpoint."""
 
-    def __init__(self, url: str = DEFAULT_GUARDIAN_URL, timeout: float = 10.0):
+    def __init__(self, url: str = DEFAULT_GUARDIAN_URL, timeout: float = 10.0,
+                 *, secret: bytes | None = None, key_id: str | None = None):
         self.url = url
         self.timeout = timeout
+        # Optional §10 request signing. When `secret` is set, every request this client sends
+        # is HMAC-signed per §10 — unless it already carries a signature, so the §10
+        # tamper/stale/replay cases that pre-sign and then mutate are passed through intact.
+        # Off by default: an unsigned run is byte-for-byte unchanged.
+        self.secret = secret
+        self.key_id = key_id
 
     def call(self, envelope: dict) -> dict:
         """POST one request envelope, return the parsed response envelope.
@@ -154,6 +161,9 @@ class GuardianClient:
         (a JSON-RPC object with `error`) is returned, not raised — refusing a bad request
         is conformant behaviour the tests need to inspect.
         """
+        if self.secret is not None and "signature" not in (envelope.get("params") or {}):
+            import acs_sig
+            envelope = acs_sig.sign_envelope(envelope, self.secret, self.key_id)
         body = json.dumps(envelope).encode("utf-8")
         req = urllib.request.Request(self.url, data=body, method="POST",
                                      headers={"Content-Type": "application/json"})

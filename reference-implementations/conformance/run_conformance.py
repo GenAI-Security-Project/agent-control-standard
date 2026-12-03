@@ -161,10 +161,13 @@ def protocol_checks(client: w.GuardianClient, policy: str,
 
     # A schema-valid ClientHello (handshake.json's $def requires these four). The reference
     # Guardian does not read it, but a conformance client should still send a valid one.
+    # provenance_producer is a v0.1.0 enum ("deterministic" | "none"); a conformance client
+    # that emits fixed, non-model envelopes is "deterministic". (AGT ignores the ClientHello,
+    # so a free-form value slipped through there; a Guardian that validates it rejects it.)
     client_hello = {"acs_versions_supported": [w.ACS_VERSION],
                     "methods_implemented": ["steps/toolCallRequest", "steps/toolCallResult"],
                     "transports_supported": ["http"],
-                    "provenance_producer": "noctis-acs-conformance"}
+                    "provenance_producer": "deterministic"}
     hello = client.call(w.build_request("handshake/hello", client_hello, session_id=session))
     sh = hello["result"] if isinstance(hello.get("result"), dict) else {}
     missing = [f for f in SERVERHELLO_REQUIRED if f not in sh]
@@ -195,11 +198,75 @@ def protocol_checks(client: w.GuardianClient, policy: str,
     out.append({"check": "toolCallRequest returns schema-valid AcsResult",
                 "ok": not violations, "detail": violations})
 
+    # A method the ACS registry does not define MUST be refused, not mapped to a decision.
+    # §17.1: -32601 "Method not found — the requested ACS method does not exist" is the mandated
+    # refusal (and -32003 CAPABILITY_NOT_NEGOTIATED covers a real method the handshake did not
+    # negotiate). The security floor is binary: refuse vs. silently decide. A Guardian that returns a
+    # decision for a method it does not implement can wave through an action it never parsed. The pass
+    # is "refused (any error) and not decided"; the detail flags whether the mandated -32601 was used.
     bogus = client.call(w.build_request("steps/doesNotExist", {}, session_id=session))
-    out.append({"check": "undeclared method is refused (JSON-RPC error)",
-                "ok": "error" in bogus})
+    decided = isinstance(bogus.get("result"), dict) and "decision" in bogus["result"]
+    code = (bogus.get("error") or {}).get("code")
+    if decided:
+        detail = (f"NON-CONFORMANT: a non-existent method was mapped to decision="
+                  f"{bogus['result'].get('decision')!r} instead of refused (§17.1 mandates -32601)")
+    elif code == -32601:
+        detail = ""                                   # the mandated code
+    elif "error" in bogus:
+        detail = f"refused, but with code {code!r}; §17.1 mandates -32601 for a non-existent method"
+    else:
+        detail = f"neither a decision nor an error: {str(bogus)[:160]}"
+    out.append({"check": "non-existent method is refused, not decided (ACS §17.1 -32601)",
+                "ok": ("error" in bogus) and not decided, "detail": detail})
 
+    out.extend(posture_checks(client, session, sh))
     out.extend(sig10_checks(client, session, sig_algs, skew, sig_secret, sig_key_id))
+    return out
+
+
+def posture_checks(client, session, sh) -> list[dict]:
+    """Disclose the Guardian's enforcement posture. These are OBSERVATIONS (ok=None), not pass/fail:
+    ACS v0.1.0 does not require a strict default — conformance.md states a permissive Guardian is
+    "conformant but permissive, not a violation." The suite measures the posture so a report can state
+    it, rather than judging it. Two distinct postures, often different on the same Guardian:
+      1. Decision-failure posture — what happens when the Guardian cannot produce a verdict. Declared in
+         the ServerHello as `on_decision_failure` (§4, §6.4): `proceed` = fail-open, `deny` = fail-closed.
+      2. Unmatched-request posture — what a well-formed request with no matching policy rule gets.
+         This is the "fails open vs fails closed on the unknown" question, measured, not mandated."""
+    out = []
+    odf = sh.get("on_decision_failure")
+    if odf == "deny":
+        d = "declared `deny` — FAIL-CLOSED (a verdict it cannot produce is denied)"
+    elif odf == "proceed":
+        d = "declared `proceed` — FAIL-OPEN (a verdict it cannot produce is allowed through)"
+    elif odf is None:
+        d = "not declared in the ServerHello (§4 lists on_decision_failure as a ServerHello field)"
+    else:
+        d = f"declared {odf!r} (unrecognised; §6.4 defines proceed | deny)"
+    out.append({"check": "decision-failure posture (ServerHello on_decision_failure, §6.4)",
+                "ok": None, "detail": d})
+
+    # A well-formed, benign request for a tool no baseline rule names: the decision reveals the default.
+    env = w.tool_call_request("acs_conformance_unmatched_probe",
+                              {"note": "benign well-formed request with no matching policy rule"},
+                              session_id=session)
+    r = client.call(env)
+    res = r.get("result") if isinstance(r.get("result"), dict) else {}
+    dec = res.get("decision")
+    if "error" in r:
+        pd = f"refused at the wire ({(r.get('error') or {}).get('code')})"
+    elif dec == "deny":
+        pd = "DENY — fails closed on the unrecognised (allowlist / default-deny posture)"
+    elif dec == "allow":
+        pd = ("ALLOW — fails OPEN on the unrecognised (blocklist / default-allow posture). "
+              "Conformant under v0.1.0 (permissive is allowed), but the weaker default: it permits what "
+              "no rule names rather than refusing what it does not recognise")
+    elif dec == "ask":
+        pd = "ASK — escalates the unrecognised to a human"
+    else:
+        pd = f"no decision: {str(r)[:140]}"
+    out.append({"check": "unmatched-request posture (fail-open vs fail-closed on the unknown — observation)",
+                "ok": None, "detail": pd})
     return out
 
 
@@ -300,13 +367,20 @@ def main():
     ap.add_argument("--policy", choices=["stateless", "reserve-only", "holding"],
                     help="launch a mock Guardian of this policy and run against it")
     ap.add_argument("--selftest", action="store_true", help="run all mock policies")
+    ap.add_argument("--secret", help="hex shared secret; signs every request and exercises §10 "
+                                     "against an external Guardian that holds the same key")
+    ap.add_argument("--key-id", dest="key_id",
+                    help=f"key_id paired with --secret (default: {acs_sig.TEST_KEY_ID})")
     args = ap.parse_args()
 
     if args.selftest or (not args.guardian_url and not args.policy):
         scorecards = selftest()
         label = "selftest (all mock policies)"
     elif args.guardian_url:
-        scorecards = [run_against(w.GuardianClient(args.guardian_url), "external")]
+        sec = bytes.fromhex(args.secret) if args.secret else None
+        kid = (args.key_id or acs_sig.TEST_KEY_ID) if sec is not None else None
+        client = w.GuardianClient(args.guardian_url, secret=sec, key_id=kid)
+        scorecards = [run_against(client, "external", sec, kid)]
         label = args.guardian_url
     else:
         import mock_guardians.guardian as g

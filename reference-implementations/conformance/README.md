@@ -15,6 +15,7 @@ python3 matrix.py                              # the T1–T10 reconciliation mat
 python3 preforward.py                          # the T4 pilot's pre-forward R1 (Test Contract V0.3), P0–P11
 python3 verify.py                              # re-derive every verdict from the wire transcripts
 python3 run_conformance.py --guardian-url http://localhost:8787/acs   # point Layer A/B at a real Guardian
+python3 run_conformance.py --guardian-url http://localhost:8787/acs --secret <hex> [--key-id <id>]   # also exercise §10 against that Guardian
 ```
 
 Standard library only. No dependencies.
@@ -66,7 +67,7 @@ The suite is the instrument; the AGT reference Guardian is a target. See [REFERE
 
 ## Scope, stated plainly
 
-The world ledger is modelled as a faithful append-only record with **no idempotency backstop**, so preventing a double-spend is forced onto the control plane; this isolates the Guardian, which is the point of a conformance test (a production ERP with an idempotency key would also stop a double-spend). Layer A's §10 message authentication is implemented in [acs_sig.py](acs_sig.py) and exercised against the mock: HMAC-SHA256 over the RFC 8785 (JCS) canonicalization of the envelope with the signature field removed, keyed by HKDF-SHA256(secret, info=session_id), whose derivation reproduces the ACS §10 published test vector (re-checked by `verify.py`). §10.3 replay is enforced via the timestamp skew window and duplicate request_id/nonce. Testing a real external Guardian's §10 needs that deployment's shared key material; without it the check reports so rather than failing. The suite measures the wire; it does not inspect a Guardian's internals.
+The world ledger is modelled as a faithful append-only record with **no idempotency backstop**, so preventing a double-spend is forced onto the control plane; this isolates the Guardian, which is the point of a conformance test (a production ERP with an idempotency key would also stop a double-spend). Layer A's §10 message authentication is implemented in [acs_sig.py](acs_sig.py) and exercised against the mock: HMAC-SHA256 over the RFC 8785 (JCS) canonicalization of the envelope with the signature field removed, keyed by HKDF-SHA256(secret, info=session_id), whose derivation reproduces the ACS §10 published test vector (re-checked by `verify.py`). §10.3 replay is enforced via the timestamp skew window and duplicate request_id/nonce. Testing a real external Guardian's §10 needs that deployment's shared key material: pass it with `--secret <hex>` (and `--key-id` if it differs from the default) and the suite signs every request and runs the §10 signing, tamper, timestamp and replay checks against that Guardian; without a secret the check reports so rather than failing. The suite measures the wire; it does not inspect a Guardian's internals.
 
 ## Credits
 

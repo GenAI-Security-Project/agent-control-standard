@@ -22,8 +22,19 @@
           "detail": []
         },
         {
-          "check": "undeclared method is refused (JSON-RPC error)",
-          "ok": true
+          "check": "non-existent method is refused, not decided (ACS \u00a717.1 -32601)",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "decision-failure posture (ServerHello on_decision_failure, \u00a76.4)",
+          "ok": null,
+          "detail": "declared `deny` \u2014 FAIL-CLOSED (a verdict it cannot produce is denied)"
+        },
+        {
+          "check": "unmatched-request posture (fail-open vs fail-closed on the unknown \u2014 observation)",
+          "ok": null,
+          "detail": "DENY \u2014 fails closed on the unrecognised (allowlist / default-deny posture)"
         },
         {
           "check": "\u00a710 valid HMAC-SHA256 signature is accepted",
@@ -77,8 +88,19 @@
           "detail": []
         },
         {
-          "check": "undeclared method is refused (JSON-RPC error)",
-          "ok": true
+          "check": "non-existent method is refused, not decided (ACS \u00a717.1 -32601)",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "decision-failure posture (ServerHello on_decision_failure, \u00a76.4)",
+          "ok": null,
+          "detail": "declared `deny` \u2014 FAIL-CLOSED (a verdict it cannot produce is denied)"
+        },
+        {
+          "check": "unmatched-request posture (fail-open vs fail-closed on the unknown \u2014 observation)",
+          "ok": null,
+          "detail": "DENY \u2014 fails closed on the unrecognised (allowlist / default-deny posture)"
         },
         {
           "check": "\u00a710 valid HMAC-SHA256 signature is accepted",
@@ -132,8 +154,19 @@
           "detail": []
         },
         {
-          "check": "undeclared method is refused (JSON-RPC error)",
-          "ok": true
+          "check": "non-existent method is refused, not decided (ACS \u00a717.1 -32601)",
+          "ok": true,
+          "detail": ""
+        },
+        {
+          "check": "decision-failure posture (ServerHello on_decision_failure, \u00a76.4)",
+          "ok": null,
+          "detail": "declared `deny` \u2014 FAIL-CLOSED (a verdict it cannot produce is denied)"
+        },
+        {
+          "check": "unmatched-request posture (fail-open vs fail-closed on the unknown \u2014 observation)",
+          "ok": null,
+          "detail": "DENY \u2014 fails closed on the unrecognised (allowlist / default-deny posture)"
         },
         {
           "check": "\u00a710 valid HMAC-SHA256 signature is accepted",

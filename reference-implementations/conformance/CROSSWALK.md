@@ -13,13 +13,13 @@ This maps every case in this suite to the draft normative-requirement ledger bei
 | handshake returns a schema-valid ServerHello | (schema) | Tests the schema | Validated against the v0.1.0 `$defs`; the ledger has no row for ServerHello required fields, because they are set by the schema, not a sentence |
 | `system/ping` answers | ACS-SPECIFICATIO-060, -064 | Tests, if implemented | 060: Guardians MUST always return `allow` for ping. `conformance.md` makes implementing ping SHOULD, with a declared alternative. The suite reports a non-answer as an open observation until the project settles which governs |
 | `toolCallRequest` returns a schema-valid AcsResult | ACS-CONFORMANCE-003 | Tests, for the dispositions returned | Required fields per §6 for each disposition the Guardian returns |
-| undeclared method is refused | (JSON-RPC 2.0) | Tests JSON-RPC | No ACS ledger row; JSON-RPC requires an error for an unknown method |
+| non-existent method is refused, not decided | §17.1 error registry | Tests | §17.1 mandates `-32601` (Method not found, "the requested ACS method does not exist"); `-32003` CAPABILITY_NOT_NEGOTIATED covers a real but un-negotiated method. The floor the suite enforces is binary — refuse vs. silently decide — because a Guardian that maps an unrecognised method to a decision can allow an action it never parsed. The detail flags a refusal that uses a non-registry code |
 | §10 valid HMAC-SHA256 signature accepted | ACS-SPECIFICATIO-045, -046 | Tests | Key derivation reproduces the specification's §10 test vector |
 | §10 tampered request rejected | ACS-SPECIFICATIO-050 | Tests | `SIGNATURE_INVALID` (-32004) |
 | §10.3 out-of-window timestamp rejected | ACS-SPECIFICATIO-052, -053 | Tests | `TIMESTAMP_OUT_OF_WINDOW` (-32006); the ledger notes 052 and 053 are one requirement split across a sentence |
 | §10.3 replayed `request_id` rejected | ACS-CONFORMANCE-005, ACS-SPECIFICATIO-053 | Tests | `REPLAY_DETECTED` (-32005) |
 
-Not yet covered here, and in the ledger: ACS-SPECIFICATIO-048 (unknown `key_id` rejected without fallback), -061 (ping not written into SessionContext), -062 (ping needs no signature), -002 (batch rejection), -003 (unknown fields ignored). Each is a candidate vector.
+Not yet covered here, and in the ledger: ACS-SPECIFICATIO-048 (unknown `key_id` rejected without fallback), -061 (ping not written into SessionContext), -062 (ping needs no signature), -002 (batch rejection), -003 (unknown fields ignored), and `-32003` CAPABILITY_NOT_NEGOTIATED (a *real* method the handshake did not negotiate, as distinct from the non-existent-method case the suite now checks). Each is a candidate vector.
 
 ## Layer B and the T1 to T10 matrix (`run_conformance.py`, `matrix.py`)
 
@@ -43,4 +43,6 @@ Not yet covered here, and in the ledger: ACS-SPECIFICATIO-048 (unknown `key_id` 
 
 ## What the crosswalk shows
 
-Of the eight Layer A checks, six test a ledger requirement directly, and two test the schema or JSON-RPC beneath it. None of the grant-accounting, reconciliation or pre-forward cases maps to a v0.1.0 MUST. Those cases measure guarantees a buyer may need and the current text does not require, so a Guardian can be ACS-Core conformant and still fail them. That reflects the scope of v0.1.0.
+**Posture (disclosed, not scored).** The suite also reports two enforcement postures as observations, never pass/fail, because v0.1.0 does not mandate a strict default — [conformance.md](https://github.com/GenAI-Security-Project/agent-control-standard) states a permissive Guardian is "conformant but permissive, not a violation." It reads the ServerHello's `on_decision_failure` (§4, §6.4: `proceed` = fail-open, `deny` = fail-closed), and measures what a well-formed request with no matching policy rule receives (the fail-open-vs-fail-closed-on-the-unknown question). This lets a report state a Guardian's posture plainly — for example a Guardian that fails closed when it cannot decide, yet permits what no rule names — without judging a conformant choice.
+
+Of the eight scored Layer A checks, seven test a normative ACS requirement (a ledger MUST or the §17.1 error registry), and one tests the v0.1.0 handshake schema beneath it. None of the grant-accounting, reconciliation or pre-forward cases maps to a v0.1.0 MUST. Those cases measure guarantees a buyer may need and the current text does not require, so a Guardian can be ACS-Core conformant and still fail them. That reflects the scope of v0.1.0.
