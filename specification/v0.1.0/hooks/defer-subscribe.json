@@ -27,6 +27,7 @@
     "PendingParams": {
       "description": "params of the one defer/pending notification for a pending deferral. The notification carries no decision and no signature.",
       "type": "object",
+      "additionalProperties": false,
       "required": ["acs_version", "deferred_request_id"],
       "not": { "anyOf": [{ "required": ["decision"] }, { "required": ["signature"] }] },
       "properties": {

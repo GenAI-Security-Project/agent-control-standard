@@ -201,7 +201,12 @@ def test_a_timeout_never_resolves_to_ask():
 
 @pytest.mark.parametrize(
     "location,field,value",
-    [("envelope", "id", 7), ("params", "decision", "allow"), ("params", "signature", SIGNATURE)],
+    [
+        ("envelope", "id", 7),
+        ("params", "decision", "allow"),
+        ("params", "signature", SIGNATURE),
+        ("params", "extra", "x"),
+    ],
 )
 def test_a_defer_pending_with_a_forbidden_field_is_refused(location, field, value):
     pending = copy.deepcopy(PENDING)

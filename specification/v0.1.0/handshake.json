@@ -77,7 +77,7 @@
         "methods_evaluated": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Subset of the client's methods_implemented that this Guardian will actually evaluate. Methods listed by the client but absent here are NOT evaluated; the Guardian's enforcement does not cover them. Clients MAY still emit them for audit but MUST treat them as ALLOW-by-default. A Guardian that returns DEFER handles defer/subscribe whether or not this list names it (Specification 6.6)."
+          "description": "Subset of the client's methods_implemented that this Guardian will actually evaluate. Methods listed by the client but absent here are NOT evaluated; the Guardian's enforcement does not cover them. Clients MAY still emit them for audit but MUST treat them as ALLOW-by-default. A Guardian that returns DEFER handles defer/subscribe whether or not this list names it (Specification 6.6). The ALLOW-by-default rule does not apply to defer/subscribe or to a step answered DEFER. After DEFER, the Observed Agent MUST wait until it receives the resolution or its local deadline expires (Specification 6.6)."
         },
         "selected_transport": {
           "type": "string",

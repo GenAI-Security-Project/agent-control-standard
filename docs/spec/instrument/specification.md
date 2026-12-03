@@ -280,6 +280,8 @@ sequenceDiagram
 - The Guardian need not list `defer/subscribe` in `methods_evaluated`.
 - The Guardian MUST NOT answer `defer/subscribe` with `CAPABILITY_NOT_NEGOTIATED`.
 
+The Observed Agent treats a method that the Guardian omits from `methods_evaluated` as allowed. This rule does not apply to `defer/subscribe` or to a step that got DEFER.
+
 The Guardian MUST answer with `DEFERRAL_NOT_FOUND` (`-32012`, §17.1) when `deferred_request_id` does not identify a deferred step of the session. While a subscription is open, the Guardian MUST keep accepting and answering the other requests of the session.
 
 **Messages.** When a subscription arrives for a pending deferral, the Guardian MUST send a `defer/pending` notification at once. The notification is a JSON-RPC Notification from the Guardian. The `params` of the notification carry only `acs_version` and `deferred_request_id`. The notification has no decision and no signature.
@@ -312,7 +314,7 @@ When `resolution_method` is `human_approval`, `defer_resolution` MUST include `a
 
 ACS defines no message that reports an Observed Agent restart, so no resolution names a restart. A restarted Observed Agent starts a new session, and the new session cannot subscribe to a deferral of the old one. The deferrals of the old session resolve by the rules of this section.
 
-**Failed subscription.** A failed subscription is not a decision failure under §6.4, so the Observed Agent MUST NOT apply `on_decision_failure`. Failures include a transport failure, an error response other than `DEFERRAL_NOT_FOUND`, and a malformed message or a message whose signature fails.
+**Failed subscription.** A failed subscription is not a decision failure under §6.4, so the Observed Agent MUST NOT apply `on_decision_failure`. Failures include a transport failure, an error response other than `DEFERRAL_NOT_FOUND`, and a malformed message or a message whose signature fails. The Observed Agent MUST treat a response to `defer/subscribe` as failed when its `result.request_id` is not the `request_id` of the subscription. The same applies when `defer_resolution.deferred_request_id` is not the `request_id` of the deferred step.
 
 A failed or abandoned subscription does not change the deferral. The Observed Agent MAY subscribe again. `DEFERRAL_NOT_FOUND` is final. On that error, the Observed Agent MUST treat the step as `deny` and MUST record that denial in an audit event.
 
@@ -330,7 +332,7 @@ On stdio the messages share the session channel. The Observed Agent uses `deferr
 
 The deferred step and its resolution have separate ContextEntries, so `entries_to_compact` (`preCompact`) and `entries_compacted` (`postCompact`) can name either one: the deferred step's `step_id` names the step's entry, and `defer_resolution.step_id` names the resolution's entry. For example, an Observed Agent that passed the `reasoning` of a resolved `DENY` to the model names `defer_resolution.step_id` when it compacts that content.
 
-The response that carries the resolution MUST include the resulting `chain_hash` (§8.6). `defer/subscribe` is not a step, so the Guardian writes no ContextEntry for the request.
+The response that carries the resolution MUST include the resulting `chain_hash` (§8.6). The `chain_hash` cross-check ignores this entry (§8.6). `defer/subscribe` is not a step, so the Guardian writes no ContextEntry for the request.
 
 The resolution record is the `result` that a response to `defer/subscribe` carries, without `request_id`, `chain_hash` and `signature`. The Guardian builds the record when the deferral resolves, before it sends any response that carries the resolution. For the resolution ContextEntry, `request_hash` covers the resolution record instead of request params (§8.1).
 
@@ -429,7 +431,9 @@ The audit chain is only tamper-evident to an outside party if its head is commit
 
 For every step where the Guardian writes a ContextEntry (the content-bearing steps), the Guardian MUST include the resulting `chain_hash` in its response, and that `chain_hash` MUST be covered by the response signature (§10). Publishing the head as each decision is made lets an observer that records traffic detect any later rewrite, because the true sequence was already witnessed.
 
-`CHAIN_MISMATCH` is the named integrity condition, exposed two ways for two detectors. A Guardian that receives an Observed Agent's `chain_hash` (cross-check) that disagrees with its own computed head MAY DENY with `reason_codes: ["chain_mismatch"]`, or return the `CHAIN_MISMATCH` error (`-32007`, §17.1) when it cannot proceed at all. An Observed Agent or external auditor that finds a published `chain_hash` inconsistent with the recomputed chain SHOULD treat it as an integrity event, not a transient error.
+`CHAIN_MISMATCH` is the named integrity condition, exposed two ways for two detectors. A Guardian that receives an Observed Agent's `chain_hash` (cross-check) that disagrees with its own chain (see below) MAY DENY with `reason_codes: ["chain_mismatch"]`, or return the `CHAIN_MISMATCH` error (`-32007`, §17.1) when it cannot proceed at all. An Observed Agent or external auditor that finds a published `chain_hash` inconsistent with the recomputed chain SHOULD treat it as an integrity event, not a transient error.
+
+The cross-check ignores `defer_resolution` entries. The Guardian can write one at any time (§6.6), and the Observed Agent receives its head only in the final response to `defer/subscribe`. The Observed Agent therefore sends the `chain_hash` of the last response to a step that carried one. It never sends the `chain_hash` of the final response to `defer/subscribe`. The Guardian compares the received `chain_hash` with the head of the newest entry that is not a `defer_resolution`. A different value disagrees with the Guardian's chain.
 
 A `subagentStop` payload MAY omit `final_chain_hash`: a framework that maintains no session-chain omits the field rather than fabricate a value, since fabrication corrupts the artifact the field exists to produce. A Guardian MUST treat the omission as "chain not maintained by this framework," not as an integrity failure; integrity claims about that subagent's chain are simply unavailable.
 
