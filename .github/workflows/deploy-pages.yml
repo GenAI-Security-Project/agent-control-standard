@@ -32,7 +32,8 @@ jobs:
   viewer:
     permissions:
       contents: read
-    uses: ./.github/workflows/agbom-viewer.yml
+    # $/ is GitHub's self-repository form: this repository at the commit that is running.
+    uses: $/.github/workflows/agbom-viewer.yml
     with:
       full-suite: ${{ github.event_name == 'pull_request' && github.base_ref == 'integration' }}
 
