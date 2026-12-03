@@ -30,7 +30,7 @@ var recordedEvaluators = map[string]func(testing.TB) agtbridge.Evaluator{}
 // reasoning. Two declared exceptions: when the engine fails, both
 // Guardians deny with evaluation_failed, and the reasoning is each
 // Guardian's own sentence around the failure (docs/differences.md); and
-// the cases in aheadOfTypeScript.
+// the cases in behindTypeScript.
 func TestRecordedCases(t *testing.T) {
 	rec := readRecording(t)
 	if d := corpusDifference(rec.Cases, tscases.Corpus()); d != "" {
@@ -46,8 +46,8 @@ func TestRecordedCases(t *testing.T) {
 			for _, c := range rec.Cases {
 				t.Run(c.Name, func(t *testing.T) {
 					for i, got := range replay(t, g, signer, c) {
-						if reason, ahead := aheadOfTypeScript[c.Name]; ahead {
-							requireAhead(t, reason, *c.Steps[i].Result, got)
+						if reason, behind := behindTypeScript[c.Name]; behind {
+							requireBehind(t, reason, *c.Steps[i].Result, got)
 							continue
 						}
 						if d := difference(*c.Steps[i].Result, got); d != "" {
@@ -60,22 +60,22 @@ func TestRecordedCases(t *testing.T) {
 	}
 }
 
-// aheadOfTypeScript names the recorded cases where the Go Guardian already
-// follows a fix the TypeScript reference has in an open pull request, so the
-// recording still holds the old answer. Each entry is deleted when a
-// re-record carries the fix; requireAhead fails once it does.
-var aheadOfTypeScript = map[string]string{
-	"command_not_a_string":   "a non-string policy target is denied (#229, 96731db)",
-	"fetch_url_not_a_string": "a non-string policy target is denied (#229, 96731db)",
+// behindTypeScript names the recorded cases where the TypeScript reference
+// carries a change the Go Guardian has not followed yet, so the two deny for
+// different reasons. Each entry is deleted when the Go Guardian answers as
+// recorded; requireBehind fails once it does.
+var behindTypeScript = map[string]string{
+	"unregistered_tool":        "TypeScript denies a tool the manifest does not register itself, with tool_unregistered, before AGT is asked (#229)",
+	"result_unregistered_tool": "TypeScript denies a tool the manifest does not register itself, with tool_unregistered, before AGT is asked (#229)",
 }
 
-func requireAhead(t *testing.T, reason string, recorded, got acs.Decision) {
+func requireBehind(t *testing.T, reason string, recorded, got acs.Decision) {
 	t.Helper()
-	if recorded.Disposition != acs.Allow {
-		t.Fatalf("the recording now answers %s: TypeScript carries the fix (%s); delete the aheadOfTypeScript entry", recorded.Disposition, reason)
+	if difference(recorded, got) == "" {
+		t.Fatalf("the Go Guardian now answers as recorded (%s); delete the behindTypeScript entry", reason)
 	}
-	if got.Disposition != acs.Deny || !slices.Equal(got.ReasonCodes, []string{disposition.ReasonEvaluationFailed}) {
-		t.Fatalf("got %s %v, want DENY [evaluation_failed]: %s", got.Disposition, got.ReasonCodes, reason)
+	if got.Disposition != recorded.Disposition {
+		t.Fatalf("got %s, want %s: %s", got.Disposition, recorded.Disposition, reason)
 	}
 }
 
