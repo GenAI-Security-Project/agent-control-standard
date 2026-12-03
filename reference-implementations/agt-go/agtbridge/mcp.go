@@ -37,8 +37,11 @@ type projection struct {
 	outputs []string
 	// task is set for a response that acknowledges a task: the tool's output
 	// arrives later.
-	task    bool
-	wrapped bool
+	task bool
+	// taskOutput is set for a response to tasks/result or tasks/get and for
+	// notifications/tasks, which carry a task's output.
+	taskOutput bool
+	wrapped    bool
 }
 
 // errMCPResultUnreadable is a wrapped MCP response whose result or error does
@@ -51,6 +54,13 @@ var errMCPResultUnreadable = errors.New("the wrapped MCP response cannot be read
 // is an error.
 func project(req acs.Request, calls map[string]string) (projection, error) {
 	_, m, ok := method.WrappedMethod(req.Method, mcp.Protocol)
+	if ok && (m == mcp.TasksResult || m == mcp.TasksGet || m == mcp.NotificationsTasks) {
+		msg, err := mcp.Read(m, req.Params.Payload)
+		if err != nil {
+			return projection{}, err
+		}
+		return projection{req: req, taskOutput: msg.IsResponse() || m == mcp.NotificationsTasks}, nil
+	}
 	if !ok || m != mcp.ToolsCall {
 		return projection{req: req}, nil
 	}

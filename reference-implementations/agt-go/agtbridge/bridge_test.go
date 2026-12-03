@@ -750,11 +750,10 @@ func TestWrappedMCPUndecodableResponseWithoutAResultPolicy(t *testing.T) {
 	}
 }
 
-// A task's acknowledgement carries no output of the tool, so AGT's stock
-// policy, which reads outputs[0], is not asked and the acknowledgement is
-// allowed, in both forms.
+// No policy reads a task's output, which arrives in tasks/result or tasks/get.
+// So while a result policy is set, a task's acknowledgement is DENY
+// mcp_result_unreadable, in both forms; without one it is allowed.
 func TestWrappedMCPTaskAcknowledgement(t *testing.T) {
-	stock := newEngine(t, agtbridge.Options{})
 	for name, result := range map[string]map[string]any{
 		"mcp_2025_11_25":  {"task": map[string]any{"taskId": "t1", "status": "working"}},
 		"tasks_extension": {"resultType": "task", "taskId": "t1", "status": "working"},
@@ -762,13 +761,7 @@ func TestWrappedMCPTaskAcknowledgement(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			in := input(t, "protocols/MCP/tools/call", map[string]any{"jsonrpc": "2.0", "id": 3, "result": result})
 			in.Session.MCPCalls = map[string]string{"3": "Bash"}
-			d, err := stock.Decide(context.Background(), in)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if d.Disposition != acs.Allow {
-				t.Fatalf("got %s %v, want ALLOW", d.Disposition, d.ReasonCodes)
-			}
+			assertTaskDecision(t, in)
 		})
 	}
 	// Each of these carries something the model reads, or is no task, so the
@@ -798,6 +791,55 @@ func TestWrappedMCPTaskAcknowledgement(t *testing.T) {
 				t.Fatalf("the policy read %s, without %q", read, tt.reads)
 			}
 		})
+	}
+}
+
+// While a result policy is set, a response to tasks/result or tasks/get, and
+// notifications/tasks, which carry a task's output, are DENY
+// mcp_result_unreadable; without one they are allowed. The requests carry no
+// output and are allowed.
+func TestWrappedMCPTaskOutput(t *testing.T) {
+	output := []any{map[string]any{"type": "text", "text": "token ghp_abcdef123456 here"}}
+	for _, m := range []string{"tasks/result", "tasks/get"} {
+		t.Run(m, func(t *testing.T) {
+			result := map[string]any{"content": output}
+			if m == "tasks/get" {
+				// The Tasks extension returns the task, its output in result.
+				result = map[string]any{"taskId": "t1", "status": "completed", "result": result}
+			}
+			in := input(t, "protocols/MCP/"+m, map[string]any{"jsonrpc": "2.0", "id": 4, "result": result})
+			assertTaskDecision(t, in)
+			request := input(t, "protocols/MCP/"+m, map[string]any{"jsonrpc": "2.0", "id": 4, "method": m, "params": map[string]any{"taskId": "t1"}})
+			if d, err := newEngine(t, agtbridge.Options{}).Decide(context.Background(), request); err != nil || d.Disposition != acs.Allow {
+				t.Fatalf("the %s request got %+v, %v, want ALLOW", m, d.Decision, err)
+			}
+		})
+	}
+	t.Run("notifications/tasks", func(t *testing.T) {
+		assertTaskDecision(t, input(t, "protocols/MCP/notifications/tasks", map[string]any{"jsonrpc": "2.0", "method": "notifications/tasks", "params": map[string]any{
+			"taskId": "t1", "status": "completed", "result": map[string]any{"content": output},
+		}}))
+	})
+}
+
+// assertTaskDecision checks that the stock policy, which has a result policy,
+// answers DENY mcp_result_unreadable to in, and that an engine whose policy
+// checks only tool calls, and so has no result policy, allows it.
+func assertTaskDecision(t *testing.T, in guardian.PolicyInput) {
+	t.Helper()
+	d, err := newEngine(t, agtbridge.Options{}).Decide(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Disposition != acs.Deny || !slices.Contains(d.ReasonCodes, "mcp_result_unreadable") {
+		t.Fatalf("with a result policy got %s %v, want DENY mcp_result_unreadable", d.Disposition, d.ReasonCodes)
+	}
+	d, err = engineOver(t, verdictEvaluator{Decision: "allow"}).Decide(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Disposition != acs.Allow || len(d.ReasonCodes) != 0 {
+		t.Fatalf("without a result policy got %s %v, want ALLOW", d.Disposition, d.ReasonCodes)
 	}
 }
 

@@ -32,6 +32,16 @@ const ToolsCall = "tools/call"
 // issued.
 const NotificationsCancelled = "notifications/cancelled"
 
+// TasksResult (MCP 2025-11-25) and TasksGet (the MCP Tasks extension) are the
+// MCP methods whose responses carry the output of a tool that ran as a task.
+// NotificationsTasks (the MCP Tasks extension) is the notification in which a
+// server pushes the same task, its output included.
+const (
+	TasksResult        = "tasks/result"
+	TasksGet           = "tasks/get"
+	NotificationsTasks = "notifications/tasks"
+)
+
 // cancelNamesOnlyClientRequestsFrom is the first MCP version in which a
 // notifications/cancelled can name only a request the client issued: a server
 // may cancel only its subscriptions/listen stream. Before it, the server too
