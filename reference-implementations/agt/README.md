@@ -149,7 +149,7 @@ bun run inspector
 Envelope Inspector — tailing .acs/envelopes.jsonl, .acs/audit.jsonl, and .acs/session-context.jsonl
 Ctrl-C to stop.
 
-last_observed_posture=(none observed)  fail-open proceeds=0
+last_observed_posture=(none observed)  fail-open proceeds=0  unenforced=0
 ```
 
 The Inspector prints each envelope as it crosses the wire. See [View the events](#view-the-events) and the [Inspector README](packages/inspector/README.md).
@@ -443,10 +443,10 @@ The `.acs/` directory holds four kinds of local file. None is ever committed.
 |---|---|---|
 | `envelopes.jsonl` | Guardian | Every envelope, both directions, before validation, plus a `finding` line for a fact the spec requires the Guardian to record, such as a `request_id_ref` it cannot resolve |
 | `session-context.jsonl` | Guardian | One hash-chain entry per governed step |
-| `audit.jsonl` | Host shim | Every fail-open proceed and every posture-driven block |
+| `audit.jsonl` | Host shim | Every fail-open proceed, every posture-driven block, and every posture-driven deny the host could not carry out (`unenforced`) |
 | `sessions/<session_id>.json` | Host shim, Claude Code only | The negotiated ServerHello, so the next hook subprocess finds it |
 
-The Inspector reads the first three. Its banner shows the last posture an audit entry carried and a count of fail-open proceeds. This is an audit entry, written when the Guardian was not reachable under the default posture:
+The Inspector reads the first three. Its banner shows the last posture an audit entry carried, a count of fail-open proceeds, and a count of denies the host could not carry out (`unenforced`). This is an audit entry, written when the Guardian was not reachable under the default posture:
 
 ```json
 {"seq":1,"recorded_at":"2026-09-07T16:00:57.216Z","session_id":"demo","method":"steps/toolCallRequest","rpc_id":"dd3a9076-eb7c-45c5-bee8-24bbc33aaa72","posture":"proceed","posture_source":"default","outcome":"proceeded","failure":{"kind":"transport","message":"Unable to connect. Is the computer able to access the url?"},"session_failure":{"kind":"handshake_failed","message":"Unable to connect. Is the computer able to access the url?"}}
@@ -520,7 +520,8 @@ These are known limits of the tree as it stands. None is fixed.
 - **Memory and disk grow without bound.** The Guardian's session store keeps at most 1024 sessions and evicts the least recently written one, but it bounds sessions, not the steps within one. The envelope log, the audit log and the session-context log have no rotation and no size cap. A long-lived Guardian grows until something else stops it.
 - **Log writes sit on the decision path.** The Guardian writes two synchronous file appends per request in a single-threaded server. A slow disk blocks every in-flight decision.
 - **The egress gate has three measured soft spots.** A shell command whose destination the extractor cannot parse falls through to `allow`, not `deny`. With the shipped allowlist, any command whose text contains an off-list URL is denied, whether or not it reaches that URL. A `WebFetch` URL reaches AGT's gate with no parsing, so four userinfo-style URL shapes pass on the fetch route and fail on the shell route. Closing the last one means editing a `.rego` file, which this project does not do.
-- **The result gate assumes one output shape per hook.** A `WebFetch` result has no `stdout`, so the result gate is not widened to it. Under the default posture, widening it would proceed on every fetch result with an audit entry. This is recorded and unassigned.
+- **The result gate reads only the output shapes the hookmap names.** `outputs.by_tool` gives `Read` its own path, `file.content`. A `WebFetch` result has neither `stdout` nor an entry there, so the result gate is not widened to it. Under the default posture, widening it would proceed on every fetch result with an audit entry. This is recorded and unassigned.
+- **`Read` is governed on text only.** An image or a PDF comes back as `file.base64` and a notebook as `file.cells`, with no `file.content`, so the result gate cannot build a request and the posture decides. Measured on Claude Code 2.1.325: under `proceed` the output reaches the model with a `host_configuration` audit entry. Under `deny` the hook exits 2, Claude Code still delivers the output, and the audit entry says `unenforced` (#375). #568, the follow-up to #330, covers these types.
 - **`modified_content` has no builder.** The Guardian never emits it and both hosts refuse it.
 - **The audit sequence number can collide.** Two Claude Code hooks that run at the same time read the same log length and write the same `seq`.
 - **Session state is measured in pieces.** No single test drives a real Guardian over two steps against the real bundle and asserts the labels, because AGT propagates the labels it is given and originates none.
@@ -578,7 +579,7 @@ The quickstart requires one shared secret in the Guardian and host environments;
 |---|---|---|
 | `ACS_GUARDIAN_URL` | `http://localhost:8787/acs` | Where the shim sends envelopes |
 | `ACS_SESSION_DIR` | `.acs/sessions` under `CLAUDE_PROJECT_DIR`, or under the working directory when Claude Code does not set it | Where the negotiated ServerHello is stored, one file per session, and under `applied/`, which request a result names for a call the shim retried |
-| `ACS_AUDIT_LOG` | `.acs/audit.jsonl` | Where fail-open proceeds and posture-driven blocks are written |
+| `ACS_AUDIT_LOG` | `.acs/audit.jsonl` | Where fail-open proceeds, posture-driven blocks, and posture-driven denies the host could not carry out (`unenforced`) are written |
 | `ACS_HOOKMAP_PATH` | `hosts/claude-code/claude-code.hookmap.yaml` | Which hookmap to load. This changes what governance means for the host. Leave it unset in a deployment |
 | `ACS_HMAC_SECRET` | required with the standalone Guardian | The same base64-encoded secret supplied to the Guardian; signs requests and verifies results and errors. Omission is compatibility mode for an explicitly unsecured in-process Guardian, not ACS-Core |
 | `ACS_HMAC_KEY_ID` | required with `ACS_HMAC_SECRET` | The same label supplied to the Guardian. Every request names the secret by it, and a response that names another label is rejected. Setting only one of the two is a configuration error |
