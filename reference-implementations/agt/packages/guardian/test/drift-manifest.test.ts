@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { startGuardian } from "../src/index.ts";
 import { toolCallEnvelope } from "./helpers/envelopes.ts";
+import { handshakeFor } from "../../../test/helpers/handshake.ts";
 
 // The README and the header of policy/manifest.drift.yaml say this manifest
 // does not reach `warn` today. These tests are what keeps that true. Whoever
@@ -11,10 +12,13 @@ import { toolCallEnvelope } from "./helpers/envelopes.ts";
 async function decide(manifestPath: string, command: string): Promise<Record<string, unknown>> {
   const guardian = await startGuardian({ port: 0, manifestPath });
   try {
+    // The Guardian answers a step only after handshake/hello declares its method (§4).
+    const envelope = toolCallEnvelope(command);
+    await handshakeFor(guardian.url, envelope);
     const res = await fetch(guardian.url, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(toolCallEnvelope(command)),
+      body: JSON.stringify(envelope),
     });
     const body = (await res.json()) as { result?: Record<string, unknown> };
     return body.result as Record<string, unknown>;
