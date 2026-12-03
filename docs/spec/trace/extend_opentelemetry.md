@@ -153,7 +153,7 @@ The span carries the join pair (`acs.session.id` and `acs.request_id`), the tool
         {
           "key": "acs.chain_hash",
           "value": {
-            "stringValue": "3aa3e605a2715d3e17e85e36969fdfdfdd5e15a942e66d696c54d6eb3fc2b15c"
+            "stringValue": "a166d8aef9c2fb8b9f2a764eabe773cac912aadb17626f83a2f50b6760c75906"
           }
         }
       ],
