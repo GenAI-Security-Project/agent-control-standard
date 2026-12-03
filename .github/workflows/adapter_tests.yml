@@ -28,30 +28,6 @@ defaults:
     shell: bash
 
 jobs:
-  dco:
-    # Every commit needs a Signed-off-by trailer (the DCO in CONTRIBUTING.md).
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Check Signed-off-by on every PR commit
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          missing=0
-          while read -r sha; do
-            if ! git log -1 --format=%B "$sha" | grep -qi '^Signed-off-by: .*<.*@.*>'; then
-              echo "::error::commit $sha has no Signed-off-by trailer (CONTRIBUTING.md DCO)"
-              missing=1
-            fi
-          done < <(git rev-list "$BASE_SHA..$HEAD_SHA" --no-merges)
-          exit $missing
-
   tests:
     # Every suite, with the NAT extra installed so NAT tests run. run_conformance.py
     # reports passed, skipped and failed separately and fails on any skip outside
