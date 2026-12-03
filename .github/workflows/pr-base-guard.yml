@@ -1,11 +1,18 @@
 # Lets only promotions reach the branch that publishes on merge. tools/base_branch_guard.py
 # says what counts as a promotion and why.
 #
-# pull_request_target runs this workflow and the guard as they stand on main, so a pull
-# request cannot rewrite the check that judges it. That trigger is dangerous only when a
-# job runs code from the pull request, and this one never does: it checks out main, fetches
-# the pull request's head as git objects, and compares trees with git plumbing. The token is
-# read-only and is not persisted.
+# pull_request_target runs this workflow file as it stands on integration, the default
+# branch, and the job below runs the guard script as it stands on main. That means a pull
+# request into main cannot change either file from its own branch.
+#
+# A change to this file that merges into integration does change how pull requests into
+# main are judged. So does a full promotion, because it brings integration's copy of
+# tools/base_branch_guard.py to main. Code-owner review covers both for everyone who cannot
+# bypass the protect-integration ruleset. Repository admins can bypass it.
+#
+# The trigger is dangerous only when a job runs code from the pull request, and this one
+# never does: it checks out main, fetches the pull request's head as git objects, and
+# compares trees with git plumbing. The token is read-only and is not persisted.
 #
 # The job id below is the check run name the protect-main ruleset requires. Renaming the
 # job without renaming the required check leaves a required status check that never
@@ -13,7 +20,7 @@
 name: PR base guard
 
 on:
-  # zizmor flags every pull_request_target. The paragraph above is why this one is safe.
+  # zizmor flags every pull_request_target. The comments above say why this one is safe.
   pull_request_target: # zizmor: ignore[dangerous-triggers]
     branches: ["main"]
     # edited covers a pull request whose base is changed to main after it was opened.

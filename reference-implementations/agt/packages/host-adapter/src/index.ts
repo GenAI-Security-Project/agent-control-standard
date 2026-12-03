@@ -19,8 +19,10 @@ export {
 } from "./build-envelope.ts";
 export {
   createGuardianClient,
+  GuardianInternalError,
   GuardianResponseMismatchError,
   GuardianResultCorrelationError,
+  GuardianSignatureError,
   GuardianTimeoutError,
   type DecisionOrFailure,
   type GuardianClient,
@@ -29,6 +31,7 @@ export {
   type JsonRpcSuccessResponse,
   type JsonRpcErrorResponse,
   type PostOptions,
+  type GuardianClientOptions,
 } from "./guardian-client.ts";
 export { renderDecision, type HostOutput } from "./render-decision.ts";
 // The ACS decision message every seam below speaks, and the one refinement of
@@ -63,6 +66,7 @@ export {
   type GovernedStep,
 } from "./govern-step.ts";
 export {
+  HelloRefusedError,
   negotiateSessionConfig,
   resolveSessionConfig,
   ServerHelloInvalidError,
@@ -144,3 +148,11 @@ export { validateDecision, type ValidateDecisionContext } from "./validate-decis
 // underlying Set -- see reserved-segments.ts's own header for why the Set
 // itself stays module-private.
 export { isReservedSegment, findReservedKey } from "./reserved-segments.ts";
+export {
+  signEnvelope,
+  verifyResponseSignature,
+  hmacKeyFromEnv,
+  type HmacKey,
+  type SignedAcsRequestEnvelope,
+  type ResponseSignatureVerificationResult,
+} from "./sign-envelope.ts";

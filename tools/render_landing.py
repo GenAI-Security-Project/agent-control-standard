@@ -469,8 +469,13 @@ def show_release(page: str, spec: str, release: str) -> str:
     namespace really are the specification version.
     """
     # The schemas are published under the specification version, so naming them with the
-    # release would point a reader at a path that does not exist.
-    number = re.compile(rf"(?<![\w/.-])v{re.escape(spec)}(?!\w|\.\d)(?!\s+schemas?\b)")
+    # release would point a reader at a path that does not exist. A version right after
+    # "specification" or "spec" names the specification on purpose, so it stays too: the
+    # live site once called the normative text "specification v0.1.5" (issue #771).
+    number = re.compile(
+        rf"(?<![\w/.-])(?<!\b[Ss]pecification\s)(?<!\b[Ss]pec\s)"
+        rf"v{re.escape(spec)}(?!\w|\.\d)(?!\s+schemas?\b)"
+    )
     literal = 0
     out = []
     for part in re.split(r"(<[^>]*>)", page):
