@@ -16,6 +16,7 @@ import (
 
 	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/acs"
 	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/guardian"
+	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/internal/chain"
 )
 
 // TestSessionContextStore runs the SessionContextStore contract against
@@ -228,6 +229,10 @@ func TestSessionContextStore(t *testing.T, newStore func(t *testing.T) guardian.
 		appendOK(t, store, "s1", guardian.Append{Reservation: guardian.Reservation{RequestID: "r1"}, Entry: entry(1, ""), Lineage: []string{"p1", "p2"}})
 		extension := entry(2, digest(1))
 		extension.StepID = "step-1"
+		extension, err := chain.Seal(extension, digest(1))
+		if err != nil {
+			t.Fatal(err)
+		}
 		appendOK(t, store, "s1", guardian.Append{Reservation: guardian.Reservation{RequestID: "r2"}, ExpectedHead: digest(1), Entry: extension, Lineage: []string{"p2", "p3"}})
 		s, _, err := store.Load(ctx, "s1")
 		if err != nil {
@@ -480,21 +485,25 @@ func requireHead(t *testing.T, store guardian.SessionContextStore, sessionID, he
 	}
 }
 
-// digest is a stand-in entry_hash: the store keeps digests, it never
-// computes them.
+// digest is the entry_hash of entry n in the chain 1, 2, ..., n.
 func digest(n int) string {
-	return fmt.Sprintf("%064x", n)
+	hash := ""
+	for i := 1; i <= n; i++ {
+		hash = entry(i, hash).EntryHash
+	}
+	return hash
 }
 
+// entry is entry n after previous, sealed as the Guardian seals it, so a
+// store that checks entry_hash keeps it.
 func entry(n int, previous string) acs.ContextEntry {
-	e := acs.ContextEntry{
-		EntryID:   fmt.Sprint(n),
-		StepID:    fmt.Sprintf("step-%d", n),
-		StepType:  acs.StepToolCallRequest,
-		EntryHash: digest(n),
-	}
-	if previous != "" {
-		e.PreviousHash = &previous
+	e, err := chain.Seal(acs.ContextEntry{
+		EntryID:  fmt.Sprint(n),
+		StepID:   fmt.Sprintf("step-%d", n),
+		StepType: acs.StepToolCallRequest,
+	}, previous)
+	if err != nil {
+		panic(err)
 	}
 	return e
 }
