@@ -119,6 +119,8 @@ import {
   createAuditSink,
   createGuardianClient,
   createMemoryAppliedRequestStore,
+  hmacKeyFromEnv,
+  type HmacKey,
   createMemorySessionConfigStore,
   DEFAULT_TIMEOUT_MS,
   governStep,
@@ -130,6 +132,7 @@ import {
   // and would still audit.
   governsTool,
   loadHookmap,
+  negotiateSessionConfig,
   resolveSessionConfig,
   toSessionUuid,
   // `AuditSink`/`GuardianClient`/`SessionConfigStore` -- the three
@@ -1188,6 +1191,10 @@ type Deployment = {
    * under a fresh id (issue #351). In memory here, for the same reason
    * `store` is. */
   readonly appliedRequests: AppliedRequestStore;
+  readonly hmacKey?: HmacKey;
+  /** Why the HMAC key could not be read, if it could not. Thrown from every
+   * hook rather than from the factory: see `AcsPlugin`. */
+  readonly hmacKeyError?: unknown;
 };
 
 /**
@@ -1274,6 +1281,8 @@ async function runExchange(
   input: { tool: string; sessionID: string; callID: string },
   assemble: (tool: string, sessionID: string) => AssembledStep,
 ): Promise<void> {
+  if (deployment.hmacKeyError !== undefined) throw deployment.hmacKeyError;
+
   // `tool` first, ahead of the `tools` check below: a list membership test
   // cannot tell a malformed `tool` from a genuinely out-of-scope one, so a
   // broken host contract for `tool` has to be refused here, the same
@@ -1323,15 +1332,15 @@ async function runExchange(
   // mixed.
   const { payload, live } = assemble(input.tool, input.sessionID);
 
-  const session = await resolveSessionConfig(
-    {
-      guardian: deployment.guardian,
-      agentId: deployment.hookmap.host,
-      sessionId: toSessionUuid(input.sessionID),
-      timeoutMs: DEFAULT_TIMEOUT_MS,
-    },
-    deployment.store,
-  );
+  const handshake = {
+    guardian: deployment.guardian,
+    agentId: deployment.hookmap.host,
+    sessionId: toSessionUuid(input.sessionID),
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+    hmacKey: deployment.hmacKey,
+  };
+  const session = await resolveSessionConfig(handshake, deployment.store);
+  const renegotiate = () => negotiateSessionConfig(handshake, deployment.store);
 
   const governed = await governStep({
     hookEventName,
@@ -1356,6 +1365,8 @@ async function runExchange(
     // the actual command through. Both of this shim's gates pass through
     // here, so this one line is both of its call sites.
     scopedTool: input.tool,
+    hmacKey: deployment.hmacKey,
+    renegotiate,
   });
 
   applyOpenCodeOutput(governed.output, live);
@@ -1401,9 +1412,21 @@ export const AcsPlugin: Plugin = async () => {
   // Built once, here, and handed to `runExchange` on every call -- the four
   // this deployment runs on, in one object so the exchange both gates
   // share can take them as one argument.
+  // Not thrown here, unlike the hookmap checks above: an HMAC secret set
+  // without its ACS_HMAC_KEY_ID is the likeliest misconfiguration after an
+  // upgrade, and a factory throw would unload this plugin and leave every
+  // tool ungoverned. Thrown from each hook instead, so every tool call is
+  // refused until the deployment is fixed.
+  let hmacKey: HmacKey | undefined;
+  let hmacKeyError: unknown;
+  try {
+    hmacKey = hmacKeyFromEnv();
+  } catch (error) {
+    hmacKeyError = error;
+  }
   const deployment: Deployment = {
     hookmap,
-    guardian: createGuardianClient(process.env.ACS_GUARDIAN_URL ?? DEFAULT_GUARDIAN_URL),
+    guardian: createGuardianClient(process.env.ACS_GUARDIAN_URL ?? DEFAULT_GUARDIAN_URL, { hmacKey }),
     audit: createAuditSink({ path: process.env.ACS_AUDIT_LOG ?? ".acs/audit.jsonl" }),
     // In memory: one plugin object per session, so the negotiated config
     // survives in a variable and the second hook of a session skips the
@@ -1411,6 +1434,8 @@ export const AcsPlugin: Plugin = async () => {
     // adapter never learns which host is running.
     store: createMemorySessionConfigStore(),
     appliedRequests: createMemoryAppliedRequestStore(),
+    hmacKey,
+    hmacKeyError,
   };
 
   // Named as a const rather than returned inline, so `Object.keys` below
