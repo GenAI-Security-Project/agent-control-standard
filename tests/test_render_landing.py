@@ -313,6 +313,13 @@ def test_main_ties_the_page_to_the_stylesheet_it_was_built_with(tmp_path):
     ("<p>v0.1.01</p>", "<p>v0.1.01</p>"),
     ("<p>not supported in v0.1.0.</p>", "<p>not supported in v0.1.4.</p>"),
     ("<p>v0.1.0.1</p>", "<p>v0.1.0.1</p>"),
+    # A sentence that names the specification version means it (issue #771): the live
+    # site said "the normative text of specification v0.1.5", a version that never existed.
+    ("<p>the normative text of specification v0.1.0.</p>", "<p>the normative text of specification v0.1.0.</p>"),
+    ("<li>Specification v0.1.0 defines HTTP(S)</li>", "<li>Specification v0.1.0 defines HTTP(S)</li>"),
+    ("<p>for spec v0.1.0, as of release 0.1.5</p>", "<p>for spec v0.1.0, as of release 0.1.5</p>"),
+    ("<p>Spec\nv0.1.0 and ACS v0.1.0</p>", "<p>Spec\nv0.1.0 and ACS v0.1.4</p>"),
+    ("<p>the respec v0.1.0</p>", "<p>the respec v0.1.4</p>"),
 ])
 def test_show_release_changes_prose_and_leaves_literals(before, after):
     assert render_landing.show_release(before, "0.1.0", "0.1.4") == after
