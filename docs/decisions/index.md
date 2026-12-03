@@ -345,7 +345,7 @@ Schema `$id` values sit under the GitHub organization and repository path, not a
 
 **Date:** 2026-08-11 · **Decided by:** project lead · **Status:** decided
 
-The release version, such as 0.1.4, lives in `version.txt` and `pyproject.toml`. The specification version, such as v0.1.0, is what the protocol and the schema identifiers carry. A release can ship without a specification change.
+The release version, such as 0.1.4, lives in `version.txt` and `pyproject.toml`. The specification version, such as `v0.1.0`, is what the protocol and the schema identifiers carry. A release can ship without a specification change.
 
 **Source:** release 0.1.1 in the [changelog](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/CHANGELOG.md).
 
