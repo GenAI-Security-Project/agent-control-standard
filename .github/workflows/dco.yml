@@ -5,7 +5,9 @@
 # integration and promote/* are skipped as heads because their commits already landed and
 # cannot be rewritten, so one old commit would block the sync and promotion pull requests
 # for good. Since PR #464, promotions come from promote/* branches, and base-branch-guard
-# holds those to integration's content. This is the only job that reports the dco check.
+# holds those to integration's content, so promote/* is skipped only into main. A
+# promote/* branch opened into integration is checked like any other. This is the only
+# job that reports the dco check.
 name: DCO
 
 on:
@@ -20,7 +22,7 @@ jobs:
       github.event.pull_request.user.type != 'Bot' &&
       !(github.event.pull_request.head.repo.full_name == github.repository &&
       (github.event.pull_request.head.ref == 'main' || github.event.pull_request.head.ref == 'integration' ||
-      startsWith(github.event.pull_request.head.ref, 'promote/')))
+      (startsWith(github.event.pull_request.head.ref, 'promote/') && github.event.pull_request.base.ref == 'main')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

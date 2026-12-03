@@ -19,7 +19,7 @@ def test_dco_skips_bots_and_the_landed_heads_including_promotion_branches():
     assert "github.event.pull_request.head.repo.full_name == github.repository" in condition
     for head in ("github.event.pull_request.head.ref == 'main'",
                  "github.event.pull_request.head.ref == 'integration'",
-                 "startsWith(github.event.pull_request.head.ref, 'promote/')"):
+                 "(startsWith(github.event.pull_request.head.ref, 'promote/') && github.event.pull_request.base.ref == 'main')"):
         assert head in condition
 
 
