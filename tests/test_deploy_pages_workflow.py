@@ -42,7 +42,9 @@ def test_integration_requires_the_isolated_viewer_suite():
     jobs = load()["jobs"]
     viewer = jobs["viewer"]
     assert viewer["permissions"] == {"contents": "read"}
-    assert viewer["uses"] == "./.github/workflows/agbom-viewer.yml"
+    # GitHub's self-repository form resolves to this repository at the commit that is
+    # running, which zizmor's self-repository audit asks for (code scanning alert 18).
+    assert viewer["uses"] == "$/.github/workflows/agbom-viewer.yml"
     assert viewer["with"] == {
         "full-suite": "${{ github.event_name == 'pull_request' && github.base_ref == 'integration' }}",
     }
