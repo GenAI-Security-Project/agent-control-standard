@@ -14,6 +14,13 @@ This log leaves out private vulnerability reports and anything about an unfixed 
 
 ## Decisions
 
+### D-054: Ship the FinBot lab with the repository
+
+**Date:** 2026-11-26 · **Decided by:** a project lead · **Status:** decided
+
+The FinBot guided lab was built on its own branch, `refimpl/acs-lab-2026-12-09`, for the OWASP GenAI Security Project workshop at the Agentic AI Security Summit Europe on December 9, 2026. The lab now merges into `integration` and reaches `main` through the usual promotion, so `labs/finbot` ships with the repository and anyone who clones it can run the lab at home. The documentation site gets a top-level Labs section. Its pages include the lab's own files, so each guide exists once and the site can't drift from the repository.
+
+**Source:** [PR #672](https://github.com/GenAI-Security-Project/agent-control-standard/pull/672) and [issue #591](https://github.com/GenAI-Security-Project/agent-control-standard/issues/591).
 ### D-053: Give four workstream leads the project leads' review rights outside the specification
 
 **Date:** 2026-11-26 · **Decided by:** a project lead · **Status:** decided
@@ -338,7 +345,7 @@ Schema `$id` values sit under the GitHub organization and repository path, not a
 
 **Date:** 2026-08-11 · **Decided by:** project lead · **Status:** decided
 
-The release version, such as 0.1.4, lives in `version.txt` and `pyproject.toml`. The specification version, such as v0.1.0, is what the protocol and the schema identifiers carry. A release can ship without a specification change.
+The release version, such as 0.1.4, lives in `version.txt` and `pyproject.toml`. The specification version, such as `v0.1.0`, is what the protocol and the schema identifiers carry. A release can ship without a specification change.
 
 **Source:** release 0.1.1 in the [changelog](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/CHANGELOG.md).
 

@@ -67,9 +67,9 @@ permissions: {}
 jobs:
   reconcile:
     runs-on: ubuntu-latest
-    # The reconciler makes one API call per drifted item and the board carries roughly
-    # a hundred. A normal night is a handful of calls; a backfill after an outage is
-    # the case this limit is sized for.
+    # The reconciler makes one API call per drifted item, and the board carried about
+    # 700 items in December 2026. A normal night is a handful of calls; a backfill after
+    # an outage is the case this limit is sized for.
     timeout-minutes: 15
     permissions:
       contents: read
@@ -88,7 +88,7 @@ jobs:
 
       - name: Mint an installation token for the organization
         id: token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           # client-id, not app-id: create-github-app-token deprecated app-id and
           # annotates every run that uses it. Both identify the same App and neither is
@@ -100,7 +100,16 @@ jobs:
           # organization_projects: write plus read on this repository's issues and
           # pull requests, which is the whole grant. It cannot write code, change
           # settings, or reach any other repository.
-          owner: ${{ github.repository_owner }}
+          # zizmor's github-app audit flags an owner-wide token. That scope is the
+          # point here: the board belongs to the organization, and a token scoped
+          # to this repository cannot reach it (comment above). The permission
+          # inputs below hold it to the grant it needs.
+          owner: ${{ github.repository_owner }} # zizmor: ignore[github-app]
+          # Ask for exactly the grant above, so the token stays this narrow even
+          # if someone later widens the App's installation.
+          permission-organization-projects: write
+          permission-issues: read
+          permission-pull-requests: read
 
       - name: Reconcile the board
         env:
@@ -139,3 +148,34 @@ jobs:
           echo "::group::Pass 2, Status for anything pass 1 added"
           python3 tools/apply_governance.py --only board --apply
           echo "::endgroup::"
+
+  alarm:
+    # A failed scheduled run emails only whoever last edited the cron line above. The
+    # reconcile failed every night from 2026-11-17 to 2026-12-03 and nobody saw it, so
+    # after every run that applies, this job tells the project leads on the roadmap health
+    # issue when the result changes (tools/board_alarm.py). A manual dry run changes
+    # nothing on the board, so it raises no alarm.
+    needs: reconcile
+    # Only on the default branch: a run from any other branch cannot read the App key, so
+    # its failure says nothing about the board.
+    if: always() && github.ref_name == github.event.repository.default_branch && (github.event_name == 'schedule' || inputs.apply)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The Actions token, not the App token: it can comment on this repository's issues and
+    # nothing else. No environment, so this job never sees the App key.
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tell the project leads when the result changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECONCILE_RESULT: ${{ needs.reconcile.result }}
+          ROADMAP_HEALTH_ISSUE: ${{ vars.ROADMAP_HEALTH_ISSUE }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -I -S tools/board_alarm.py

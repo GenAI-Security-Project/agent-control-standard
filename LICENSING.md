@@ -12,12 +12,13 @@ Copyright 2025-2026 The OWASP GenAI Security Project and the ACS contributors.
 | `.github/**` | Apache License 2.0 | `Apache-2.0` |
 | `pyproject.toml`, `uv.lock`, `mkdocs.yml`, `.vscode/**` | Apache License 2.0 | `Apache-2.0` |
 | Code samples embedded in any Markdown file | Apache License 2.0 | `Apache-2.0` |
+| `docs/spec/inspect/agbom-viewer/**` except `assets/**` | Apache License 2.0 | `Apache-2.0` |
 | `docs/**` | CC BY-SA 4.0 | `CC-BY-SA-4.0` |
 | `README.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `CONTRIBUTORS.md`, `STYLE.md`, `SPEC_REVIEW_PRINCIPLES.md`, `LICENSING.md` | CC BY-SA 4.0 | `CC-BY-SA-4.0` |
 | `landing/**`, `tools/**`, `tests/**` | Apache License 2.0 | `Apache-2.0` |
 | `overrides/**` | CC BY-SA 4.0 | `CC-BY-SA-4.0` |
 | `design/**` | CC BY-SA 4.0 | `CC-BY-SA-4.0` |
-| `landing/assets/fonts/**` | SIL Open Font License 1.1 | `OFL-1.1` |
+| `landing/assets/fonts/**`, `docs/spec/inspect/agbom-viewer/assets/**` | SIL Open Font License 1.1 | `OFL-1.1` |
 | `CHANGELOG.md` | CC BY-SA 4.0 | `CC-BY-SA-4.0` |
 | `reference-implementations/agt/policy/lib/**` | MIT License, Copyright (c) Microsoft Corporation | `MIT` |
 | Everything else, including any new top-level directory | Apache License 2.0 | `Apache-2.0` |
@@ -33,7 +34,7 @@ Code samples inside the documentation carry the Apache 2.0 grant, not the ShareA
 The design tokens in `landing/assets/acs.css`, the diagram geometry in
 `landing/assets/starburst.svg`, and the mark in `landing/assets/icon.svg`, which is
 duplicated at `docs/assets/icon.svg` because MkDocs requires a theme logo inside its own
-documentation directory, derive from agentcontrolstandard.org, which the OWASP GenAI
+documentation directory, derive from the project's deprecated legacy website, which the OWASP GenAI
 Security Project operates and which is built from a separate repository. They are used
 here as the project's own work. Both copies of the mark are covered by the
 `landing/**` row above.

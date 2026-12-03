@@ -29,11 +29,25 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  viewer:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/agbom-viewer.yml
+    with:
+      full-suite: ${{ github.event_name == 'pull_request' && github.base_ref == 'integration' }}
+
   test:
+    needs: viewer
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
+      # Keep the required status red when the isolated Viewer checks fail.
+      - name: Require Viewer checks
+        if: needs.viewer.result != 'success'
+        run: exit 1
+
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,7 +56,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.9.9"
 
@@ -106,7 +120,7 @@ jobs:
         run: python3 -I -S tools/fetch_roadmap.py --out "$RUNNER_TEMP/roadmap-data.json"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.9.9"
           # setup-uv defaults this input to the job token, which now carries issues: read.

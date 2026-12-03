@@ -2,6 +2,66 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once it reaches 1.0.0. Pre-1.0 releases MAY change the ACS-Core baseline and the Trace mappings in patch versions. The wire format version (`acs_version` in the handshake, and the `v0.1.0` in every schema `$id`) evolves separately in the `specification/` directory.
 
+## [Unreleased]
+
+## [0.1.6] - 2026-12-03
+
+Release 0.1.6 ships the FinBot guided lab, signs every request and response in the TypeScript Guardian, adds a Codex adapter and an AgBOM Viewer, and blocks more Guardian failures. The specification version stays v0.1.0.
+
+### Changed: act on these before you upgrade
+
+- The gateway's model port now requires a client token whenever the gateway holds the model key. This is a breaking configuration change: a gateway that sets `ACS_UPSTREAM_KEY_FILE` refuses to start unless `ACS_GATEWAY_CLIENT_TOKEN_FILE` names a token file. Before you upgrade, create the file and give the token to every client of the model port, which sends it as `Authorization: Bearer <token>`. Before this change, anyone who could reach the model port spent the operator's key. A gateway without a key file is unchanged. The file rules and the upgrade steps are in `adapters/gateway/README.md` ([PR #649](https://github.com/GenAI-Security-Project/agent-control-standard/pull/649)).
+- The TypeScript Guardian in `reference-implementations/agt` and its Claude Code shim now sign and verify every request and response. Both need the same `ACS_HMAC_SECRET` and `ACS_HMAC_KEY_ID`, and neither has a default. The Guardian answers a step only after `handshake/hello` declares its method, and answers `-32003` until then. It refuses a replayed request and one whose timestamp is out of window. A reply whose signature is invalid, or can't be checked, blocks the step whatever the posture ([PR #229](https://github.com/GenAI-Security-Project/agent-control-standard/pull/229) by Jason Crittenden, issues #141, #142, #165 and #199, and [PR #757](https://github.com/GenAI-Security-Project/agent-control-standard/pull/757)).
+- The AGT host adapter now blocks the step when the Guardian endpoint answers with an HTTP 4xx other than 408, whatever the posture. That covers an authenticating proxy's 401 or 403 and, as D-046 decided, a 429 ([PR #544](https://github.com/GenAI-Security-Project/agent-control-standard/pull/544) by Santosh Kumar Puppala).
+- The Claude Code shim's audit log has a new outcome, `unenforced`, for a posture `deny` at the result gate that Claude Code can't carry out, because its exit 2 there still delivers the output. Update any query that reads the `outcome` field ([PR #615](https://github.com/GenAI-Security-Project/agent-control-standard/pull/615) by Marco Bellingeri).
+
+### Added
+
+- The FinBot guided lab in `labs/finbot`, for the December 9, 2026 session. It runs on Docker, needs no model key, and walks through seven modules: wire the Guardian in, watch it, stop an action, ask a human, clean an output, poison a tool, and forge a decision ([PR #695](https://github.com/GenAI-Security-Project/agent-control-standard/pull/695), issues #585, #586, #587 and #589).
+- A Codex `PreToolUse` adapter, `acs-codex-hook`, in `acs-adapters`. A Guardian can allow, deny or rewrite a shell command, a file patch or a subagent spawn before Codex runs it, over a signed handshake ([PR #162](https://github.com/GenAI-Security-Project/agent-control-standard/pull/162), issue #170).
+- An AgBOM Viewer under ACS Inspect for reviewing the proposed AgBOM mapping to CycloneDX 2.0. It traces fields, shows mapping gaps, follows model AIBOM references and compares snapshots, and runs on local BOMs from a checkout. Pages CI checks its data and tests ([PR #669](https://github.com/GenAI-Security-Project/agent-control-standard/pull/669), [PR #683](https://github.com/GenAI-Security-Project/agent-control-standard/pull/683), [PR #691](https://github.com/GenAI-Security-Project/agent-control-standard/pull/691), [PR #692](https://github.com/GenAI-Security-Project/agent-control-standard/pull/692), [PR #749](https://github.com/GenAI-Security-Project/agent-control-standard/pull/749), by Helen Oakley, issues #666, #676, #719 and #724).
+- The Claude Code host governs `Read`: the request gate sees `file_path` and the result gate sees `file.content`, so a redaction reaches the model in place of the file ([PR #597](https://github.com/GenAI-Security-Project/agent-control-standard/pull/597) by Marco Bellingeri, issue #330).
+- The AGT trace exporter writes the four session and message spans that `otel-mapping.json` defines. A live run has none until the Guardian handles those steps, and the committed sample shows them ([PR #359](https://github.com/GenAI-Security-Project/agent-control-standard/pull/359) by Eli Sherman, part of issue #322).
+- At the Claude Code request gate, the Guardian's reasoning reaches the model as `additionalContext` ([PR #475](https://github.com/GenAI-Security-Project/agent-control-standard/pull/475) by Eli Sherman).
+- A hookmap can declare how its host reports a timeout, and the adapter then sends `exit_status: timeout` ([PR #571](https://github.com/GenAI-Security-Project/agent-control-standard/pull/571), issue #466).
+- `outputs.companions` in the hookmap: a result-gate deny now withholds Bash's stderr along with its stdout ([PR #521](https://github.com/GenAI-Security-Project/agent-control-standard/pull/521) by Aaron Ormerod).
+
+### Changed: reference implementation
+
+- After a `REPLAY_DETECTED` retry or a re-handshake, a result names the request the host acted on ([PR #355](https://github.com/GenAI-Security-Project/agent-control-standard/pull/355), issue #351, and [PR #741](https://github.com/GenAI-Security-Project/agent-control-standard/pull/741)).
+- `loadHookmap` rejects a decision's output paths that collide or have an empty or reserved segment, where a `modify` was dropped at runtime before ([PR #542](https://github.com/GenAI-Security-Project/agent-control-standard/pull/542) by Aaron Ormerod).
+- The Claude Code hook reads piped input fully on Windows, so it can't quit before it decides ([PR #699](https://github.com/GenAI-Security-Project/agent-control-standard/pull/699), issue #111). CI runs on Bun 1.4.5 ([PR #714](https://github.com/GenAI-Security-Project/agent-control-standard/pull/714)).
+- The Go Guardian denies an MCP result its bridge can't decode, and three other items from the Go Guardian review are fixed ([PR #619](https://github.com/GenAI-Security-Project/agent-control-standard/pull/619) by Konstantin Trunin, issue #612). Its deadline tests time only what the Guardian controls ([PR #644](https://github.com/GenAI-Security-Project/agent-control-standard/pull/644), issue #643).
+- The README for `policy/manifest.drift.yaml` now says it denies every call and does not reach `warn` ([PR #541](https://github.com/GenAI-Security-Project/agent-control-standard/pull/541) by Aaron Ormerod, issue #379).
+- `setAtPolicyTargetPath` in the conformance package refuses `__proto__`, `constructor` and `prototype` segments ([PR #759](https://github.com/GenAI-Security-Project/agent-control-standard/pull/759), issue #758).
+- New tests close gaps in the trace exporter, the audit converter and the parallel agteval test, and the posture test reads the transport error's runtime prefix on Bun 1.4 ([PR #657](https://github.com/GenAI-Security-Project/agent-control-standard/pull/657), [PR #665](https://github.com/GenAI-Security-Project/agent-control-standard/pull/665), issue #663, [PR #404](https://github.com/GenAI-Security-Project/agent-control-standard/pull/404)).
+
+### Changed: specification and docs
+
+- The Hooks page's payload summaries match the schemas, and a guard keeps them in step. Nothing normative changes ([PR #498](https://github.com/GenAI-Security-Project/agent-control-standard/pull/498), issue #389).
+- The published docs keep "specification v0.1.0" where a sentence names the specification. Before, the deploy step rewrote it to the release number ([PR #772](https://github.com/GenAI-Security-Project/agent-control-standard/pull/772), issue #771).
+- The public site meets WCAG 2.2 AA for contrast, keyboard use and motion ([PR #659](https://github.com/GenAI-Security-Project/agent-control-standard/pull/659), issue #638). Its Slack links go to the OWASP invite page ([PR #527](https://github.com/GenAI-Security-Project/agent-control-standard/pull/527)), and the About page places ACS in the OWASP GenAI Security Project ([PR #674](https://github.com/GenAI-Security-Project/agent-control-standard/pull/674)).
+- A dogfooding report covers the Claude Code failures that end before there is a step to decide ([PR #522](https://github.com/GenAI-Security-Project/agent-control-standard/pull/522), issue #678).
+
+### Changed: repository
+
+- Only promotions reach `main`, and `tools/promote_pr.py` publishes a single pull request early or builds a full promotion that can't conflict ([PR #464](https://github.com/GenAI-Security-Project/agent-control-standard/pull/464), issue #463). The health report names the replacement promotion built from the current `integration` tip ([PR #735](https://github.com/GenAI-Security-Project/agent-control-standard/pull/735)).
+- 0.2 specification work lands on `release/0.2` (D-052), and a workflow opens a pull request that carries `integration` into it ([PR #675](https://github.com/GenAI-Security-Project/agent-control-standard/pull/675), [PR #677](https://github.com/GenAI-Security-Project/agent-control-standard/pull/677), [PR #773](https://github.com/GenAI-Security-Project/agent-control-standard/pull/773)).
+- `.github/CODEOWNERS` has two owner sets (D-053): the project leads own every path, and four workstream leads own every path outside the specification ([PR #679](https://github.com/GenAI-Security-Project/agent-control-standard/pull/679), [PR #681](https://github.com/GenAI-Security-Project/agent-control-standard/pull/681)). Helen Oakley leads the AgBOM workstream, and its CycloneDX 2.0 mapping is in focus ([PR #662](https://github.com/GenAI-Security-Project/agent-control-standard/pull/662), [PR #667](https://github.com/GenAI-Security-Project/agent-control-standard/pull/667), [PR #668](https://github.com/GenAI-Security-Project/agent-control-standard/pull/668)).
+- owaspacs.org is the project's only site ([PR #443](https://github.com/GenAI-Security-Project/agent-control-standard/pull/443)).
+- The nightly project board reconcile reads a board past 500 items, and a failed run now tells the project leads on the roadmap health issue ([PR #770](https://github.com/GenAI-Security-Project/agent-control-standard/pull/770)). The board's token asks only for the permissions it uses (PR #759).
+- The base-branch guard's comments say where its workflow and script come from ([PR #748](https://github.com/GenAI-Security-Project/agent-control-standard/pull/748)).
+
+### Changed: dependencies
+
+- zizmor 1.30.1 to 1.33.1 ([PR #729](https://github.com/GenAI-Security-Project/agent-control-standard/pull/729)), mkdocs-material 9.7.7 to 9.8.2 ([PR #405](https://github.com/GenAI-Security-Project/agent-control-standard/pull/405)), pytest 9.1.1 to 9.2.0 ([PR #510](https://github.com/GenAI-Security-Project/agent-control-standard/pull/510)), and bun-types 1.3.14 to 1.4.5 ([PR #705](https://github.com/GenAI-Security-Project/agent-control-standard/pull/705)).
+- In CI: `astral-sh/setup-uv` 9.0.0 to 10.4.0 ([PR #708](https://github.com/GenAI-Security-Project/agent-control-standard/pull/708)), `actions/create-github-app-token` 3.2.0 to 3.4.0 ([PR #702](https://github.com/GenAI-Security-Project/agent-control-standard/pull/702)), and `github/codeql-action/upload-sarif` 4.38.0 to 4.39.4 ([PR #710](https://github.com/GenAI-Security-Project/agent-control-standard/pull/710)).
+
+### Known issues
+
+- Four Dependabot alerts on `cryptography` stay open. They come only from the optional `nat` extra, because `nvidia-nat-core` 1.7.0 requires `cryptography<47`. The move from NAT to NVIDIA NeMo Relay in issue #543 removes them. The `pqc` extra uses `cryptography` 50.0.2, which they don't affect.
+- Material for MkDocs, which builds the docs site, reaches end of life on May 5, 2027. Issue #769 tracks the move to a maintained tool.
+
 ## [0.1.5] - 2026-11-20
 
 Release 0.1.5 ships the `integration` branch as decided in D-049. It adds the reference adapters, an OpenAI Responses API gateway, a Go Guardian, and experimental ML-DSA-65 decision signing. The specification version stays v0.1.0. The files at the `/schema/v0.1.0/` URIs change in place again, so name this release, or its commit, when you claim conformance.
