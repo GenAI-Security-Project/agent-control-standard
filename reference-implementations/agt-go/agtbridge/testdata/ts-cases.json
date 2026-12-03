@@ -4,8 +4,8 @@
     "mapping.yaml": "c4d3aefc67db2f20b209fd1bf9febc6e51a81ee2",
     "packages/agt-bridge/package.json": "89dd8140627b2d01abc67fc8f59e531cc0850c40",
     "packages/agt-bridge/src": "4cb957b4632fd795c54a9db379399c861cef2e45",
-    "packages/guardian/src": "d8cfeb4f85122225a322f284df8493ec8dae97f3",
-    "policy": "d31c91b0b32b2d1bc119cbc432fd0a4bdb75ba4d"
+    "packages/guardian/src": "fce191bedd9894df61209aa21a1d48195a93ff26",
+    "policy": "b9aa81d581249454d40974348a1072d5fbade823"
   },
   "cases": [
     {
@@ -33,7 +33,10 @@
             "reason_codes": [
               "evaluation_failed"
             ],
-            "policy_references": []
+            "policy_references": [],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -70,6 +73,9 @@
               "parameter_overrides": {
                 "command": "export K=[REDACTED]"
               }
+            },
+            "metadata": {
+              "evaluator": "deterministic"
             }
           }
         }
@@ -92,7 +98,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -114,7 +123,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -136,7 +148,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -158,7 +173,15 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "deny",
+            "reasoning": "tool \"Bash\"'s policy target argument \"command\" is not a string, so no rule can evaluate it",
+            "reason_codes": [
+              "evaluation_failed"
+            ],
+            "policy_references": [],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -190,7 +213,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "destructive_shell_command_blocked"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -222,7 +248,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "destructive_shell_command_blocked"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -254,7 +283,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "destructive_shell_command_blocked"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -286,7 +318,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "destructive_shell_command_blocked"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -318,7 +353,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "destructive_shell_command_blocked"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -350,7 +388,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "destructive_shell_command_blocked"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -382,7 +423,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "destructive_shell_command_blocked"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -414,7 +458,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "egress_destination_not_allowed"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -436,7 +483,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -468,7 +518,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "egress_destination_not_allowed"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -490,7 +543,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -512,7 +568,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -544,7 +603,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "egress_destination_not_allowed"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -576,7 +638,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "egress_destination_not_allowed"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -608,7 +673,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "egress_destination_not_allowed"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -630,7 +698,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -652,7 +723,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -684,7 +758,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "egress_destination_not_allowed"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -706,7 +783,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -738,7 +818,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "egress_destination_not_allowed"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -770,7 +853,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "egress_destination_not_allowed"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -792,7 +878,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -814,7 +903,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -846,7 +938,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "egress_destination_not_allowed"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -877,7 +972,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "egress_destination_not_allowed"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -908,7 +1006,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "egress_destination_not_allowed"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -929,7 +1030,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -950,7 +1054,15 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "deny",
+            "reasoning": "tool \"WebFetch\"'s policy target argument \"url\" is not a string, so no rule can evaluate it",
+            "reason_codes": [
+              "evaluation_failed"
+            ],
+            "policy_references": [],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -981,7 +1093,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "egress_destination_not_allowed"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -1003,7 +1118,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         },
         {
@@ -1020,7 +1138,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         },
         {
@@ -1037,7 +1158,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         },
         {
@@ -1072,6 +1196,9 @@
                   "replacement": "TOKEN=[REDACTED]"
                 }
               ]
+            },
+            "metadata": {
+              "evaluator": "deterministic"
             }
           }
         },
@@ -1099,7 +1226,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "destructive_shell_command_blocked"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -1126,7 +1256,10 @@
             "reason_codes": [
               "evaluation_failed"
             ],
-            "policy_references": []
+            "policy_references": [],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -1147,7 +1280,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -1187,6 +1323,9 @@
                   "replacement": "key [REDACTED] end"
                 }
               ]
+            },
+            "metadata": {
+              "evaluator": "deterministic"
             }
           }
         }
@@ -1209,7 +1348,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -1237,7 +1379,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "runtime_error:path_missing"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -1261,7 +1406,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -1286,7 +1434,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -1326,6 +1477,9 @@
                   "replacement": "TOKEN=[REDACTED]"
                 }
               ]
+            },
+            "metadata": {
+              "evaluator": "deterministic"
             }
           }
         }
@@ -1349,16 +1503,14 @@
           },
           "result": {
             "decision": "deny",
-            "reasoning": "This step was decided by AGT's stock policy bundle. Policy: runtime_error:tool_unknown, from AGT's stock bundle (agt_stock). AGT reported: Request blocked by Agent Control Specification..",
+            "reasoning": "tool \"Write\" is not registered in the deployment manifest",
             "reason_codes": [
-              "runtime_error:tool_unknown"
+              "tool_unregistered"
             ],
-            "policy_references": [
-              {
-                "policy_id": "agt_stock",
-                "rule_id": "runtime_error:tool_unknown"
-              }
-            ]
+            "policy_references": [],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -1395,6 +1547,9 @@
               "parameter_overrides": {
                 "command": "echo [REDACTED]"
               }
+            },
+            "metadata": {
+              "evaluator": "deterministic"
             }
           }
         }
@@ -1417,7 +1572,10 @@
             }
           },
           "result": {
-            "decision": "allow"
+            "decision": "allow",
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -1439,16 +1597,14 @@
           },
           "result": {
             "decision": "deny",
-            "reasoning": "This step was decided by AGT's stock policy bundle. Policy: runtime_error:tool_unknown, from AGT's stock bundle (agt_stock). AGT reported: Request blocked by Agent Control Specification..",
+            "reasoning": "tool \"Write\" is not registered in the deployment manifest",
             "reason_codes": [
-              "runtime_error:tool_unknown"
+              "tool_unregistered"
             ],
-            "policy_references": [
-              {
-                "policy_id": "agt_stock",
-                "rule_id": "runtime_error:tool_unknown"
-              }
-            ]
+            "policy_references": [],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]
@@ -1483,7 +1639,10 @@
                 "policy_id": "agt_stock",
                 "rule_id": "egress_destination_not_allowed"
               }
-            ]
+            ],
+            "metadata": {
+              "evaluator": "deterministic"
+            }
           }
         }
       ]

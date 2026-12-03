@@ -313,6 +313,13 @@ def test_main_ties_the_page_to_the_stylesheet_it_was_built_with(tmp_path):
     ("<p>v0.1.01</p>", "<p>v0.1.01</p>"),
     ("<p>not supported in v0.1.0.</p>", "<p>not supported in v0.1.4.</p>"),
     ("<p>v0.1.0.1</p>", "<p>v0.1.0.1</p>"),
+    # A sentence that names the specification version means it (issue #771): the live
+    # site said "the normative text of specification v0.1.5", a version that never existed.
+    ("<p>the normative text of specification v0.1.0.</p>", "<p>the normative text of specification v0.1.0.</p>"),
+    ("<li>Specification v0.1.0 defines HTTP(S)</li>", "<li>Specification v0.1.0 defines HTTP(S)</li>"),
+    ("<p>for spec v0.1.0, as of release 0.1.5</p>", "<p>for spec v0.1.0, as of release 0.1.5</p>"),
+    ("<p>Spec\nv0.1.0 and ACS v0.1.0</p>", "<p>Spec\nv0.1.0 and ACS v0.1.4</p>"),
+    ("<p>the respec v0.1.0</p>", "<p>the respec v0.1.4</p>"),
 ])
 def test_show_release_changes_prose_and_leaves_literals(before, after):
     assert render_landing.show_release(before, "0.1.0", "0.1.4") == after
@@ -366,7 +373,7 @@ def test_docs_pages_are_tied_to_the_stylesheet_they_were_built_with(tmp_path):
 def test_main_publishes_the_demo_the_page_points_at(tmp_path):
     assert render_landing.main(["render_landing.py", str(REPO / "landing"), str(tmp_path)]) == 0
     page = (tmp_path / "index.html").read_text(encoding="utf-8")
-    for name in ("demo.mp4", "demo-poster.jpg"):
+    for name in ("finbot-lab.mp4", "finbot-lab-poster.jpg"):
         assert f'"assets/video/{name}"' in page
         assert (tmp_path / "assets" / "video" / name).stat().st_size > 0
     assert (tmp_path / "assets" / "icon.svg").is_file()
@@ -434,7 +441,7 @@ def test_render_nav_emits_the_pane_in_order():
     expected += [(2, r["title"], r["url"]) for r in NAV.external_resources]
     assert [(depth, label, url) for depth, label, url, _group, _section in rows] == expected
     # The design's count, so a walker and a renderer that drop the same row still fail.
-    assert len(rows) == 58
+    assert len(rows) == 70
     by_label = {row[1]: row for row in rows}
     assert by_label["Trustworthy Agents"][2] == LANDING_ROOT + "docs/"
     assert by_label["FAQ"][2] == LANDING_ROOT + "docs/topics/faq/"

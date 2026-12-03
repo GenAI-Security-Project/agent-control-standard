@@ -82,27 +82,104 @@ function exportAvailability(current) {
   return current.exportIssue ? `No paired CycloneDX export · ${current.exportIssue}` : 'No CycloneDX export supplied';
 }
 
-function draftInventories(cdx, agentId) {
-  const inventories = items(cdx?.inventories).map((_, index) => locate(cdx, ['inventories', index]));
-  const matches = inventories.filter(({ value }) => value?.subject?.refId === agentId);
-  if (matches.length) return matches;
-  if (inventories.length === 1 && inventories[0].value?.subject?.refId == null) return inventories;
-  return [];
-}
-
 function snapshot(label, files) {
   const acs = files.acsText == null ? null : parseJson(files.acsText);
   const cdx = files.cdxText == null ? null : parseJson(files.cdxText);
-  const inventories = files.inventoryIndex === undefined ? draftInventories(cdx, acs?.agent?.agent_id) :
-    [locate(cdx, ['inventories', files.inventoryIndex])];
+  const indices = files.inventoryIndex === undefined ? agbomModelEvidence.draftInventoryIndices(cdx, acs?.agent?.agent_id) :
+    [files.inventoryIndex];
+  const inventories = indices.map((index) => locate(cdx, ['inventories', index]));
+  const subject = files.inventoryIndex === undefined ? undefined : inventories[0].value?.subject;
   return {
-    ...files, label, acs, cdx, inventories,
+    ...files, label: nonemptyText(label) ?? fileLabel(files.acsFile ?? files.cdxFile), acs, cdx, inventories,
+    phase: acs && (files.phase === 'startup' || files.phase === 'runtime') ? files.phase : undefined,
+    agentId: nonemptyText(acs?.agent?.agent_id) ?? nonemptyText(subject?.refId),
+    agentName: nonemptyText(acs?.agent?.name) ?? nonemptyText(subject?.name),
+    sessionId: nonemptyText(acs?.session_id) ?? nonemptyText(acs?.metadata?.session_id),
+    captureTime: files.captureTime ?? Date.parse(acs?.generated_at),
     acsComponents: items(acs?.components).flatMap((entry, index) => entry && typeof entry === 'object' && !Array.isArray(entry) ?
       [locate(acs, ['components', index])] : []),
     cdxComponents: inventories.flatMap(({ value, path }) =>
       items(value?.components).flatMap((entry, index) => entry && typeof entry === 'object' ?
         [locate(value, ['components', index], path)] : [])),
   };
+}
+
+function nonemptyText(value) {
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+function agentKey(capture) {
+  return capture.acs ? 'agent:' + capture.agentId : 'inventory:' + capture.id;
+}
+
+function captureGroups(captures) {
+  const groups = new Map();
+  for (const capture of captures) {
+    if (capture.agentId === undefined) continue;
+    const key = agentKey(capture);
+    if (!groups.has(key)) groups.set(key, {captures: []});
+    groups.get(key).captures.push(capture);
+  }
+  const counts = new Map();
+  for (const group of groups.values()) {
+    group.label = (group.captures.find(({agentName}) => agentName)?.agentName ?? group.captures[0].agentId).trim();
+    counts.set(group.label, (counts.get(group.label) ?? 0) + 1);
+  }
+  const taken = new Set(counts.keys());
+  for (const group of groups.values()) {
+    if (counts.get(group.label) < 2) continue;
+    const first = group.captures[0];
+    const base = group.label + ' · ' + (first.acs ? first.agentId : first.label);
+    let label = base;
+    for (let i = 2; taken.has(label); i++) label = base + ' (' + i + ')';
+    group.label = label;
+    taken.add(label);
+  }
+  return groups;
+}
+
+function compareCaptureTimes(a, b) {
+  const time = (capture) => Number.isFinite(capture.captureTime) ? capture.captureTime : Infinity;
+  return time(a) - time(b);
+}
+
+function captureOptions(select, captures, selected) {
+  const ordered = [...captures].sort(compareCaptureTimes);
+  const phases = [['startup', 'Startup'], ['runtime', 'Runtime'], [undefined, 'Capture phase not recorded']];
+  const groups = phases.map(([phase, label]) => {
+    const group = element('optgroup');
+    group.label = label;
+    const entries = ordered.filter((capture) => capture.phase === phase);
+    for (const capture of entries) group.append(option(capture.id, capture.label));
+    if (!entries.length) {
+      const empty = option('', 'None');
+      empty.disabled = true;
+      group.append(empty);
+    }
+    return group;
+  });
+  select.replaceChildren(...groups);
+  if (ordered.length) select.value = ordered.some(({id}) => id === selected) ? selected : ordered[0].id;
+}
+
+function agentOptions(select, groups, selected) {
+  select.replaceChildren(...[...groups].map(([key, group]) => option(key, group.label)));
+  if (groups.has(selected)) select.value = selected;
+}
+
+function compatibleSessions(left, right) {
+  return left.sessionId === undefined || right.sessionId === undefined || left.sessionId === right.sessionId;
+}
+
+function comparisonSelection(current, candidates, baselineId, comparisonId) {
+  const captures = candidates.filter((capture) => capture.id === current.id ||
+    (current.agentId !== undefined && capture.agentId === current.agentId &&
+      compatibleSessions(current, capture)));
+  captures.sort(compareCaptureTimes);
+  const index = captures.findIndex(({id}) => id === current.id);
+  const baseline = captures.find(({id}) => id === baselineId) ?? captures[Math.max(0, index - 1)];
+  const comparison = captures.find(({id}) => id === comparisonId) ?? (index ? current : captures[1] ?? current);
+  return {captures, baseline, comparison};
 }
 
 const bundled = new Map(data.snapshots.map((files) => [files.id, snapshot(files.label, files)]));
@@ -499,8 +576,7 @@ function mappingRow(current, { rule, component, subject, title, acs, cdx, aibom,
   const acsCell = element('td', 'cell', element('span', 'format-mobile', 'ACS'));
   const cdxCell = element('td', 'cell', element('span', 'format-mobile', 'CycloneDX'));
   if (aibom) {
-    head.append(element('span', 'badge native', 'CycloneDX reference'));
-    acsCell.append(element('span', 'muted', 'No dedicated ACS model field'));
+    acsCell.append(element('span', 'muted', 'N/A for this external reference'));
     renderAibomReference(cdxCell, current, component);
     return element('tr', 'field-row', head, acsCell, cdxCell);
   }
@@ -588,21 +664,18 @@ function scenarioEvidence(current) {
 const modelQuestion = 'Which AIBOM file describes this model revision?';
 let localModelEvidence;
 
-function documentBomLink(value) {
-  return typeof value === 'string' && /^urn:cdx:([\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})\/([1-9]\d*)$/i.exec(value);
-}
-
-function resolveAibom(current, attachments, reference) {
-  const bomLink = documentBomLink(reference);
-  const parent = current.cdxFile?.slice(0, current.cdxFile.lastIndexOf('/') + 1) ?? '';
+function resolveAibom(current, attachments, reference, bomLink) {
+  const key = agbomModelEvidence.aibomReferenceKey(current.cdxFile, reference);
   const matches = attachments.filter(({file, doc}) => {
     if (!doc) return false;
-    if (bomLink) return typeof doc.serialNumber === 'string' &&
-      doc.serialNumber.toLowerCase() === 'urn:uuid:' + bomLink[1].toLowerCase() &&
-      String(doc.version) === bomLink[2];
-    return typeof reference === 'string' && file === parent + reference.replace(/^\.\//, '');
+    if (bomLink) return agbomModelEvidence.aibomDocumentLink(doc)?.toLowerCase() === key;
+    return file === key;
   });
-  return matches.length === 1 ? matches[0] : undefined;
+  if (matches.length < 2) return {attachment: matches[0]};
+  if (bomLink && matches[0].sha256 && matches.every(({sha256}) => sha256 === matches[0].sha256)) {
+    return {attachment: matches.find(({association}) => association) ?? matches[0], copies: matches};
+  }
+  return {conflicts: matches};
 }
 
 const aibomDialog = byId('aibom-dialog');
@@ -620,33 +693,160 @@ function aibomAction(attachment) {
     byId('aibom-title').textContent = filename;
     showJson('aibom-json', JSON.stringify(attachment.doc, null, 2));
     aibomDialog.showModal();
+    byId('aibom-json').scrollTo(0, 0);
   });
   return element('div', 'aibom-file', element('code', '', filename), open);
 }
 
+function identityEvidence(facts, sources) {
+  const groups = new Map();
+  for (const {source, label, value, path} of facts) {
+    const info = sources[source];
+    if (!info || !path) continue;
+    const pointer = Array.isArray(path) ? locate(undefined, path, info.prefix).path : path;
+    if (!groups.has(source)) groups.set(source, new Map());
+    groups.get(source).set(JSON.stringify([label, value, pointer]), {label, value, pointer});
+  }
+  return [...groups].map(([source, facts]) => {
+    const {label, file} = sources[source];
+    const heading = element('p', 'evidence-source', label,
+      ...(file ? [' · ', element('code', '', fileLabel(file))] : []));
+    const fields = [...facts.values()].map(({label, value, pointer}) =>
+      term(label, element('div', '', element('code', '', dataText(value)),
+        element('code', 'evidence-pointer', pointer))));
+    return element('div', 'identity-source', heading, element('dl', '', ...fields));
+  });
+}
+
+function additionalModelEvidence(aibom, outcome) {
+  const {entry, path, upstreamCommits} = outcome;
+  if (!entry) return [];
+  const references = new Map();
+  for (const [field, label] of [['purl', 'Model PURL'], ['bom-ref', 'Component bom-ref'], ['refId', 'Component refId']]) {
+    if (typeof entry[field] !== 'string' || !entry[field]) continue;
+    const value = entry[field];
+    const pointer = locate(undefined, [...path, field]).path;
+    const previous = references.get(value);
+    references.set(value, previous
+      ? {label: previous.label + ' and ' + label, path: [...previous.path, pointer], value}
+      : {label, path: [pointer], value});
+  }
+  const reportedPaths = new Set((outcome.disagreements ?? [])
+    .filter(({source}) => source === 'aibom')
+    .map(({path}) => locate(undefined, path).path));
+  const additionalCommits = upstreamCommits.map(({path}) => locate(aibom, path))
+    .filter(({path}) => !reportedPaths.has(path));
+  return [
+    ...[...references.values()].map((fact) => ({...fact, source: 'aibom', path: fact.path.join(' · ')})),
+    ...additionalCommits.map((fact) => ({source: 'aibom', label: 'Upstream commit URL', ...fact})),
+  ];
+}
+
+// The CycloneDX model a row's identity evidence reads. A standalone
+// CycloneDX row is that model and never borrows another's fields. An ACS
+// row pairs only when exactly one candidate is left, since a guess would
+// credit values to a model that never recorded them.
+function rowCdxModel(component, candidates) {
+  if (component.acsAbsent) return {cdxModel: component.display, modelPath: component.displayPath};
+  const models = [...new Map(candidates.map((hit) => [hit.cdxModel, hit])).values()];
+  return models.length === 1 ? models[0] : undefined;
+}
+
+// The model as both AgBOMs record it: the ACS component's own fields, with
+// any field it lacks taken from the paired CycloneDX model. A field the ACS
+// component holds as null or as an empty string counts as lacking.
+const recorded = (value) => value != null && value !== '';
+const recordsField = (component, field) => !component.acsAbsent && recorded(component.value[field]);
+
+function pairedModel(component, hit) {
+  if (!hit?.cdxModel) return component.value;
+  if (component.acsAbsent) return hit.cdxModel;
+  const own = Object.fromEntries(Object.entries(component.value).filter(([, value]) => recorded(value)));
+  return {...hit.cdxModel, ...own};
+}
+
+// Credit each fact to the file it came from. A field the ACS component does
+// not record came from the CycloneDX model, so pointing at the ACS file would
+// name a source that never recorded it.
+function creditModelFacts(facts, component, hit) {
+  return facts.map((fact) => fact.source === 'acs' && hit?.cdxModel && !recordsField(component, fact.path[0])
+    ? {...fact, source: 'cdx', path: locate(hit.cdxModel, fact.path, hit.modelPath).path} : fact);
+}
+
+// A model ID is ambiguous for association evidence when an association
+// names it and a second entry carries it: two ACS components, or two
+// standalone CycloneDX rows counted by the rule that makes them,
+// mappingComponents. Even an identical copy counts, since each standalone
+// row reads its own links and could still disagree.
+function ambiguousModelId(current, component) {
+  const id = component.value.id;
+  if (!items(current.associations).some(({record}) => record.modelId === id)) return false;
+  const sameId = component.acsAbsent
+    ? mappingComponents(current).filter(({value, acsAbsent}) => acsAbsent && value.id === id && value.type === 'model')
+    : current.acsComponents.filter(({value}) => value.id === id);
+  return sameId.length > 1;
+}
+
+function showLinkedModel(container, attachment, link, current, component, hit) {
+  const {doc: aibom, file: aibomFile} = attachment;
+  const record = attachment.association?.record ?? {};
+  const model = pairedModel(component, hit);
+  const outcome = agbomModelEvidence.inspectModelIdentity(model, {record, aibom, aibomFile}, [{...link, path: hit.path}]);
+  // A row whose model ID is ambiguous gets no verdict from the association
+  // card, so a link to the association's AIBOM shows neither a resolved
+  // component nor a verdict. A link to any other AIBOM keeps its own verdict.
+  if (attachment.association && ambiguousModelId(current, component)) return;
+  if (outcome.entry && outcome.status !== 'Mismatch') {
+    container.append(element('p', '', 'BOM-Link model component · ', element('code', '', locate(aibom, outcome.path).path)));
+  } else if (!attachment.association) {
+    const facts = creditModelFacts(outcome.disagreements ?? [], component, hit);
+    container.append(element('strong', '', outcome.status),
+      ...(outcome.detail ? [element('p', 'diagnostics', outcome.detail)] : []),
+      ...identityEvidence(facts, {
+        aibom: {label: 'AIBOM source', file: aibomFile},
+        cdx: {label: 'CycloneDX AgBOM source', file: current.cdxFile},
+        acs: {label: 'ACS AgBOM source', file: current.acsFile, prefix: component.path},
+      }));
+  }
+}
+
 function renderAibomReference(cell, current, component) {
   const modelId = component.value.id;
-  const refs = current.cdxComponents.filter(({value}) => value.refId === modelId && value.type === 'machine-learning-model')
+  // A standalone CycloneDX row reads only its own model's links, whatever
+  // its type, since mappingComponents also makes model rows from acs:kind.
+  const refs = current.cdxComponents.filter(({value}) => component.acsAbsent
+      ? value === component.display : value.refId === modelId && value.type === 'machine-learning-model')
     .flatMap(({value, path}) => items(value.externalReferences).flatMap((entry, i) =>
-      entry?.type === 'bom' ? [locate(value, ['externalReferences', i, 'url'], path)] : []));
+      entry?.type === 'bom' ? [{ ...locate(value, ['externalReferences', i, 'url'], path), cdxModel: value, modelPath: path }] : []));
   const associations = items(current.associations).filter(({record}) => record.modelId === modelId);
-  const associated = associations.map((entry) => ({ file: entry.aibomFile, doc: entry.aibom, association: entry }));
+  const associated = associations.map((entry) =>
+    ({ file: entry.aibomFile, doc: entry.aibom, sha256: entry.aibomSha256, association: entry }));
   const attachments = new Map();
   for (const attachment of [...items(current.aiboms), ...associated]) {
-    if (attachment.file && attachment.doc) attachments.set(attachment.file, attachment);
+    if (attachment.file && attachment.doc) attachments.set(attachment.file, { ...attachments.get(attachment.file), ...attachment });
   }
   const showAssociationSource = ({file, location}) => {
     cell.append(element('p', 'muted', 'Filename from ', element('code', '', fileLabel(file))));
     if (location) cell.append(element('code', 'aibom-source path', location + '.aibom'));
   };
+  let copyConflict = false;
   for (const hit of refs) {
-    const attachment = resolveAibom(current, [...attachments.values()], hit.value);
+    const bomLink = agbomModelEvidence.parseBomLink(hit.value);
+    const {attachment, copies, conflicts} = resolveAibom(current, [...attachments.values()], hit.value, bomLink);
     if (attachment) cell.append(aibomAction(attachment));
-    else cell.append(element('p', 'muted', 'AIBOM file unavailable'));
+    else if (conflicts) {
+      copyConflict = true;
+      cell.append(element('div', 'diagnostics', element('strong', '', 'Conflicting AIBOM copies'),
+        element('p', '', 'These files claim the same document UUID and BOM revision but contain different bytes.'),
+        element('ul', '', ...conflicts.map(({file}) => element('li', '', element('code', '', file))))));
+    } else cell.append(element('p', 'muted', 'AIBOM file unavailable'));
+    if (copies) cell.append(element('p', 'muted', copies.length + ' byte-identical files resolve to one AIBOM document.'));
     if (attachment?.association) showAssociationSource(attachment.association);
     mappingField(cell, 'externalReferences[*].url', 'URI or BOM-Link (type = bom)');
-    const bomLink = documentBomLink(hit.value);
-    addValue(cell, { ...hit, note: bomLink ? 'BOM-Link · Document ID ' + bomLink[1] + ' · BOM revision ' + bomLink[2] : undefined });
+    addValue(cell, { ...hit, note: bomLink ? 'BOM-Link · Document ID ' + bomLink.uuid + ' · BOM revision ' + bomLink.revision : undefined });
+    if (attachment && bomLink?.fragment !== undefined) {
+      showLinkedModel(cell, attachment, bomLink, current, component, hit);
+    }
   }
   if (!refs.length) {
     for (const attachment of associated) {
@@ -657,15 +857,15 @@ function renderAibomReference(cell, current, component) {
     mappingField(cell, 'externalReferences[*].url', 'URI or BOM-Link (type = bom)');
     cell.append(element('p', 'muted', current.cdx ? 'No CycloneDX BOM reference recorded' : 'No CycloneDX artifact available'));
   }
-  cell.append(...(localModelEvidence?.(current, component, refs) ?? []));
+  cell.append(...(localModelEvidence?.(current, component, refs, copyConflict) ?? []));
 }
 
 function mappingComponents(current) {
-  return [...current.acsComponents, ...current.cdxComponents.flatMap(({ value }) => {
+  return [...current.acsComponents, ...current.cdxComponents.flatMap(({ value, path }) => {
     if (typeof value.refId !== 'string' || current.acsComponents.some((entry) => entry.value.id === value.refId)) return [];
     const kind = items(value.properties).find((entry) => entry?.name === 'acs:kind')?.value ??
       (value.type === 'machine-learning-model' ? 'model' : undefined);
-    return [{ value: { id: value.refId, type: kind, name: value.name }, display: value, acsAbsent: true }];
+    return [{ value: { id: value.refId, type: kind, name: value.name }, display: value, displayPath: path, acsAbsent: true }];
   })];
 }
 
@@ -839,11 +1039,13 @@ function renderJson(output, source) {
 
 const exportPanel = byId('export-panel');
 const primary = [...bundled.values()].find(({role}) => role === 'primary');
+let mappingSnapshot = primary;
 const mainMapping = createMappingControls('', byId('evidence'));
 byId('mapping-filters').append(mainMapping.root);
 
+let showUseCase;
 function showView(focus = false) {
-  const [hash, requestedFocus] = location.hash.slice(1).split('/');
+  const [hash, requestedFocus, snapshotId] = location.hash.slice(1).split('/');
   const rule = rules.find(({id, legacyId}) => id === hash || legacyId === hash);
   const nav = [...document.querySelectorAll('[data-view]')];
   const view = rule ? 'mapping-rules' : nav.some((link) => !link.hidden && link.dataset.view === hash) ? hash : 'agbom-json';
@@ -854,12 +1056,19 @@ function showView(focus = false) {
     else link.removeAttribute('aria-current');
   }
   if (view === 'cyclonedx-mapping') {
+    const selected = bundled.get(snapshotId) ?? primary;
+    const changed = mappingSnapshot !== selected;
+    if (changed) {
+      mappingSnapshot = selected;
+      showMappingSource();
+    }
     if (requestedFocus === 'all' || focusAreas.some(([key]) => key === requestedFocus)) {
-      mainMapping.show(primary, requestedFocus === 'all' ? '' : requestedFocus);
-    } else if (!byId('evidence').hasChildNodes()) {
-      mainMapping.show(primary);
+      mainMapping.show(mappingSnapshot, requestedFocus === 'all' ? '' : requestedFocus);
+    } else if (changed || !byId('evidence').hasChildNodes()) {
+      mainMapping.show(mappingSnapshot);
     }
   }
+  if (view === 'use-case') showUseCase?.();
   if (rule) {
     const card = byId(rule.id);
     card.open = true;
@@ -911,17 +1120,20 @@ function inspectInventory(current) {
 }
 
 const sampleComponent = byId('sample-component');
-sampleComponent.append(option('all', 'Whole AgBOM'), option('agent', 'Agent subject'),
-  ...primary.acsComponents.map(({value}) => option(value.id, componentLabel(value))));
 const sampleDownload = byId('sample-download');
-sampleDownload.href = './' + primary.cdxFile;
-sampleDownload.download = fileLabel(primary.cdxFile);
+const sampleAgent = byId('sample-agent');
+const sampleCapture = byId('sample-capture');
+const sampleGroups = captureGroups(bundled.values());
+let selectedSample = primary;
+let showSampleComparison;
+agentOptions(sampleAgent, sampleGroups, agentKey(primary));
+captureOptions(sampleCapture, sampleGroups.get(sampleAgent.value).captures, primary.id);
 if (location.protocol === 'file:') {
   // Download the original asset bytes when the browser ignores download on a file URL.
   sampleDownload.addEventListener('click', (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
-    const url = URL.createObjectURL(new Blob([primary.cdxText], {type: 'application/json'}));
+    const url = URL.createObjectURL(new Blob([selectedSample.cdxText], {type: 'application/json'}));
     const download = link(url, '');
     download.download = sampleDownload.download;
     download.click();
@@ -930,15 +1142,25 @@ if (location.protocol === 'file:') {
 }
 
 const expectedByPath = new Map();
-for (const rule of rules) {
-  const entries = rule.scope === 'component' ? primary.acsComponents.filter((entry) => appliesTo(rule, entry)) : [undefined];
-  for (const component of entries) {
-    for (const hit of cdxEvidence(rule, primary, component)) {
-      if (hit.value !== undefined && typeof hit.value !== 'object') {
-        expectedByPath.set(hit.path, cdxExpectedEncoding(rule));
+function selectSampleCapture() {
+  selectedSample = bundled.get(sampleCapture.value);
+  const sample = selectedSample;
+  sampleComponent.replaceChildren(option('all', 'Whole AgBOM'), option('agent', 'Agent subject'),
+    ...sample.acsComponents.map(({value}) => option(value.id, componentLabel(value))));
+  sampleDownload.href = './' + sample.cdxFile;
+  sampleDownload.download = fileLabel(sample.cdxFile);
+  byId('sample-description').textContent = sample.description ?? sample.acs.agent?.description ?? '';
+  expectedByPath.clear();
+  for (const rule of rules) {
+    const entries = rule.scope === 'component' ? sample.acsComponents.filter((entry) => appliesTo(rule, entry)) : [undefined];
+    for (const component of entries) {
+      for (const hit of cdxEvidence(rule, sample, component)) {
+        if (hit.value !== undefined && typeof hit.value !== 'object') expectedByPath.set(hit.path, cdxExpectedEncoding(rule));
       }
     }
   }
+  showSample();
+  showSampleComparison?.();
 }
 
 function annotatedValue(value, path, key = '') {
@@ -956,35 +1178,45 @@ function annotatedValue(value, path, key = '') {
 
 let typedSample = false;
 function showSample() {
+  const sample = selectedSample;
   const id = sampleComponent.value;
-  const target = primary.cdxComponents.find(({value}) => value.refId === id);
-  const subject = id === 'agent' ? locate(primary.inventories[0].value, ['subject'], primary.inventories[0].path) : undefined;
-  const part = target ?? subject ?? { value: primary.cdx, path: '$' };
+  const target = sample.cdxComponents.find(({value}) => value.refId === id);
+  const subject = id === 'agent' ? locate(sample.inventories[0]?.value, ['subject'], sample.inventories[0]?.path) : undefined;
+  const part = target ?? subject ?? { value: sample.cdx, path: '$' };
   byId('sample-values').setAttribute('aria-pressed', String(!typedSample));
   byId('sample-placeholders').setAttribute('aria-pressed', String(typedSample));
   byId('sample-mode-note').hidden = !typedSample;
   byId('sample-format').textContent = typedSample ? 'Expected types in JSON' : 'CycloneDX 2.0-dev JSON';
-  byId('sample-filename').textContent = primary.cdxFile + (part.path === '$' ? '' : ' · ' + part.path);
-  showJson('sample-json', !typedSample && id === 'all' ? primary.cdxText :
+  byId('sample-filename').textContent = sample.cdxFile + (part.path === '$' ? '' : ' · ' + part.path);
+  showJson('sample-json', !typedSample && id === 'all' ? sample.cdxText :
     JSON.stringify(typedSample ? annotatedValue(part.value, part.path) : part.value, null, 2));
-  const component = primary.acsComponents.find(({value}) => value.id === id);
+  const component = sample.acsComponents.find(({value}) => value.id === id);
   const review = byId('sample-mapping');
-  review.href = '#cyclonedx-mapping/' + (component?.value.type ?? (id === 'agent' ? 'document' : 'all'));
+  review.href = '#cyclonedx-mapping/' + (component?.value.type ?? (id === 'agent' ? 'document' : 'all')) +
+    (sample === primary ? '' : '/' + sample.id);
   review.textContent = component ? 'Review this component’s mapping' :
     id === 'agent' ? 'Review the agent mapping' : 'Review full mapping';
 }
+sampleAgent.addEventListener('change', () => {
+  captureOptions(sampleCapture, sampleGroups.get(sampleAgent.value).captures);
+  selectSampleCapture();
+});
+sampleCapture.addEventListener('change', selectSampleCapture);
 sampleComponent.addEventListener('change', showSample);
 for (const [id, typed] of [['sample-values', false], ['sample-placeholders', true]]) {
   byId(id).addEventListener('click', () => { typedSample = typed; showSample(); });
 }
 
-byId('mapping-files').append(
-  term('ACS source', element('code', '', primary.acsFile)),
-  term('CycloneDX sample', element('code', '', primary.cdxFile)));
+function showMappingSource() {
+  byId('mapping-files').replaceChildren(
+    term('ACS source', element('code', '', mappingSnapshot.acsFile)),
+    term('CycloneDX sample', element('code', '', mappingSnapshot.cdxFile)));
+  if (exportPanel.open) showJson('cdx-json', mappingSnapshot.cdxText);
+}
+showMappingSource();
 exportPanel.addEventListener('toggle', () => {
-  if (exportPanel.open) showJson('cdx-json', primary.cdxText);
+  if (exportPanel.open) showJson('cdx-json', mappingSnapshot.cdxText);
 });
-byId('guide-link').href = data.config.guideHref;
 byId('mapping-target').textContent = 'CycloneDX ' + data.config.mappingTarget;
 byId('publication-label').textContent = data.config.publicationLabel;
 byId('publication-label').hidden = !data.config.publicationLabel;
@@ -1018,5 +1250,5 @@ theme.addEventListener('click', () => {
 
 renderReference();
 renderCatalog();
-showSample();
+selectSampleCapture();
 showView();
