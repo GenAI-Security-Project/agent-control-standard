@@ -309,7 +309,10 @@ def render_nav(config: NavConfig) -> str:
     return (
         '<nav id="site-nav" aria-label="Navigation"><ul>\n'
         # href="./" rather than "/": it works at the domain root and on a project subpath.
-        '<li><details open><summary><a href="./" aria-current="page">Home</a></summary><ul>\n'
+        # Keep the link sibling to <details> rather than inside <summary> so two
+        # interactive controls are never nested (WCAG 4.1.2 / axe nested-interactive).
+        '<li class="nav-home"><a href="./" aria-current="page">Home</a>'
+        '<details open><summary aria-label="Home sections"></summary><ul>\n'
         + "".join(sections)
         + "</ul></details></li>\n"
         + _nav_items(config.nav, "nav")
@@ -466,8 +469,13 @@ def show_release(page: str, spec: str, release: str) -> str:
     namespace really are the specification version.
     """
     # The schemas are published under the specification version, so naming them with the
-    # release would point a reader at a path that does not exist.
-    number = re.compile(rf"(?<![\w/.-])v{re.escape(spec)}(?!\w|\.\d)(?!\s+schemas?\b)")
+    # release would point a reader at a path that does not exist. A version right after
+    # "specification" or "spec" names the specification on purpose, so it stays too: the
+    # live site once called the normative text "specification v0.1.5" (issue #771).
+    number = re.compile(
+        rf"(?<![\w/.-])(?<!\b[Ss]pecification\s)(?<!\b[Ss]pec\s)"
+        rf"v{re.escape(spec)}(?!\w|\.\d)(?!\s+schemas?\b)"
+    )
     literal = 0
     out = []
     for part in re.split(r"(<[^>]*>)", page):
@@ -547,12 +555,6 @@ def main(argv: list[str]) -> int:
             # second copy that nothing references and that can drift from the inlined one.
             ignore=shutil.ignore_patterns("starburst.svg"),
         )
-        # The reference implementation owns the recording, so the site copies it at build
-        # time and the repository keeps one 12 MB binary.
-        video = out / "assets" / "video"
-        video.mkdir(parents=True, exist_ok=True)
-        for name in ("demo.mp4", "demo-poster.jpg"):
-            shutil.copy2(repo / "reference-implementations" / "agt" / "docs" / name, video / name)
         (out / "index.html").write_text(pin_stylesheet(page, "assets/acs.css", out / "assets" / "acs.css"), encoding="utf-8")
         show_release_in_docs(
             out,

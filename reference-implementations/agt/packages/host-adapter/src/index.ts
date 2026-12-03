@@ -19,6 +19,7 @@ export {
 } from "./build-envelope.ts";
 export {
   createGuardianClient,
+  GuardianInternalError,
   GuardianResponseMismatchError,
   GuardianResultCorrelationError,
   GuardianSignatureError,
@@ -65,6 +66,7 @@ export {
   type GovernedStep,
 } from "./govern-step.ts";
 export {
+  HelloRefusedError,
   negotiateSessionConfig,
   resolveSessionConfig,
   ServerHelloInvalidError,
@@ -83,6 +85,14 @@ export {
   type SessionConfigStore,
   type CreateFileSessionConfigStoreOptions,
 } from "./session-config.ts";
+export {
+  createMemoryAppliedRequestStore,
+  createFileAppliedRequestStore,
+  appliedRequestPath,
+  InvalidRequestIdError,
+  type AppliedRequestStore,
+  type CreateFileAppliedRequestStoreOptions,
+} from "./applied-request-store.ts";
 export {
   createAuditSink,
   NULL_AUDIT_SINK,

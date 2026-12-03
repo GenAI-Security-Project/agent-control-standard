@@ -3,20 +3,23 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 // wire contract for real, not against a hand-copied shape. Never imported
 // by packages/host-adapter/src, which must not depend on the Guardian --
 // see build-envelope.test.ts for the same arrangement.
-import { startGuardian, type StartedGuardian } from "guardian";
+import { deriveSessionKey, signResponseHmacSha256, startGuardian, type StartedGuardian } from "guardian";
 import type { AuditEvent } from "../src/audit-sink.ts";
 import { buildEnvelope, loadHookmap, type Hookmap } from "../src/build-envelope.ts";
 import { applyFailurePosture, classifyDeliveryFailure } from "../src/failure-posture.ts";
 import {
   createGuardianClient,
+  GuardianHttpRefusalError,
   GuardianResponseMismatchError,
   GuardianResultCorrelationError,
+  GuardianInternalError,
   GuardianSignatureError,
   GuardianTimeoutError,
 } from "../src/guardian-client.ts";
 import { hmacKeyFromEnv, signEnvelope, verifyResponseSignature } from "../src/sign-envelope.ts";
 import { handshakeFor } from "../../../test/helpers/handshake.ts";
 import {
+  HelloRefusedError,
   negotiateSessionConfig,
   resolveSessionConfig,
   ServerHelloInvalidError,
@@ -340,29 +343,111 @@ describe("GuardianClient.post", () => {
     }
   });
 
-  it("still rejects an unsigned error whose code is not a refusal, and an unsigned refusal carrying a result", async () => {
-    const secret = Buffer.alloc(32, 0x5a);
-    const key = { keyId: "test-key", secret };
-    const answers = [
-      { error: { code: -32601, message: "not a refusal" } },
-      { error: { code: -32020, message: "refusal" }, result: { decision: "allow" } },
-    ];
-    for (const answer of answers) {
-      const mock = Bun.serve({
-        port: 0,
-        async fetch(req) {
-          const body = (await req.json()) as { id: string | number };
-          return Response.json({ jsonrpc: "2.0", id: body.id, ...answer });
-        },
-      });
-      try {
-        const envelope = buildEnvelope("PreToolUse", preToolUsePayload("ls -la"), hookmap);
-        await expect(
-          createGuardianClient(`http://localhost:${mock.port}/acs`, { hmacKey: key }).post(envelope),
-        ).rejects.toThrow(GuardianSignatureError);
-      } finally {
-        mock.stop(true);
-      }
+  it("still rejects an unsigned error that carries a result", async () => {
+    const key = { keyId: "test-key", secret: Buffer.alloc(32, 0x5a) };
+    const mock = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json()) as { id: string | number };
+        return Response.json({ jsonrpc: "2.0", id: body.id, error: { code: -32020, message: "refusal" }, result: { decision: "allow" } });
+      },
+    });
+    try {
+      const envelope = buildEnvelope("PreToolUse", preToolUsePayload("ls -la"), hookmap);
+      await expect(
+        createGuardianClient(`http://localhost:${mock.port}/acs`, { hmacKey: key }).post(envelope),
+      ).rejects.toThrow(GuardianSignatureError);
+    } finally {
+      mock.stop(true);
+    }
+  });
+
+  // D-040: only a signed -32603 follows the posture. The client is where
+  // "signed" is known, so it is where the two -32603s part: the verified one
+  // is thrown as GuardianInternalError, and the unsigned one is returned
+  // like every other unsigned error and classified as a refusal.
+  it.each([-32601, -32602, -32603])("returns an unsigned %i as a refusal, and only a signed -32603 as an internal error", async (code) => {
+    const key = { keyId: "test-key", secret: Buffer.alloc(32, 0x5a) };
+    let sign = false;
+    const mock = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json()) as { id: string | number; params: { metadata: { session_id: string } } };
+        const reply = { jsonrpc: "2.0", id: body.id, error: { code, message: "no" } as Record<string, unknown> };
+        if (sign) {
+          const sessionKey = deriveSessionKey(key.secret, body.params.metadata.session_id);
+          reply.error.signature = { algorithm: "HMAC-SHA256", key_id: key.keyId, value: signResponseHmacSha256(reply, sessionKey) };
+        }
+        return Response.json(reply);
+      },
+    });
+    try {
+      const client = createGuardianClient(`http://localhost:${mock.port}/acs`, { hmacKey: key });
+      const envelope = buildEnvelope("PreToolUse", preToolUsePayload("ls -la"), hookmap);
+      const unsigned = await client.requestDecision(envelope);
+      expect(unsigned.decisionArrived).toBe(false);
+      expect(classifyDeliveryFailure(unsigned.decisionArrived ? undefined : unsigned.failure).kind).toBe("refused");
+
+      sign = true;
+      const signed = await client.requestDecision(envelope);
+      expect(signed.decisionArrived).toBe(false);
+      const failure = signed.decisionArrived ? undefined : signed.failure;
+      expect(failure instanceof GuardianInternalError).toBe(code === -32603);
+      expect(classifyDeliveryFailure(failure).kind).toBe(code === -32603 ? "error_without_decision" : "refused");
+    } finally {
+      mock.stop(true);
+    }
+  });
+
+  // A signed -32603 is only this request's when its id says so. One the
+  // Guardian signed for an earlier request, or with a null id, replayed at a
+  // step an attacker wants to fail open, must not reach the posture.
+  it.each([
+    ["another request's id", "11111111-1111-4111-8111-111111111111"],
+    ["a null id", null],
+  ])("does not let a signed -32603 with %s follow the posture", async (_name, id) => {
+    const key = { keyId: "test-key", secret: Buffer.alloc(32, 0x5a) };
+    const mock = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json()) as { params: { metadata: { session_id: string } } };
+        const reply = { jsonrpc: "2.0", id, error: { code: -32603, message: "internal error" } as Record<string, unknown> };
+        const sessionKey = deriveSessionKey(key.secret, body.params.metadata.session_id);
+        reply.error.signature = { algorithm: "HMAC-SHA256", key_id: key.keyId, value: signResponseHmacSha256(reply, sessionKey) };
+        return Response.json(reply);
+      },
+    });
+    try {
+      const client = createGuardianClient(`http://localhost:${mock.port}/acs`, { hmacKey: key });
+      const answer = await client.requestDecision(buildEnvelope("PreToolUse", preToolUsePayload("ls -la"), hookmap));
+      expect(answer.decisionArrived).toBe(false);
+      const failure = answer.decisionArrived ? undefined : answer.failure;
+      expect(failure).not.toBeInstanceOf(GuardianInternalError);
+      expect(classifyDeliveryFailure(failure).kind).toBe(id === null ? "refused" : "signature_invalid");
+    } finally {
+      mock.stop(true);
+    }
+  });
+
+  // An unsigned error is believed whatever its shape, so the hello has to
+  // read it as a refusal whatever its shape too. `error: false` once fell
+  // through to "unusable ServerHello", which leaves the default posture.
+  it.each([false, 0, "", { code: -32004, message: "SIGNATURE_INVALID" }, { code: -32004, message: { toString: 0 } }])("refuses a keyed host's hello answered with the unsigned error %p", async (error) => {
+    const key = { keyId: "test-key", secret: Buffer.alloc(32, 0x5a) };
+    const mock = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const body = (await req.json()) as { id: string | number };
+        return Response.json({ jsonrpc: "2.0", id: body.id, error });
+      },
+    });
+    try {
+      const guardian = createGuardianClient(`http://localhost:${mock.port}/acs`, { hmacKey: key });
+      await expect(
+        negotiateSessionConfig({ guardian, agentId: "agent", sessionId: "sess-1", hmacKey: key }, createMemorySessionConfigStore()),
+      ).rejects.toThrow(HelloRefusedError);
+    } finally {
+      mock.stop(true);
     }
   });
 
@@ -588,6 +673,134 @@ describe("GuardianClient.requestDecision", () => {
       const outcome = await createGuardianClient(`http://localhost:${mock.port}/acs`).requestDecision(envelope);
 
       expect(outcome.decisionArrived).toBe(false);
+    } finally {
+      mock.stop(true);
+    }
+  });
+});
+
+describe("GuardianClient — an HTTP 4xx is a refusal (#32)", () => {
+  const proceedSession = {
+    config: {
+      negotiated_version: "0.1.0",
+      methods_evaluated: ["steps/toolCallRequest"],
+      selected_transport: "http",
+      timeout_config: { default_ms: 5000 },
+      on_decision_failure: "proceed" as const,
+    },
+    failure: undefined,
+  };
+
+  async function decideAgainst(status: number, body: string, contentType: string) {
+    const mock = Bun.serve({
+      port: 0,
+      fetch: () => new Response(body, { status, headers: { "content-type": contentType } }),
+    });
+    try {
+      const envelope = buildEnvelope("PreToolUse", preToolUsePayload("rm -rf /"), hookmap);
+      const outcome = await createGuardianClient(`http://localhost:${mock.port}/acs`).requestDecision(envelope);
+      expect(outcome.decisionArrived).toBe(false);
+      const events: AuditEvent[] = [];
+      const decision = applyFailurePosture({
+        failure: outcome.decisionArrived === false ? outcome.failure : undefined,
+        session: proceedSession,
+        sessionId: "sess-1",
+        method: envelope.method,
+        rpcId: envelope.id,
+        audit: { path: "test", write: (e) => (events.push(e), true) },
+      });
+      return { decision, events };
+    } finally {
+      mock.stop(true);
+    }
+  }
+
+  // The posture is `proceed` on purpose, so the decision itself shows the fix:
+  // the unfixed client read the body and never the status, and allowed these.
+  for (const [status, body, contentType] of [
+    [401, "Unauthorized", "text/plain"],
+    [403, "Forbidden", "text/plain"],
+    [404, "Not Found", "text/plain"],
+    [429, "Too Many Requests", "text/plain"],
+    [401, JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "unauthorized" } }), "application/json"],
+  ] as const) {
+    it(`denies a step answered with HTTP ${status} (${contentType}) under a proceed posture`, async () => {
+      const { decision, events } = await decideAgainst(status, body, contentType);
+
+      expect(decision.decision).toBe("deny");
+      expect(decision.reason_codes).toEqual(["guardian_refused"]);
+      expect(events[0]).toMatchObject({
+        posture: "proceed",
+        outcome: "blocked",
+        failure: { kind: "refused", message: expect.stringContaining(`HTTP ${status}`) },
+      });
+    });
+  }
+
+  // 408 and 5xx say "not now", which a timeout or an outage also says, so they
+  // stay with the negotiated posture. A 429 is a refusal (D-046), above.
+  for (const status of [408, 500, 503]) {
+    it(`leaves HTTP ${status} to the posture`, async () => {
+      const { decision, events } = await decideAgainst(status, "try again later", "text/plain");
+
+      expect(decision.decision).toBe("allow");
+      expect(events[0]).toMatchObject({ posture: "proceed", outcome: "proceeded" });
+      expect(events[0]).not.toMatchObject({ failure: { kind: "refused" } });
+    });
+  }
+
+  // A 4xx is refused before its body is read, so an intermediary cannot pass
+  // an allow through a 403 by giving it a decision-shaped body.
+  it("refuses a 4xx even when its body carries an allow decision", async () => {
+    const envelope = buildEnvelope("PreToolUse", preToolUsePayload("rm -rf /"), hookmap);
+    const body = JSON.stringify({
+      jsonrpc: "2.0",
+      id: envelope.id,
+      result: { decision: "allow", request_id: envelope.params.request_id },
+    });
+    const mock = Bun.serve({
+      port: 0,
+      fetch: () => new Response(body, { status: 403, headers: { "content-type": "application/json" } }),
+    });
+    try {
+      const outcome = await createGuardianClient(`http://localhost:${mock.port}/acs`).requestDecision(envelope);
+      expect(outcome.decisionArrived).toBe(false);
+      expect(classifyDeliveryFailure(outcome.decisionArrived === false ? outcome.failure : undefined).kind).toBe(
+        "refused",
+      );
+    } finally {
+      mock.stop(true);
+    }
+  });
+
+  // The status check covers 4xx only. A 5xx with a JSON-RPC body is still
+  // read, so a Guardian refusal code sent with a 500 is still a refusal.
+  it("still reads a JSON-RPC body on a 5xx", async () => {
+    const envelope = buildEnvelope("PreToolUse", preToolUsePayload("rm -rf /"), hookmap);
+    const body = JSON.stringify({ jsonrpc: "2.0", id: envelope.id, error: { code: -32020, message: "evaluation failed" } });
+    const mock = Bun.serve({
+      port: 0,
+      fetch: () => new Response(body, { status: 500, headers: { "content-type": "application/json" } }),
+    });
+    try {
+      const outcome = await createGuardianClient(`http://localhost:${mock.port}/acs`).requestDecision(envelope);
+      const classified = classifyDeliveryFailure(outcome.decisionArrived === false ? outcome.failure : undefined);
+      expect(classified.kind).toBe("refused");
+      expect(classified.message).toContain("-32020");
+    } finally {
+      mock.stop(true);
+    }
+  });
+
+  it("throws GuardianHttpRefusalError from post, carrying the status", async () => {
+    const mock = Bun.serve({ port: 0, fetch: () => new Response("Forbidden", { status: 403 }) });
+    try {
+      const envelope = buildEnvelope("PreToolUse", preToolUsePayload("ls -la"), hookmap);
+      const thrown = await createGuardianClient(`http://localhost:${mock.port}/acs`)
+        .post(envelope)
+        .catch((e: unknown) => e);
+      expect(thrown).toBeInstanceOf(GuardianHttpRefusalError);
+      expect((thrown as GuardianHttpRefusalError).status).toBe(403);
     } finally {
       mock.stop(true);
     }

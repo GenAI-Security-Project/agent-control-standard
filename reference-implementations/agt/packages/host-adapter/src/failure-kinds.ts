@@ -41,10 +41,9 @@
  * that lies is a lie the type system then teaches every reader. The first two
  * live in `HostFailureKind` below, the third in `RefusalFailureKind`.
  *
- * `error_without_decision` is what is left of the JSON-RPC-error case once
- * the refusals are taken out of it: an error whose code this host does not
- * recognise as a refusal of this envelope. See isRefusalCode below
- * for which codes are recognised, and for what that leaves in this bucket.
+ * `error_without_decision` is the one JSON-RPC error that is not a refusal:
+ * a signed `-32603`, the Guardian vouching that it failed internally (D-040).
+ * Every other error is a refusal. See classifyDeliveryFailure.
  */
 export type DeliveryFailureKind = "timeout" | "transport" | "error_without_decision" | "unknown";
 
@@ -179,62 +178,3 @@ export type SessionFailureKind =
    * emitting the wrong shape, not a host that cannot write to its own disk.
    */
   | "server_hello_invalid";
-
-/**
- * The JSON-RPC error codes that mean the Guardian was ALIVE and refused this
- * envelope, rather than that the wire failed. A response carrying one of
- * these is a governance outcome and fails closed regardless of posture (see
- * applyFailurePosture).
- *
- * Declared here by value rather than imported: this package has no runtime
- * dependency on the Guardian and is not about to grow one for a few integers
- * -- the same arrangement DEFAULT_TIMEOUT_MS keeps with the Guardian's
- * declared default. Besides §17.1's own codes, these are the ones this
- * deployment's Guardian mints for a request it will not decide (packages/guardian/src/server.ts):
- *
- *   -32700  Parse error. Nothing the host sent was JSON. Answered with
- *           `id: null`, since there is no envelope to read an id out of --
- *           which is why guardian-client.ts's post() has to let an
- *           unaddressed error through before its id-correlation check, or
- *           this code could never reach classifyDeliveryFailure at all.
- *   -32600  Invalid Request. The frame parsed as JSON but is not a JSON-RPC
- *           request this Guardian will read (PR #334), so it is refused, and
- *           usually answered with `id: null` for the same reason.
- *   -32010  The envelope failed schema validation and the Guardian could not
- *           address a deny decision to it (no top-level id, or an id it
- *           cannot put in a response), or the body exceeded the Guardian's
- *           request cap. denyOnInvalidEnvelope converts the ADDRESSABLE
- *           steps/* cases into honoured denies Guardian-side; this closes the
- *           rest from the host's own side, which is what makes the
- *           Guardian's inability to address every deny non-load-bearing.
- *   -32011  The Guardian dispatched no handler for the method.
- *   -32020  Evaluation itself failed -- mapVerdict's own checks, a policy
- *           runtime error, or the outer net around dispatch.
- *
- * -32011 is the arguable one, so the reasoning is recorded rather than
- * assumed. A host only ever sends methods its own hookmap maps, so a Guardian
- * refusing to dispatch one is a misconfiguration of THIS deployment -- the
- * hookmap and the Guardian disagree about what is governed -- and that is not
- * a permission to proceed. The alternative reading, deliberately rejected:
- * handshake.json's `methods_evaluated` says "Methods listed by the client but
- * absent here are NOT evaluated ... Clients MAY still emit them for audit but
- * MUST treat them as ALLOW-by-default", which would make an undispatched
- * method an allow. That rule is about a method the ServerHello DECLARED it
- * would not evaluate -- negotiated coverage, known before the step -- not
- * about one the Guardian accepted at handshake and then refused at dispatch.
- * A host that read the second as the first would fail open on precisely the
- * disagreement it should surface.
- *
- * Recognised by range, not by list. Every §17.1 code and every code this
- * Guardian mints sits in JSON-RPC's server-error range, -32000 to -32099, which
- * ACS uses for nothing but refusals. A list would fail open under `proceed` on
- * any code added after it was written, such as a retryable overload code: the
- * step would run because the host did not yet know the code. Codes outside
- * the range, like an intermediary's -32601 or -32603, stay
- * `error_without_decision` and keep the posture. -32600 is the one exception
- * besides -32700: the Guardian answers it for a JSON-RPC frame it cannot read
- * (PR #334), which is a refusal of this request, not an unreachable Guardian.
- */
-export function isRefusalCode(code: unknown): boolean {
-  return typeof code === "number" && (code === -32700 || code === -32600 || (code <= -32000 && code >= -32099));
-}

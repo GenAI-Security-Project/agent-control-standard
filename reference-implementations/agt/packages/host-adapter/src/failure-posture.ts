@@ -17,8 +17,14 @@
  * regardless of posture, and is still audited. Without that, a live Guardian
  * answering `-32020 evaluation failed` and a dead socket were the same kind,
  * and under the shipped default posture (`proceed`) both became `allow` --
- * a governance tool proceeding on the Guardian's own "no". See
- * isRefusalCode for which codes mean that.
+ * a governance tool proceeding on the Guardian's own "no". Every JSON-RPC
+ * error means that except a signed `-32603` (D-040); see
+ * classifyDeliveryFailure.
+ *
+ * An HTTP 4xx other than 408 takes the same route (#32, and D-046 for 429). It may come
+ * from whatever authenticates in front of the Guardian rather than from the
+ * Guardian itself, which is why the reasoning below names the endpoint, not
+ * the Guardian, for that case.
  *
  * It is NOT reached when a decision arrived. A `deny` that arrives is
  * honoured regardless of posture, and that is enforced by the caller never
@@ -50,14 +56,16 @@ import type {
   StepFailureKind,
 } from "./failure-kinds.ts";
 import type { AcsDecision } from "./decision-message.ts";
-import { isRefusalCode } from "./failure-kinds.ts";
 import {
+  GuardianHttpRefusalError,
+  GuardianInternalError,
   GuardianResponseMismatchError,
   GuardianResultCorrelationError,
   GuardianSignatureError,
   GuardianTimeoutError,
+  printable,
 } from "./guardian-client.ts";
-import { SessionConfigNotStoredError, type ResolvedSessionConfig } from "./handshake.ts";
+import { HelloRefusedError, SessionConfigNotStoredError, type ResolvedSessionConfig } from "./handshake.ts";
 
 // The failure taxonomies this module classifies into live in
 // `./failure-kinds.ts`, shared with the audit sink that stores them, and are
@@ -145,6 +153,16 @@ export function classifyDeliveryFailure(
     if (failure instanceof GuardianTimeoutError) {
       return { kind: "timeout", message: failure.message };
     }
+    if (failure instanceof GuardianInternalError) {
+      return { kind: "error_without_decision", message: failure.message };
+    }
+    // An HTTP 4xx other than 408: the deployment answered and refused
+    // the request, for example the adapter's credential (401, 403). Checked
+    // before the generic Error branch, which would file it as `unknown` and
+    // leave it to the posture (#32).
+    if (failure instanceof GuardianHttpRefusalError) {
+      return { kind: "refused", message: failure.message };
+    }
     if (failure instanceof Error) {
       // Two independent routes to "transport", because no single one is
       // reliable across runtimes: fetch does not always throw a TypeError
@@ -159,21 +177,18 @@ export function classifyDeliveryFailure(
         failure instanceof TypeError || (typeof code === "string" && TRANSPORT_ERROR_CODES.has(code));
       return { kind: isTransport ? "transport" : "unknown", message: failure.message };
     }
-    if (typeof failure === "object" && failure !== null && "code" in failure) {
-      const { code, message } = failure as ErrorLike;
-      // An error object means something answered: the wire worked, and the
-      // question is whether what answered was the Guardian refusing this
-      // envelope. isRefusalCode checks the type, not a cast: a
-      // non-conformant peer can put anything on `code`.
-      const refused = isRefusalCode(code);
-      return {
-        kind: refused ? "refused" : "error_without_decision",
-        message: refused
-          ? `guardian refused the envelope with error ${String(code)}: ${String(message)}`
-          : `guardian returned error ${String(code)}: ${String(message)}`,
-      };
-    }
-    return { kind: "unknown", message: String(failure) };
+    // What is left is the JSON-RPC `error` member of a response: something
+    // answered, so the wire worked, and D-040 makes every such error a
+    // refusal -- any unsigned one, and any signed one but -32603, which
+    // arrives above as GuardianInternalError. No code is read to decide
+    // that, so a code added later, an intermediary's -32601, or an error
+    // with no code at all cannot fail open under `proceed`. A non-conformant
+    // peer can put anything here, hence the defensive reads.
+    const { code, message } = (typeof failure === "object" && failure !== null ? failure : {}) as ErrorLike;
+    return {
+      kind: "refused",
+      message: `guardian refused the envelope with error ${printable(code)}: ${printable(message)}`,
+    };
   } catch {
     return { kind: "unknown", message: "<unprintable failure>" };
   }
@@ -242,6 +257,13 @@ export type ApplyFailurePostureInput = {
    * to "delivery", which is every ordinary call site and §6.4's own case.
    */
   stage?: FailureStage;
+  /**
+   * Present when this host cannot carry out a `deny` for this step: it cannot
+   * replace the output, and its stop delivers it anyway. A `blocked` outcome
+   * is then recorded as `unenforced`, naming `tool`, and the reasoning says
+   * the agent received the output. See GovernStepInput.resultGateStopWithholds.
+   */
+  unenforceable?: { tool: string | null };
 };
 
 /**
@@ -276,13 +298,14 @@ export function applyFailurePosture({
   requestId = null,
   audit,
   stage = "delivery",
+  unenforceable,
 }: ApplyFailurePostureInput): FailureResolvedAcsDecision {
   const { config: sessionConfig, failure: sessionFailure } = session;
   const posture = sessionConfig?.on_decision_failure ?? DEFAULT_POSTURE;
   // Classified BEFORE the resolution is read, because for one kind it decides
   // the resolution. Everything else is the wire's business and the posture's;
   // a refusal is the Guardian's, and a governance tool does not proceed on it
-  // -- see isRefusalCode and REFUSAL_RESOLUTION.
+  // -- see classifyDeliveryFailure and REFUSAL_RESOLUTION.
   const classified = classifyStepFailure(stage, failure);
   const refused = classified.kind === "refused";
   const unsignable = classified.kind === "unsignable";
@@ -292,11 +315,16 @@ export function applyFailurePosture({
   // to the default `proceed` would let a stripped signature on the hello
   // downgrade a declared `deny`.
   const integrity = classified.kind === "signature_invalid";
-  const untrustedSession = sessionConfig === undefined && isIntegrityFailure(sessionFailure);
+  // A keyed host whose hello the Guardian refused is in the same place: the
+  // refusal is the only thing it heard, so nothing here proceeds on it.
+  const untrustedSession =
+    sessionConfig === undefined && (isIntegrityFailure(sessionFailure) || sessionFailure instanceof HelloRefusedError);
   // One resolution, read once, in the three vocabularies it is expressed in --
   // see RESOLUTION_BY_POSTURE.
-  const { decision, outcome } =
+  const resolution =
     refused || unsignable || integrity || untrustedSession ? REFUSAL_RESOLUTION : RESOLUTION_BY_POSTURE[posture];
+  const { decision } = resolution;
+  const outcome = unenforceable !== undefined && resolution.outcome === "blocked" ? "unenforced" : resolution.outcome;
 
   // Computed before the audit write, and written into it: "the guardian was
   // down for this whole session" (default) and "this deployment chose to
@@ -311,18 +339,22 @@ export function applyFailurePosture({
   // not lose the posture.
   let audited = false;
   try {
+    const entry = {
+      session_id: sessionId,
+      method,
+      rpc_id: rpcId,
+      request_id: requestId,
+      posture,
+      posture_source: postureSource,
+      failure: classified,
+      ...(sessionFailure === undefined ? {} : { session_failure: classifySessionFailure(sessionFailure) }),
+    };
     audited =
-      audit.write({
-        session_id: sessionId,
-        method,
-        rpc_id: rpcId,
-        request_id: requestId,
-        posture,
-        posture_source: postureSource,
-        outcome,
-        failure: classified,
-        ...(sessionFailure === undefined ? {} : { session_failure: classifySessionFailure(sessionFailure) }),
-      }) === true;
+      audit.write(
+        outcome === "unenforced"
+          ? { ...entry, outcome, tool: unenforceable?.tool ?? null }
+          : { ...entry, outcome },
+      ) === true;
   } catch {
     // The sink is documented total; if it throws anyway, there is nowhere
     // left to report it that would not have the same problem. It counts as
@@ -348,8 +380,9 @@ export function applyFailurePosture({
   // (github.com/afogel/ACS_reference_implementation, docs/demos/v3-runbook.md), reproduced
   // against a live Guardian.
   // It is not to be reworded without re-capturing them.
+  const refuser = failure instanceof GuardianHttpRefusalError ? "the guardian's endpoint" : "the guardian";
   const cause = refused
-    ? `the guardian refused the envelope for ${method ?? "this step"} rather than deciding it ` +
+    ? `${refuser} refused the envelope for ${method ?? "this step"} rather than deciding it ` +
       `(${classified.kind}: ${classified.message})`
     : stage === "request"
       ? `this host could not build a request for this step, so no decision was ever sought ` +
@@ -411,7 +444,7 @@ export function applyFailurePosture({
     return {
       decision,
       reasoning:
-        `${cause};${sessionNote} the guardian was reachable and answered, so this is not a delivery failure ` +
+        `${cause};${sessionNote} ${refuser} was reachable and answered, so this is not a delivery failure ` +
         `and on_decision_failure=${posture} does not apply -- a step the guardian would not decide is not a ` +
         "step this host may proceed with, so it was blocked.",
       reason_codes: [REFUSAL_REASON_CODE],
@@ -425,22 +458,35 @@ export function applyFailurePosture({
   // unauditable bypass is exactly the silent bypass this project exists to
   // make impossible. The sink stays total (it never threw and never will);
   // what changes is what the caller does with a failed write. A `deny`
-  // needs no such downgrade -- the step is blocked either way, and the
-  // failed write is already reported by the sink's own error path.
+  // needs no such downgrade: the step is blocked either way, and the failed
+  // write is already reported by the sink's own error path. The exception is
+  // a step this host cannot block (`unenforceable`), where no downgrade
+  // changes what the agent receives, so the reasoning says it.
+  const deliveredNote =
+    unenforceable !== undefined
+      ? " This host cannot withhold this step's output, so the agent receives it anyway, and " +
+        (audited ? "the audit entry records it as unenforced." : "no audit entry was written.")
+      : "";
   if (posture === "proceed" && !audited) {
     return {
       decision: "deny",
       reasoning:
         `${cause};${sessionNote} ${postureOrigin} -- on_decision_failure=proceed, but the audit entry §6.4 ` +
-        "requires for a step that proceeds without a decision could not be recorded, so this step was blocked " +
-        "instead: a bypass that cannot be recorded is not one this deployment can take.",
+        "requires for a step that proceeds without a decision could not be recorded, " +
+        (unenforceable !== undefined
+          ? `and this step could not be blocked instead.${deliveredNote}`
+          : "so this step was blocked instead: a bypass that cannot be recorded is not one this deployment can take."),
       reason_codes: ["decision_failure", "audit_unavailable"],
     };
   }
 
   return {
     decision,
-    reasoning: `${cause};${sessionNote} ${postureOrigin} -- on_decision_failure=${posture}, so this step was ${outcome}.`,
+    reasoning:
+      `${cause};${sessionNote} ${postureOrigin} -- on_decision_failure=${posture}, ` +
+      (outcome === "unenforced"
+        ? `so the posture denied this step, but this host could not block it.${deliveredNote}`
+        : `so this step was ${outcome}.`),
     reason_codes: [REASON_CODE_BY_STAGE[stage]],
   };
 }

@@ -1,0 +1,62 @@
+name: AgBOM Viewer
+
+on:
+  workflow_call:
+    inputs:
+      full-suite:
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  test:
+    name: Viewer tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: tests/agbom_viewer
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Check AgBOM Viewer data freshness
+        run: node ../../tools/agbom-viewer/build.mjs --check
+
+      - name: Run evidence and server tests
+        if: ${{ !inputs.full-suite }}
+        run: node --test evidence.test.mjs server.test.mjs
+
+      - name: Fetch the pinned schema commits
+        if: inputs.full-suite
+        run: |
+          acs_pin="$(node -p "require('../../tools/agbom-viewer/viewer.config.json').acsCommit")"
+          cdx_pin="$(node -p "require('../../tools/agbom-viewer/viewer.config.json').targetCommit")"
+          git fetch --no-tags --depth=1 -- https://github.com/GenAI-Security-Project/agent-control-standard.git "$acs_pin"
+          git init --bare "$RUNNER_TEMP/cyclonedx-specification"
+          git -C "$RUNNER_TEMP/cyclonedx-specification" fetch --no-tags --depth=1 -- https://github.com/CycloneDX/specification.git "$cdx_pin"
+
+      - name: Install locked Node.js dependencies
+        if: inputs.full-suite
+        run: npm ci
+
+      - name: Install matching headless Chromium
+        if: inputs.full-suite
+        run: npm exec -- playwright install --with-deps --only-shell chromium
+
+      - name: Run the Viewer suite
+        if: inputs.full-suite
+        env:
+          VIEWER_CDX_REPO: ${{ runner.temp }}/cyclonedx-specification
+        run: npm test

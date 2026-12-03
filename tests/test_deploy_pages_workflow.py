@@ -13,8 +13,8 @@ import yaml
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "deploy-pages.yml"
 
 
-def load() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+def load(workflow=WORKFLOW) -> dict:
+    return yaml.safe_load(workflow.read_text(encoding="utf-8"))
 
 
 def test_job_permissions_are_exact():
@@ -36,6 +36,26 @@ def test_job_wiring_is_exact():
         "needs.build.outputs.publish == 'true' && github.event_name != 'pull_request' "
         "&& github.ref == 'refs/heads/main'"
     )
+
+
+def test_integration_requires_the_isolated_viewer_suite():
+    jobs = load()["jobs"]
+    viewer = jobs["viewer"]
+    assert viewer["permissions"] == {"contents": "read"}
+    assert viewer["uses"] == "./.github/workflows/agbom-viewer.yml"
+    assert viewer["with"] == {
+        "full-suite": "${{ github.event_name == 'pull_request' && github.base_ref == 'integration' }}",
+    }
+    gate = jobs["test"]
+    assert gate["needs"] == "viewer"
+    assert gate["if"] == "${{ !cancelled() }}"
+    require = gate["steps"][0]
+    assert require["if"] == "needs.viewer.result != 'success'"
+    assert require["run"] == "exit 1"
+    isolated = load(WORKFLOW.with_name("agbom-viewer.yml"))
+    assert "workflow_call" in isolated[True]
+    runs = [step["run"] for step in isolated["jobs"]["test"]["steps"] if step.get("if") == "inputs.full-suite"]
+    assert runs[-3:] == ["npm ci", "npm exec -- playwright install --with-deps --only-shell chromium", "npm test"]
 
 
 def test_dispatch_inputs():
@@ -64,11 +84,12 @@ def test_token_reaches_only_the_fetch_step():
 
 
 def test_no_run_passes_a_gh_override_or_interpolates():
-    for job in load()["jobs"].values():
-        for step in job["steps"]:
-            run = step.get("run", "")
-            assert "--gh" not in run
-            assert "${{" not in run
+    for workflow in (WORKFLOW, WORKFLOW.with_name("agbom-viewer.yml")):
+        for job in load(workflow)["jobs"].values():
+            for step in job.get("steps", ()):
+                run = step.get("run", "")
+                assert "--gh" not in run
+                assert "${{" not in run
 
 
 def test_fetch_step_condition_is_exact():

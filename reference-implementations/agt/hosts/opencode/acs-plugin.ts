@@ -118,6 +118,7 @@ import {
   auditUngovernedStep,
   createAuditSink,
   createGuardianClient,
+  createMemoryAppliedRequestStore,
   hmacKeyFromEnv,
   type HmacKey,
   createMemorySessionConfigStore,
@@ -143,6 +144,7 @@ import {
   type AuditSink,
   type GuardianClient,
   type Hookmap,
+  type AppliedRequestStore,
   type SessionConfigStore,
 } from "host-adapter";
 // applyOpenCodeOutput, and every private helper it alone needs, lives in
@@ -1185,6 +1187,10 @@ type Deployment = {
   readonly guardian: GuardianClient;
   readonly audit: AuditSink;
   readonly store: SessionConfigStore;
+  /** Which request a result names after the request gate retried a call
+   * under a fresh id (issue #351). In memory here, for the same reason
+   * `store` is. */
+  readonly appliedRequests: AppliedRequestStore;
   readonly hmacKey?: HmacKey;
   /** Why the HMAC key could not be read, if it could not. Thrown from every
    * hook rather than from the factory: see `AcsPlugin`. */
@@ -1347,6 +1353,7 @@ async function runExchange(
     // given.
     sessionId: input.sessionID,
     audit: deployment.audit,
+    appliedRequests: deployment.appliedRequests,
     // The tool this exchange already scoped on, told rather than left to
     // be asked a second time. It is the very value `governsTool` was asked
     // about a few lines up, and passing it is what makes the two checks
@@ -1426,6 +1433,7 @@ export const AcsPlugin: Plugin = async () => {
     // handshake round trip. One interface, two implementations, and the
     // adapter never learns which host is running.
     store: createMemorySessionConfigStore(),
+    appliedRequests: createMemoryAppliedRequestStore(),
     hmacKey,
     hmacKeyError,
   };

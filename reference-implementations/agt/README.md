@@ -1,6 +1,6 @@
 # ACS reference implementation with Microsoft's Agent Governance Toolkit
 
-This tree shows what Microsoft's [Agent Governance Toolkit](https://github.com/microsoft/agent-governance-toolkit) (AGT) looks like when it talks to agent clients over the [OWASP Agent Control Standard](../../README.md) (ACS) wire contract.
+This tree shows what Microsoft's [Agent Governance Toolkit](https://github.com/microsoft/agent-governance-toolkit) (AGT) looks like when it talks to agent clients over the [OWASP GenAI Security Project Agent Control Standard](../../README.md) (ACS) wire contract.
 
 ### NOTE: This current work represents a Proof of Concept, not a production system
 
@@ -149,7 +149,7 @@ bun run inspector
 Envelope Inspector — tailing .acs/envelopes.jsonl, .acs/audit.jsonl, and .acs/session-context.jsonl
 Ctrl-C to stop.
 
-last_observed_posture=(none observed)  fail-open proceeds=0
+last_observed_posture=(none observed)  fail-open proceeds=0  unenforced=0
 ```
 
 The Inspector prints each envelope as it crosses the wire. See [View the events](#view-the-events) and the [Inspector README](packages/inspector/README.md).
@@ -163,7 +163,7 @@ mkdir -p .claude
 cp hosts/claude-code/settings.json .claude/settings.json
 ```
 
-This registers `hosts/claude-code/acs-hook.ts` on two Claude Code hook events. `PreToolUse` fires for the `Bash` and `WebFetch` tools, before the tool runs. `PostToolUse` fires for the `Bash` tool, after the tool runs. Both matchers are anchored, so no other tool is intercepted. The shipped file names the hook through `$CLAUDE_PROJECT_DIR`, which resolves when the project is this tree. From any other project, replace that variable with this tree's absolute path. The [Claude Code host README](hosts/claude-code/README.md) has the details.
+This registers `hosts/claude-code/acs-hook.ts` on two Claude Code hook events. `PreToolUse` fires for the `Bash`, `WebFetch` and `Read` tools, before the tool runs. `PostToolUse` fires for the `Bash` and `Read` tools, after the tool runs. Both matchers are anchored, so no other tool is intercepted. The shipped file names the hook through `$CLAUDE_PROJECT_DIR`, which resolves when the project is this tree. From any other project, replace that variable with this tree's absolute path. The `PreToolUse` entry sets `onFailure` to `block`. Claude Code v2.1.295 or later then denies the tool call when that hook fails or times out. An older client does not implement the field, and the tool runs. The [Claude Code host README](hosts/claude-code/README.md) has the details.
 
 2. Confirm this terminal has the same `ACS_HMAC_SECRET` and `ACS_HMAC_KEY_ID` as the Guardian, then start Claude Code.
 
@@ -205,7 +205,7 @@ echo '{"session_id":"demo","hook_event_name":"PreToolUse","tool_name":"Bash","to
 ```
 
 ```json
-{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"This command was blocked because it matches a destructive-shell-command pattern. Policy: destructive_shell_command_blocked, from AGT's stock bundle (agt_stock). Matched at offset 0."}}
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"This command was blocked because it matches a destructive-shell-command pattern. Policy: destructive_shell_command_blocked, from AGT's stock bundle (agt_stock). Matched at offset 0.","additionalContext":"This command was blocked because it matches a destructive-shell-command pattern. Policy: destructive_shell_command_blocked, from AGT's stock bundle (agt_stock). Matched at offset 0."}}
 ```
 
 The shim never runs the command. It only asks the Guardian.
@@ -231,7 +231,7 @@ The Guardian's file and the converter's file share a format and a join key, so y
 
 If you only want to see what the output looks like, open [`samples/trace/acs-trace-sample.jsonl`](samples/trace/acs-trace-sample.jsonl). It's a committed run of the same exporter.
 
-**1. Get the code.** You need `git` and [Bun](https://bun.sh) 1.3 (CI runs 1.3.11). If someone gave you a commit to use, check it out, so your results match theirs.
+**1. Get the code.** You need `git` and [Bun](https://bun.sh) 1.4 (CI runs 1.4.5). If someone gave you a commit to use, check it out, so your results match theirs.
 
 ```bash
 git clone https://github.com/GenAI-Security-Project/agent-control-standard.git
@@ -277,6 +277,8 @@ To read the collector's file in step 7, run the same command with `.acs/otel-col
 
 You should see two `gen_ai.tool.call` spans, one `allow` and one `deny`, and one `gen_ai.tool.result` span with `allow`. The spans carry the attributes [`trace/otel-mapping.json`](../../specification/v0.1.0/trace/otel-mapping.json) lists, and the [Guardian README](packages/guardian/README.md#export-traces) says which ones appear when.
 
+You won't see the session and message spans (`acs.session`, `acs.message.user`, `acs.message.agent`, `acs.session.end`) in this run. The exporter can write them, but this Guardian doesn't evaluate those steps yet, so it doesn't span them, and the Claude Code shim doesn't send them. The [committed sample](samples/trace/acs-trace-sample.jsonl) shows all four.
+
 **6. Capture the failures only the host sees.** With the Guardian stopped, send one more step. The shim can't reach the Guardian, so it proceeds under the posture the Guardian declared when the session started, which is `proceed` for the stock Guardian, and records that in `.acs/audit.jsonl`. The converter turns that record into a span in the same format.
 
 ```bash
@@ -287,7 +289,7 @@ bun run packages/guardian/src/audit-to-otlp.ts .acs/audit.jsonl .acs/otel-audit.
 
 The converter prints how many spans it wrote. Its spans carry the same session and request ids as the Guardian's, so you can read both files as one trace.
 
-Run the converter after the agent session has ended. It refuses to write to a file that already exists, so it can't append into the audit log or the Guardian's trace. Delete `.acs/otel-audit.jsonl` first if you're running it again. If its summary shows a non-zero replay count, those were steps that proceeded without a decision that this trace doesn't show yet ([issue #274](https://github.com/GenAI-Security-Project/agent-control-standard/issues/274)).
+Run the converter after the agent session has ended. It refuses to write to a file that already exists, so it can't append into the audit log or the Guardian's trace. Delete `.acs/otel-audit.jsonl` first if you're running it again. If its summary shows a non-zero replay count, those were steps that proceeded without a decision that this trace doesn't show.
 
 **7. Check it with a real collector (optional).** If you want an independent check that the output is valid OTLP, install [otelcol-contrib](https://github.com/open-telemetry/opentelemetry-collector-releases/releases) 0.162.0, which the repository was tested with, and send the spans to it, not to a file. Check that nothing else is listening first: `lsof -nP -iTCP:4318 -sTCP:LISTEN` should print nothing.
 
@@ -317,7 +319,7 @@ Repeat step 3. The collector writes what it received to `.acs/otel-collector-tra
 
 Stop the collector with Ctrl-C or `docker stop acs-otelcol`, never `kill -9` or `docker kill`. A hard kill can leave half a line, and the next batch the restarted collector writes is joined onto it. The step 5 reader skips that combined line and tells you, but the spans in it are lost.
 
-The collector appends across restarts. Natively under `umask 077` the file is `0600`. In a container it's `0644`, and the `0700` `.acs` directory is what keeps other users out ([issue #71](https://github.com/GenAI-Security-Project/agent-control-standard/issues/71) tracks file modes).
+The collector appends across restarts. Natively under `umask 077` the file is `0600`. In a container it's `0644`, and the `0700` `.acs` directory is what keeps other users out.
 
 The `export` lines from step 1 keep the spans off any `HTTP_PROXY`, and so does the inline prefix on the Guardian's line above, because some Bun versions read these variables only when a process starts. The Guardian also adds a loopback endpoint to whichever of `NO_PROXY` and `no_proxy` you set, which takes effect on Bun 1.3.14 and later. When a proxy is set and loopback isn't exempt, it prints a warning on stderr when it starts. `OTEL_EXPORTER_OTLP_*HEADERS` variables still add headers to every send, so unset them if you don't mean them.
 
@@ -328,6 +330,8 @@ Verified on macOS (arm64): natively with otelcol-contrib 0.162.0, and with the D
 **Run it again.** Every output here except the converter's appends, so a second run on the same `.acs` doubles every count, and the converter refuses to run at all. Stop the Guardian and the collector first, with Ctrl-C or `docker stop acs-otelcol`. A process that is still running keeps writing into the deleted file, and its spans are lost without an error. Then delete it: `rm -rf .acs && mkdir -p .acs && chmod 700 .acs`.
 
 **What this is, and isn't.** The exporter covers the two hook methods this Guardian evaluates, `steps/toolCallRequest` and `steps/toolCallResult`. It isn't an ACS-Trace conformance claim. Traces driven through the shim also lack `acs.capability`, because the shim doesn't send it yet ([issue #274](https://github.com/GenAI-Security-Project/agent-control-standard/issues/274)). They carry `acs.request_id_ref` on a result when the host supplied its call id. The committed sample drives the Guardian directly, so it carries `acs.capability`, and `acs.request_id_ref` on its results.
+
+The exporter can also write spans for `steps/sessionStart`, `steps/userMessage`, `steps/agentResponse` and `steps/sessionEnd`, and the committed sample shows them. A live run has none of these spans until the Guardian handles those steps ([issue #322](https://github.com/GenAI-Security-Project/agent-control-standard/issues/322)).
 
 The trace files, the audit log and the collector's port can be written by any process running as you, the observed agent included, and in a container by other containers on the same Docker network, so the output isn't tamper-evident. `service.name` (`acs-reference-guardian`, `acs-reference-audit-converter`) is a label each writer sets for itself, not authentication, and loopback isn't authentication either. These labels belong to the reference implementation, not to the ACS specification.
 
@@ -443,10 +447,10 @@ The `.acs/` directory holds four kinds of local file. None is ever committed.
 |---|---|---|
 | `envelopes.jsonl` | Guardian | Every envelope, both directions, before validation, plus a `finding` line for a fact the spec requires the Guardian to record, such as a `request_id_ref` it cannot resolve |
 | `session-context.jsonl` | Guardian | One hash-chain entry per governed step |
-| `audit.jsonl` | Host shim | Every fail-open proceed and every posture-driven block |
+| `audit.jsonl` | Host shim | Every fail-open proceed, every posture-driven block, and every posture-driven deny the host could not carry out (`unenforced`) |
 | `sessions/<session_id>.json` | Host shim, Claude Code only | The negotiated ServerHello, so the next hook subprocess finds it |
 
-The Inspector reads the first three. Its banner shows the last posture an audit entry carried and a count of fail-open proceeds. This is an audit entry, written when the Guardian was not reachable under the default posture:
+The Inspector reads the first three. Its banner shows the last posture an audit entry carried, a count of fail-open proceeds, and a count of denies the host could not carry out (`unenforced`). This is an audit entry, written when the Guardian was not reachable under the default posture:
 
 ```json
 {"seq":1,"recorded_at":"2026-09-07T16:00:57.216Z","session_id":"demo","method":"steps/toolCallRequest","rpc_id":"dd3a9076-eb7c-45c5-bee8-24bbc33aaa72","posture":"proceed","posture_source":"default","outcome":"proceeded","failure":{"kind":"transport","message":"Unable to connect. Is the computer able to access the url?"},"session_failure":{"kind":"handshake_failed","message":"Unable to connect. Is the computer able to access the url?"}}
@@ -456,7 +460,10 @@ The audit log and the envelope log cannot be joined on `session_id`. The audit l
 
 ## The scenarios the tests check
 
-The suite has 68 test files. Most of them drive a real Guardian, the real host shim and the pinned policy bundle. The scenarios below are grouped by what they prove. The file names are the place to read the exact assertions.
+The suite has 69 test files. Most tests use a real Guardian, the host shim, and the pinned policy bundle.
+The scenarios below are grouped by the behavior under test. Read each test file for the exact assertions.
+
+The Go Guardian replays this Guardian's recorded answers. A change to a path in `DecidingPaths` (`../agt-go/internal/tscases/tscases.go`) needs a new recording: run `scripts/record-ts-cases.sh` in `../agt-go`. If the new answers differ, the Go Guardian is changed to match them, or `../agt-go/docs/differences.md` records the difference. Recording needs Go and Bun. A change to `agt_ref` in `agt.lock` also needs the same commit in `../agt-go/agt-native.lock`, where the Go build pins the AGT it compiles.
 
 **Policy decisions over the wire**
 
@@ -473,6 +480,7 @@ The suite has 68 test files. Most of them drive a real Guardian, the real host s
 - A modification the host cannot apply, or a `modified_content` replacement, is refused and the refusal withholds. (same file)
 - Each ACS decision renders to the exact `permissionDecision` shape Claude Code accepts. A `defer` renders as `deny`, because Claude Code has no deferral state. (`hosts/claude-code/test/wire-shape.test.ts`)
 - The shim exits with the blocking code on a payload it cannot parse, a missing session id, a traversal-shaped session id, or a hookmap that declares an output the host does not accept. (`hosts/claude-code/test/posture.test.ts`)
+- A `PreToolUse` hook that cannot start, crashes, exits unexpectedly, prints JSON that does not parse, or times out denies the tool call. The shipped settings set `onFailure` to `block`. The same outcomes proceed when that field is absent. (`hosts/claude-code/test/hook-failure.test.ts`)
 
 **Host behaviour, OpenCode**
 
@@ -516,7 +524,8 @@ These are known limits of the tree as it stands. None is fixed.
 - **Memory and disk grow without bound.** The Guardian's session store keeps at most 1024 sessions and evicts the least recently written one, but it bounds sessions, not the steps within one. The envelope log, the audit log and the session-context log have no rotation and no size cap. A long-lived Guardian grows until something else stops it.
 - **Log writes sit on the decision path.** The Guardian writes two synchronous file appends per request in a single-threaded server. A slow disk blocks every in-flight decision.
 - **The egress gate has three measured soft spots.** A shell command whose destination the extractor cannot parse falls through to `allow`, not `deny`. With the shipped allowlist, any command whose text contains an off-list URL is denied, whether or not it reaches that URL. A `WebFetch` URL reaches AGT's gate with no parsing, so four userinfo-style URL shapes pass on the fetch route and fail on the shell route. Closing the last one means editing a `.rego` file, which this project does not do.
-- **The result gate assumes one output shape per hook.** A `WebFetch` result has no `stdout`, so the result gate is not widened to it. Under the default posture, widening it would proceed on every fetch result with an audit entry. This is recorded and unassigned.
+- **The result gate reads only the output shapes the hookmap names.** `outputs.by_tool` gives `Read` its own path, `file.content`. A `WebFetch` result has neither `stdout` nor an entry there, so the result gate is not widened to it. Under the default posture, widening it would proceed on every fetch result with an audit entry. This is recorded and unassigned.
+- **`Read` is governed on text only.** An image or a PDF comes back as `file.base64` and a notebook as `file.cells`, with no `file.content`, so the result gate cannot build a request and the posture decides. Measured on Claude Code 2.1.325: under `proceed` the output reaches the model with a `host_configuration` audit entry. Under `deny` the hook exits 2, Claude Code still delivers the output, and the audit entry says `unenforced` (#375). #568, the follow-up to #330, covers these types.
 - **`modified_content` has no builder.** The Guardian never emits it and both hosts refuse it.
 - **The audit sequence number can collide.** Two Claude Code hooks that run at the same time read the same log length and write the same `seq`.
 - **Session state is measured in pieces.** No single test drives a real Guardian over two steps against the real bundle and asserts the labels, because AGT propagates the labels it is given and originates none.
@@ -526,7 +535,7 @@ These are known limits of the tree as it stands. None is fixed.
 
 These findings are open on this tree. They are recorded here so a reader does not rediscover them.
 
-**From the last review in the standalone repository** ([afogel/ACS_reference_implementation#30](https://github.com/afogel/ACS_reference_implementation/pull/30)):
+**From the last review in the standalone repository, before the code moved here:**
 
 1. `annotateEgressDestination` in `packages/guardian/src/annotate-egress.ts` takes two parameters it never reads and a third typed `unknown`. The ask is a pure collaborator that takes `{ rawCommand, args }` and returns a typed answer, with a thin AGT-shaped adapter around it.
 2. The same module owns command-to-origin extraction and a hand-copied list of four destination paths that `egress.rego` also reads. The two lists can drift. The ask is to split the stand-down check out of the extractor.
@@ -543,7 +552,7 @@ These findings are open on this tree. They are recorded here so a reader does no
 - A reference fails to resolve for three ordinary reasons as well as a suspicious one: the request was recorded before a Guardian restart, its session was evicted, or the request never reached this Guardian and the host proceeded under its posture. The finding doesn't say which. Run one Guardian per session, or route by session, or every result that lands on a different Guardian is a finding.
 - A reference to a request the Guardian denied counts as resolved, so a result for a denied tool call gets no finding.
 - Specification §10.3 says a Guardian MUST reject a duplicate `request_id` in a session. This Guardian records a `request_id_duplicate` finding instead, for a `steps/toolCallRequest` or `steps/toolCallResult` that reuses an id any earlier step in the session carried, and still decides the step. It sees only the two methods it dispatches.
-- The shim derives a request's `request_id` from the host's call id, so asking twice about one call repeats the id. If a Guardian answers that with `REPLAY_DETECTED`, the shim retries that request once with a random id. The result hook runs on its own and still names the derived id, so the result resolves against the first request the host sent for that call. The JSON-RPC `id` stays random either way, so the envelope log never pairs two requests under one id, and the host audit log records the `request_id` separately as `request_id`.
+- The shim derives a request's `request_id` from the host's call id, so asking twice about one call repeats the id. If a Guardian answers that with `REPLAY_DETECTED`, the shim retries that request once with a random id and records the retry's id, so the result for that call names the request the host acted on rather than the one the Guardian refused (issue #351). The Claude Code shim keeps that record under `ACS_SESSION_DIR/applied/`, since its result hook runs in a fresh process; the OpenCode plugin keeps it in memory. The JSON-RPC `id` stays random either way, so the envelope log never pairs two requests under one id, and the host audit log records the `request_id` separately as `request_id`.
 - Six required Trace-pillar attributes exist on the wire but are optional there. Requiring them is an ask for v0.2. The Guardian also leaves `AcsResult.metadata` empty, which it could fill today.
 
 ## Verify
@@ -558,7 +567,7 @@ bun run conformance       # prints the mapping table, the coverage matrix and th
 bun run watch:upstream    # diffs AGT's eight contract surfaces against upstream main; needs network
 ```
 
-The suite reads this repository's own schemas. It expects `specification/v0.1.0/response-envelope.json` to accept a ServerHello as a result, which the envelope does from specification v0.1.2. On a tree whose envelope predates that change, exactly one test fails, in `packages/guardian/test/check-response.test.ts`, and every other test passes.
+The suite reads this repository's own schemas. It expects `specification/v0.1.0/response-envelope.json` to accept a ServerHello as a result, which the envelope does from release 0.1.2 (specification v0.1.0) on. On a tree whose envelope predates that change, exactly one test fails, in `packages/guardian/test/check-response.test.ts`, and every other test passes.
 
 `bun run verify:zero-diff` is also shipped. It measured, between two branches of the standalone repository, that adding the second host cost zero changed lines in the Guardian, the bridge or AGT. Its base branch does not exist in this repository, so here it exits 1 before it diffs anything.
 
@@ -573,8 +582,8 @@ The quickstart requires one shared secret in the Guardian and host environments;
 | Variable | Default | What it does |
 |---|---|---|
 | `ACS_GUARDIAN_URL` | `http://localhost:8787/acs` | Where the shim sends envelopes |
-| `ACS_SESSION_DIR` | `.acs/sessions` | Where the negotiated ServerHello is stored, one file per session |
-| `ACS_AUDIT_LOG` | `.acs/audit.jsonl` | Where fail-open proceeds and posture-driven blocks are written |
+| `ACS_SESSION_DIR` | `.acs/sessions` under `CLAUDE_PROJECT_DIR`, or under the working directory when Claude Code does not set it | Where the negotiated ServerHello is stored, one file per session, and under `applied/`, which request a result names for a call the shim retried |
+| `ACS_AUDIT_LOG` | `.acs/audit.jsonl` | Where fail-open proceeds, posture-driven blocks, and posture-driven denies the host could not carry out (`unenforced`) are written |
 | `ACS_HOOKMAP_PATH` | `hosts/claude-code/claude-code.hookmap.yaml` | Which hookmap to load. This changes what governance means for the host. Leave it unset in a deployment |
 | `ACS_HMAC_SECRET` | required with the standalone Guardian | The same base64-encoded secret supplied to the Guardian; signs requests and verifies results and errors. Omission is compatibility mode for an explicitly unsecured in-process Guardian, not ACS-Core |
 | `ACS_HMAC_KEY_ID` | required with `ACS_HMAC_SECRET` | The same label supplied to the Guardian. Every request names the secret by it, and a response that names another label is rejected. Setting only one of the two is a configuration error |
@@ -588,7 +597,7 @@ The quickstart requires one shared secret in the Guardian and host environments;
 | `ACS_ON_DECISION_FAILURE` | `proceed` | The posture the ServerHello declares. `deny` fails closed. Any other value stops the Guardian at startup |
 | `ACS_GUARDIAN_PORT` | `8787` | The port for `POST /acs` |
 | `ACS_GUARDIAN_HOST` | `127.0.0.1` | The interface to bind. Set `0.0.0.0` only after protecting the transport and provisioning `ACS_HMAC_SECRET` to every intended peer |
-| `ACS_MANIFEST_PATH` | `policy/manifest.yaml` | The AGT manifest. `policy/manifest.drift.yaml` is the second manifest, used to reach the `warn` verdict |
+| `ACS_MANIFEST_PATH` | `policy/manifest.yaml` | The AGT manifest. `policy/manifest.drift.yaml` declares AGT's drift gate, but this Guardian has no `drift_score` annotator, so that manifest denies every call and does not reach `warn` |
 | `ACS_ENVELOPE_LOG` | `.acs/envelopes.jsonl` | Where every envelope is recorded |
 | `ACS_SESSION_CONTEXT_LOG` | `.acs/session-context.jsonl` | Where each session's hash chain is written |
 | `ACS_HMAC_SECRET` | required | Base64-encoded input keying material of at least 32 bytes. The Guardian derives a per-session key via HKDF, verifies requests, and signs addressable non-ping results and errors. The hosts use the same value to sign requests—including ClientHello—and verify responses. `system/ping` is signature-exempt in both directions |

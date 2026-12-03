@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { AuditEvent, AuditSink } from "../src/audit-sink.ts";
+import { createMemoryAppliedRequestStore, type AppliedRequestStore } from "../src/applied-request-store.ts";
+import type { AcsRequestEnvelope } from "../src/build-envelope.ts";
 import type { Hookmap, HookmapRequestHookEntry, HookmapResultHookEntry } from "../src/build-envelope.ts";
 import { governStep, governsTool, type GovernedStep } from "../src/govern-step.ts";
 import { GuardianTimeoutError, type DecisionOrFailure, type GuardianClient } from "../src/guardian-client.ts";
@@ -98,7 +100,7 @@ function recordingSink(): { sink: AuditSink; events: AuditEvent[] } {
  */
 function postureEventAt(events: AuditEvent[], index: number): Extract<AuditEvent, { outcome: "proceeded" | "blocked" }> {
   const event = events[index];
-  if (event === undefined || event.outcome === "ungoverned") {
+  if (event === undefined || (event.outcome !== "proceeded" && event.outcome !== "blocked")) {
     throw new Error(`expected a posture-resolved audit entry at [${index}], got ${JSON.stringify(event)}`);
   }
   return event;
@@ -129,6 +131,7 @@ type Overrides = {
   hookEventName?: string;
   payload?: Record<string, unknown>;
   scopedTool?: string;
+  appliedRequests?: AppliedRequestStore;
 };
 
 /** `governStep`, with this suite's fixtures as the defaults. */
@@ -147,6 +150,7 @@ function governRaw(
     sessionId: "sess-1",
     audit,
     scopedTool: overrides.scopedTool,
+    appliedRequests: overrides.appliedRequests,
   });
 }
 
@@ -752,8 +756,8 @@ describe("governStep — a gate governs only the tools its hookmap entry names",
    * Claude Code's own case, and the reason this is a separate test rather
    * than an assumption: hosts/claude-code/claude-code.hookmap.yaml declares
    * no `tools` key at either of its gates, because each has its own
-   * settings.json matcher already scoping it -- `^(Bash|WebFetch)$` at the
-   * request gate, `^Bash$` at the result gate. What this row measures is
+   * settings.json matcher already scoping it -- `^(Bash|WebFetch|Read)$` at the
+   * request gate, `^(Bash|Read)$` at the result gate. What this row measures is
    * that pair
    * reaching `governStep` and coming back governed -- not that `governsTool`
    * reads an absent list correctly, which it never gets asked here (see the
@@ -1446,5 +1450,153 @@ describe("governStep: a request id derived from the host's call id", () => {
     });
 
     expect(sent).toHaveLength(1);
+  });
+
+  // Issue #351. The result hook runs on its own, on one host in a process
+  // that never saw the retry, so which request it names is a property of
+  // the record the request gate leaves, not of anything the result gate
+  // can work out. These pin that record and what the result does with it.
+  const resultHookmap: Hookmap = { host: "test-host", hooks: { OnResult: { ...ON_RESULT, call_id: "$.call" } } };
+
+  /** Every envelope that went out, whole -- `scripted` keeps only the request id. */
+  function capturing(answers: DecisionOrFailure[]): { guardian: GuardianClient; sent: AcsRequestEnvelope[] } {
+    const sent: AcsRequestEnvelope[] = [];
+    return {
+      sent,
+      guardian: {
+        requestDecision: (envelope) => {
+          sent.push(envelope);
+          return Promise.resolve(answers.shift() ?? REPLAY);
+        },
+        post: () => Promise.reject(new Error("governStep must not use the wire primitive")),
+      },
+    };
+  }
+
+  async function governResult(store: AppliedRequestStore | undefined): Promise<AcsRequestEnvelope> {
+    const { sink } = recordingSink();
+    const { guardian, sent } = capturing([ALLOW]);
+    await governRaw(guardian, sink, undefined, {
+      hookmap: resultHookmap,
+      hookEventName: "OnResult",
+      payload: { ...resultPayload, call: "call-1" },
+      appliedRequests: store,
+    });
+    return sent[0]!;
+  }
+
+  it("records the retry's id as the request the host acted on, so the result names it", async () => {
+    const { sink } = recordingSink();
+    const store = createMemoryAppliedRequestStore();
+    const { guardian, sent } = scripted([REPLAY, ALLOW]);
+
+    await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+    expect(store.get(sent[0]!)).toBe(sent[1]!);
+    const result = await governResult(store);
+
+    expect(result.params.payload.request_id_ref).toBe(sent[1]!);
+    expect(result.params.payload.request_id_ref).not.toBe(sent[0]!);
+  });
+
+  it("records nothing when the retry brings back no decision, since the host acts on the first request's refusal", async () => {
+    // Only a decision replaces the REPLAY_DETECTED refusal, so the request the
+    // host acted on is still the derived one, and a record would misname it.
+    const { sink } = recordingSink();
+    const store = createMemoryAppliedRequestStore();
+    const { guardian, sent } = scripted([REPLAY, REPLAY]);
+
+    const governed = await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+
+    expect(sent).toHaveLength(2);
+    expect(governed.decision?.decision).toBe("deny");
+    expect(store.get(sent[0]!)).toBeUndefined();
+  });
+
+  it("clears an earlier retry's record when a later ask about the call is decided without one", async () => {
+    // Helen Oakley's case on PR #355: the stale record would send the result to the earlier retry's decision.
+    const { sink } = recordingSink();
+    const store = createMemoryAppliedRequestStore();
+    const first = scripted([REPLAY, ALLOW]);
+    await govern(first.guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+    expect(store.get(first.sent[0]!)).toBe(first.sent[1]!);
+
+    const second = scripted([ALLOW]);
+    await govern(second.guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+    const result = await governResult(store);
+
+    expect(second.sent).toEqual([first.sent[0]!]);
+    expect(store.get(first.sent[0]!)).toBeUndefined();
+    expect(result.params.payload.request_id_ref).toBe(first.sent[0]!);
+  });
+
+  it("leaves no stale record when a later retry fails to write its own", async () => {
+    // A record that survived would send the result to the first retry's decision.
+    const { sink } = recordingSink();
+    const inner = createMemoryAppliedRequestStore();
+    let writes = 0;
+    const store: AppliedRequestStore = {
+      get: (id) => inner.get(id),
+      clear: (id) => inner.clear(id),
+      set: (id, applied) => {
+        writes += 1;
+        if (writes === 1) inner.set(id, applied);
+      },
+    };
+    const first = scripted([REPLAY, ALLOW]);
+    await govern(first.guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+    const second = scripted([REPLAY, ALLOW]);
+    await govern(second.guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+
+    expect(writes).toBe(2);
+    expect(store.get(first.sent[0]!)).toBeUndefined();
+  });
+
+  it("consumes the record at the result gate, so nothing is left behind", async () => {
+    const { sink } = recordingSink();
+    const store = createMemoryAppliedRequestStore();
+    const { guardian, sent } = scripted([REPLAY, ALLOW]);
+    await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+
+    const result = await governResult(store);
+
+    expect(result.params.payload.request_id_ref).toBe(sent[1]!);
+    expect(store.get(sent[0]!)).toBeUndefined();
+  });
+
+  it("never touches the store for a request with a random id", async () => {
+    const { sink } = recordingSink();
+    const touched: string[] = [];
+    const store: AppliedRequestStore = {
+      get: (id) => (touched.push(`get ${id}`), undefined),
+      set: (id) => void touched.push(`set ${id}`),
+      clear: (id) => void touched.push(`clear ${id}`),
+    };
+    await govern(scripted([ALLOW]).guardian, sink, undefined, { appliedRequests: store });
+
+    expect(touched).toEqual([]);
+  });
+
+  it("records nothing when the first ask is decided, so the result names the derived id", async () => {
+    const { sink } = recordingSink();
+    const store = createMemoryAppliedRequestStore();
+    const { guardian, sent } = scripted([ALLOW]);
+
+    await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+    const result = await governResult(store);
+
+    expect(store.get(sent[0]!)).toBeUndefined();
+    expect(result.params.payload.request_id_ref).toBe(sent[0]!);
+  });
+
+  it("names the derived id at a result gate with no store wired, as before", async () => {
+    const result = await governResult(undefined);
+    const request = (await (async () => {
+      const { sink } = recordingSink();
+      const { guardian, sent } = scripted([ALLOW]);
+      await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload });
+      return sent[0]!;
+    })());
+
+    expect(result.params.payload.request_id_ref).toBe(request);
   });
 });
