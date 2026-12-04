@@ -665,12 +665,22 @@ const modelQuestion = 'Which AIBOM file describes this model revision?';
 let localModelEvidence;
 
 function resolveAibom(current, attachments, reference, bomLink) {
-  const key = agbomModelEvidence.aibomReferenceKey(current.cdxFile, reference);
+  const key = agbomModelEvidence.aibomReferenceKey(current.cdxFile, reference, current.cdxRoot);
+  if (!key) return {};
   const matches = attachments.filter(({file, doc}) => {
     if (!doc) return false;
     if (bomLink) return agbomModelEvidence.aibomDocumentLink(doc)?.toLowerCase() === key;
     return file === key;
   });
+  if (!matches.length && bomLink?.fragment) {
+    const aliases = attachments.filter((attachment) => {
+      if (!attachment.association || !attachment.doc) return false;
+      const entries = agbomModelEvidence.modelEntries(attachment.doc);
+      const document = agbomModelEvidence.aibomDocumentLink(attachment.doc);
+      return agbomModelEvidence.referenceTargetsAibom(entries, bomLink, document);
+    });
+    return {attachment: aliases.length === 1 ? aliases[0] : undefined};
+  }
   if (matches.length < 2) return {attachment: matches[0]};
   if (bomLink && matches[0].sha256 && matches.every(({sha256}) => sha256 === matches[0].sha256)) {
     return {attachment: matches.find(({association}) => association) ?? matches[0], copies: matches};
@@ -752,6 +762,11 @@ function rowCdxModel(component, candidates) {
   return models.length === 1 ? models[0] : undefined;
 }
 
+function cdxModelsForRow(current, component) {
+  return current.cdxComponents.filter(({value}) => component.acsAbsent ? value === component.display :
+    value.refId === component.value.id && agbomModelEvidence.cdxComponentKind(value) === 'model');
+}
+
 // The model as both AgBOMs record it: the ACS component's own fields, with
 // any field it lacks taken from the paired CycloneDX model. A field the ACS
 // component holds as null or as an empty string counts as lacking.
@@ -774,24 +789,23 @@ function creditModelFacts(facts, component, hit) {
 }
 
 // A model ID is ambiguous for association evidence when an association
-// names it and a second entry carries it: two ACS components, or two
-// standalone CycloneDX rows counted by the rule that makes them,
-// mappingComponents. Even an identical copy counts, since each standalone
-// row reads its own links and could still disagree.
+// names more than one model row in the selected capture. A standalone
+// CycloneDX capture contains one inventory, and each row reads its own links.
 function ambiguousModelId(current, component) {
   const id = component.value.id;
   if (!items(current.associations).some(({record}) => record.modelId === id)) return false;
-  const sameId = component.acsAbsent
-    ? mappingComponents(current).filter(({value, acsAbsent}) => acsAbsent && value.id === id && value.type === 'model')
-    : current.acsComponents.filter(({value}) => value.id === id);
+  const sameId = mappingComponents(current).filter(({value, acsAbsent}) =>
+    Boolean(acsAbsent) === Boolean(component.acsAbsent) && value.id === id && value.type === 'model');
   return sameId.length > 1;
 }
 
-function showLinkedModel(container, attachment, link, current, component, hit) {
+function showLinkedModel(container, attachment, current, component, hits) {
   const {doc: aibom, file: aibomFile} = attachment;
   const record = attachment.association?.record ?? {};
+  const [hit] = hits;
   const model = pairedModel(component, hit);
-  const outcome = agbomModelEvidence.inspectModelIdentity(model, {record, aibom, aibomFile}, [{...link, path: hit.path}]);
+  const links = hits.map(({bomLink, path}) => ({...bomLink, path}));
+  const outcome = agbomModelEvidence.inspectModelIdentity(model, {record, aibom, aibomFile}, links);
   // A row whose model ID is ambiguous gets no verdict from the association
   // card, so a link to the association's AIBOM shows neither a resolved
   // component nor a verdict. A link to any other AIBOM keeps its own verdict.
@@ -812,10 +826,7 @@ function showLinkedModel(container, attachment, link, current, component, hit) {
 
 function renderAibomReference(cell, current, component) {
   const modelId = component.value.id;
-  // A standalone CycloneDX row reads only its own model's links, whatever
-  // its type, since mappingComponents also makes model rows from acs:kind.
-  const refs = current.cdxComponents.filter(({value}) => component.acsAbsent
-      ? value === component.display : value.refId === modelId && value.type === 'machine-learning-model')
+  const refs = cdxModelsForRow(current, component)
     .flatMap(({value, path}) => items(value.externalReferences).flatMap((entry, i) =>
       entry?.type === 'bom' ? [{ ...locate(value, ['externalReferences', i, 'url'], path), cdxModel: value, modelPath: path }] : []));
   const associations = items(current.associations).filter(({record}) => record.modelId === modelId);
@@ -829,13 +840,15 @@ function renderAibomReference(cell, current, component) {
     cell.append(element('p', 'muted', 'Filename from ', element('code', '', fileLabel(file))));
     if (location) cell.append(element('code', 'aibom-source path', location + '.aibom'));
   };
-  let copyConflict = false;
-  for (const hit of refs) {
+  const resolved = refs.map((hit) => {
     const bomLink = agbomModelEvidence.parseBomLink(hit.value);
-    const {attachment, copies, conflicts} = resolveAibom(current, [...attachments.values()], hit.value, bomLink);
+    return {...hit, bomLink, ...resolveAibom(current, [...attachments.values()], hit.value, bomLink)};
+  });
+  const linkedModels = new Map();
+  for (const hit of resolved) {
+    const {attachment, copies, conflicts, bomLink, cdxModel} = hit;
     if (attachment) cell.append(aibomAction(attachment));
     else if (conflicts) {
-      copyConflict = true;
       cell.append(element('div', 'diagnostics', element('strong', '', 'Conflicting AIBOM copies'),
         element('p', '', 'These files claim the same document UUID and BOM revision but contain different bytes.'),
         element('ul', '', ...conflicts.map(({file}) => element('li', '', element('code', '', file))))));
@@ -845,7 +858,15 @@ function renderAibomReference(cell, current, component) {
     mappingField(cell, 'externalReferences[*].url', 'URI or BOM-Link (type = bom)');
     addValue(cell, { ...hit, note: bomLink ? 'BOM-Link · Document ID ' + bomLink.uuid + ' · BOM revision ' + bomLink.revision : undefined });
     if (attachment && bomLink?.fragment !== undefined) {
-      showLinkedModel(cell, attachment, bomLink, current, component, hit);
+      if (!linkedModels.has(cdxModel)) linkedModels.set(cdxModel, new Map());
+      const documents = linkedModels.get(cdxModel);
+      if (!documents.has(attachment)) documents.set(attachment, []);
+      documents.get(attachment).push(hit);
+    }
+  }
+  for (const documents of linkedModels.values()) {
+    for (const [attachment, hits] of documents) {
+      showLinkedModel(cell, attachment, current, component, hits);
     }
   }
   if (!refs.length) {
@@ -857,14 +878,13 @@ function renderAibomReference(cell, current, component) {
     mappingField(cell, 'externalReferences[*].url', 'URI or BOM-Link (type = bom)');
     cell.append(element('p', 'muted', current.cdx ? 'No CycloneDX BOM reference recorded' : 'No CycloneDX artifact available'));
   }
-  cell.append(...(localModelEvidence?.(current, component, refs, copyConflict) ?? []));
+  cell.append(...(localModelEvidence?.(current, component, resolved) ?? []));
 }
 
 function mappingComponents(current) {
   return [...current.acsComponents, ...current.cdxComponents.flatMap(({ value, path }) => {
     if (typeof value.refId !== 'string' || current.acsComponents.some((entry) => entry.value.id === value.refId)) return [];
-    const kind = items(value.properties).find((entry) => entry?.name === 'acs:kind')?.value ??
-      (value.type === 'machine-learning-model' ? 'model' : undefined);
+    const kind = agbomModelEvidence.cdxComponentKind(value);
     return [{ value: { id: value.refId, type: kind, name: value.name }, display: value, displayPath: path, acsAbsent: true }];
   })];
 }
@@ -1129,7 +1149,7 @@ let showSampleComparison;
 agentOptions(sampleAgent, sampleGroups, agentKey(primary));
 captureOptions(sampleCapture, sampleGroups.get(sampleAgent.value).captures, primary.id);
 if (location.protocol === 'file:') {
-  // Download the original asset bytes when the browser ignores download on a file URL.
+  // Use the bundled asset text with LF line endings when the browser ignores download on a file URL.
   sampleDownload.addEventListener('click', (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();

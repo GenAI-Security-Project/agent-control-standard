@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, open, readdir } from 'node:fs/promises';
-import { join, posix } from 'node:path';
-import { aibomDocumentLink, aibomReferenceKey, draftInventoryIndices, lifecyclePhases, modelEntries } from './src/local-evidence.mjs';
+import { lstat, open, readdir, realpath } from 'node:fs/promises';
+import { isAbsolute, join, posix, relative, sep } from 'node:path';
+import { aibomDocumentLink, aibomReferenceKey, cdxComponentKind, draftInventoryIndices, lifecyclePhases, modelEntries } from './src/local-evidence.mjs';
 
 const maxInventoryFiles = 100;
 const maxInventoryFileMiB = 1;
@@ -88,44 +88,64 @@ function relativeFile(index, name) {
   return posix.join(posix.dirname(index.path), name);
 }
 
-async function* inventoryFiles(dir, prefix, notices) {
+async function requireWithinRoot(file, root) {
+  const path = relative(root, await realpath(file));
+  if (path === '..' || path.startsWith('..' + sep) || isAbsolute(path)) {
+    throw new Error('Path is outside the inventory root.');
+  }
+}
+
+async function* inventoryFiles(dir, prefix, root, notices) {
   let entries;
   try {
     if (!(await lstat(dir)).isDirectory()) {
       notices.push(prefix + ' · Expected a regular directory.');
       return;
     }
+    await requireWithinRoot(dir, root);
     entries = await readdir(dir, { withFileTypes: true });
   } catch (error) {
-    if (error.code !== 'ENOENT') notices.push(prefix + ' · ' + error.code);
+    if (error.code !== 'ENOENT') notices.push(prefix + ' · ' + (error.code ?? error.message));
     return;
   }
-  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-    const file = join(dir, entry.name);
-    const path = posix.join(prefix, entry.name);
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of entries) {
+    if (entry.isFile() && /\.json$/i.test(entry.name)) {
+      yield { file: join(dir, entry.name), path: posix.join(prefix, entry.name), name: fold(entry.name) };
+    }
+  }
+  for (const entry of entries) {
     if (entry.isDirectory()) {
-      yield* inventoryFiles(file, path, notices);
-    } else if (entry.isFile() && /\.json$/i.test(entry.name)) {
-      yield { file, path, name: fold(entry.name) };
+      yield* inventoryFiles(join(dir, entry.name), posix.join(prefix, entry.name), root, notices);
     }
   }
 }
 
-async function readInventoryFile(file) {
+async function readInventoryFile(file, root) {
+  await requireWithinRoot(file, root);
   const before = await lstat(file);
   if (!before.isFile()) throw new Error('Expected a regular file.');
   if (before.size > maxInventoryFileBytes) return null;
   const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const current = await handle.stat();
-    if (!current.isFile() || current.dev !== before.dev || current.ino !== before.ino) {
+    await requireWithinRoot(file, root);
+    const after = await lstat(file);
+    // The path and handle checks are separate filesystem operations.
+    if (!current.isFile() || !after.isFile() || current.dev !== before.dev || current.ino !== before.ino ||
+        current.dev !== after.dev || current.ino !== after.ino) {
       throw new Error('File changed during inventory discovery.');
     }
     if (current.size > maxInventoryFileBytes) return null;
-    // Read at most one byte past the limit to detect growth during discovery.
-    const buffer = Buffer.allocUnsafe(maxInventoryFileBytes + 1);
+    // Start with the observed size and expand only if the file grows during the read.
+    let buffer = Buffer.allocUnsafe(Math.min(current.size, maxInventoryFileBytes) + 1);
     let total = 0;
-    while (total < buffer.length) {
+    while (total <= maxInventoryFileBytes) {
+      if (total === buffer.length) {
+        const expanded = Buffer.allocUnsafe(maxInventoryFileBytes + 1);
+        buffer.copy(expanded);
+        buffer = expanded;
+      }
       const { bytesRead } = await handle.read(buffer, total, buffer.length - total, total);
       if (!bytesRead) return { bytes: buffer.subarray(0, total), modifiedAt: current.mtimeMs };
       total += bytesRead;
@@ -139,19 +159,27 @@ async function readInventoryFile(file) {
 async function scan(roots, notices) {
   const files = new Map();
   let remaining = maxInventoryFiles;
-  let limitReached = false;
+  const oversized = new Set();
   for (const [prefix, dir] of roots) {
-    for await (const { file, path, name } of inventoryFiles(dir, prefix, notices)) {
+    let root;
+    try {
+      if (!(await lstat(dir)).isDirectory()) throw new Error('Expected a regular directory.');
+      root = await realpath(dir);
+    } catch (error) {
+      if (error.code !== 'ENOENT') notices.push(prefix + ' · ' + (error.code ?? error.message));
+      continue;
+    }
+    for await (const { file, path, name } of inventoryFiles(dir, prefix, root, notices)) {
       if (remaining === 0) {
-        notices.push(`Local inventory limit reached (${maxInventoryFiles} JSON files per refresh). The scan stopped at ${path}. Move some files out of inventory/ and refresh.`);
-        return { files, limitReached: true };
+        notices.push(`Local inventory limit reached (${maxInventoryFiles} JSON files per refresh). The scan stopped at ${path}. Captures or CycloneDX partners beyond this point may be missing. Move some files out of ${prefix}/ and refresh.`);
+        return { files, oversized, firstSkipped: path };
       }
       remaining--;
       try {
-        const read = await readInventoryFile(file);
+        const read = await readInventoryFile(file, root);
         if (read === null) {
           notices.push(`${path} · Skipped because it exceeds the ${maxInventoryFileMiB} MiB per-file limit.`);
-          limitReached = true;
+          oversized.add(path);
           continue;
         }
         const { bytes, modifiedAt } = read;
@@ -159,26 +187,21 @@ async function scan(roots, notices) {
         const value = JSON.parse(source.replace(/^\uFEFF/, ''));
         const kind = name === 'capture-index.json' ? 'index' : name === 'model-associations.json' ? 'associations' : classify(value, name);
         const sha256 = kind === 'aibom' || kind === 'cdx' ? createHash('sha256').update(bytes).digest('hex') : undefined;
-        files.set(path, { path, source, value, kind, modifiedAt, sha256 });
+        files.set(path, { path, prefix, source, value, kind, modifiedAt, sha256 });
       } catch (error) {
         files.set(path, { path, kind: 'invalid' });
         notices.push(path + ' · ' + (error instanceof SyntaxError ? 'Malformed JSON' : error.code ?? error.message));
       }
     }
   }
-  return { files, limitReached };
+  return { files, oversized };
 }
 
 function standaloneInventories({path, source, value, modifiedAt}, notices) {
   const references = new Map();
-  function countReferences(component) {
-    const ref = component?.refId;
+  for (const {subject} of value.inventories) {
+    const ref = subject?.refId;
     if (usableAgentId(ref)) references.set(ref, (references.get(ref) ?? 0) + 1);
-    for (const child of list(component?.components)) countReferences(child);
-  }
-  for (const inventory of value.inventories) {
-    countReferences(inventory.subject);
-    for (const component of list(inventory.components)) countReferences(component);
   }
   return value.inventories.flatMap((inventory, i) => {
     const ref = inventory.subject?.refId;
@@ -200,7 +223,10 @@ function standaloneInventories({path, source, value, modifiedAt}, notices) {
 
 export async function discover(roots) {
   const notices = [];
-  const { files, limitReached } = await scan(roots, notices);
+  const { files, oversized, firstSkipped } = await scan(roots, notices);
+  const countLimitReached = firstSkipped !== undefined;
+  const skippedByLimit = (path) => oversized.has(path) ? `the ${maxInventoryFileMiB} MiB per-file limit` :
+    path === firstSkipped ? `the ${maxInventoryFiles}-file inventory limit` : undefined;
   const byKind = (kind) => [...files.values()].filter((file) => file.kind === kind);
   const captureTime = ({value, modifiedAt}) => {
     const generatedAt = typeof value.generated_at === 'string' ? Date.parse(value.generated_at) : NaN;
@@ -278,6 +304,16 @@ export async function discover(roots) {
     }
   }
   notices.push(...pairingNotices.sort());
+  for (const {acs, inventory} of separated) {
+    if (inventory.cdxFile || inventory.exportIssue) continue;
+    const skipped = [...oversized, ...(countLimitReached ? [firstSkipped] : [])]
+      .find((path) => normalizedBasename(path) === pairName(acs.path));
+    if (skipped) {
+      inventory.cdxFile = skipped;
+      inventory.exportIssue = 'CycloneDX partner skipped because of ' + skippedByLimit(skipped) + '.';
+      notices.push(acs.path + ' and ' + skipped + ' · ' + inventory.exportIssue);
+    }
+  }
   const byPath = new Map(inventories.map((inventory) => [inventory.acsFile, inventory]));
   const standalone = exports.filter(({path}) => !handledExports.has(path))
     .flatMap((entry) => standaloneInventories(entry, notices));
@@ -309,18 +345,28 @@ export async function discover(roots) {
   const events = byKind('event').map(({path, value}) => ({file: path, payload: value}));
   const phases = lifecyclePhases(new Map(acsFiles.map(({path, value}) => [path, value])), events.map(({payload}) => payload));
   for (const index of byKind('index')) {
+    if (!Array.isArray(index.value?.series)) notices.push(index.path + ' · Expected a series array.');
     for (const [i, entry] of list(index.value?.series).entries()) {
+      const seriesPath = '$.series[' + i + ']';
+      if (!Array.isArray(entry?.captures)) notices.push(index.path + ' · ' + seriesPath + ' needs a captures array.');
       for (const [j, capture] of list(entry?.captures).entries()) {
+        const location = index.path + ' · ' + seriesPath + '.captures[' + j + ']';
         const id = relativeFile(index, capture?.file);
         const inventory = byPath.get(id);
-        if (!inventory) continue;
+        if (!inventory) {
+          const limit = id && skippedByLimit(id);
+          const detail = limit ? ' It was skipped because of ' + limit + '.' :
+            id && !files.has(id) && countLimitReached ? ' The file count limit may have prevented discovery.' : '';
+          notices.push(location + ' has an unavailable capture' + (id ? ' ' + id : '') + '.' + detail);
+          continue;
+        }
         const { label, phase } = capture;
         if (Object.hasOwn(capture, 'phase')) {
           if (phase === 'startup' || phase === 'runtime') {
             if (!phases.has(id)) phases.set(id, new Set());
             phases.get(id).add(phase);
           } else {
-            notices.push(index.path + ' · $.series[' + i + '].captures[' + j + '].phase must be "startup" or "runtime".');
+            notices.push(location + '.phase must be "startup" or "runtime".');
           }
         }
         if (!inventory.label && typeof label === 'string' && label.trim()) {
@@ -338,7 +384,9 @@ export async function discover(roots) {
     ({ file: path, cdxText: source, doc: value, sha256 }));
   const captures = [...inventories, ...standalone];
   const linkedAiboms = new Set();
-  for (const {acsFile, cdxFile, cdxText, inventoryIndex, associations} of captures) {
+  for (const capture of captures) {
+    const {acsFile, cdxFile, cdxText, inventoryIndex, associations} = capture;
+    if (cdxText) capture.cdxRoot = files.get(cdxFile).prefix;
     const acs = files.get(acsFile)?.value;
     const cdx = cdxText ? files.get(cdxFile).value : undefined;
     const indices = inventoryIndex === undefined ? draftInventoryIndices(cdx, acs?.agent?.agent_id) : [inventoryIndex];
@@ -347,16 +395,11 @@ export async function discover(roots) {
     const modelIds = new Set(acsComponents.filter((component) => component?.type === 'model').map(({id}) => id));
     for (const component of components) {
       if (typeof component?.refId !== 'string') continue;
-      // The Viewer reads links the same way: an ACS model's CycloneDX
-      // counterpart when it is typed as a model, and a standalone component
-      // when mappingComponents makes it a model row (acs:kind first, then type).
       const paired = acsComponents.some((entry) => entry?.id === component.refId);
-      const kind = list(component.properties).find((entry) => entry?.name === 'acs:kind')?.value ??
-        (component.type === 'machine-learning-model' ? 'model' : undefined);
-      if (paired ? component.type !== 'machine-learning-model' || !modelIds.has(component.refId) : kind !== 'model') continue;
+      if (cdxComponentKind(component) !== 'model' || (paired && !modelIds.has(component.refId))) continue;
       modelIds.add(component.refId);
       for (const reference of list(component.externalReferences)) {
-        if (reference?.type === 'bom') linkedAiboms.add(aibomReferenceKey(cdxFile, reference.url));
+        if (reference?.type === 'bom') linkedAiboms.add(aibomReferenceKey(cdxFile, reference.url, capture.cdxRoot));
       }
     }
     for (const {record, aibomFile} of associations) {
@@ -376,5 +419,5 @@ export async function discover(roots) {
       notices.push('Conflicting AIBOM copies · ' + link + ' · ' + copies.map(({file}) => file).join(', '));
     }
   }
-  return { inventories: captures, aiboms, notices, limitReached, events };
+  return { inventories: captures, aiboms, notices, countLimitReached, filesSkipped: countLimitReached || oversized.size > 0, events };
 }

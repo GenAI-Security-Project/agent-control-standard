@@ -34,16 +34,15 @@ test('the viewer command reports an occupied port and exits with an error', asyn
   try {
     blocker.listen(4173, '127.0.0.1');
     await once(blocker, 'listening');
+    t.after(() => new Promise((done) => blocker.close(done)));
   } catch (error) {
     if (error.code !== 'EADDRINUSE') throw error;
-    t.skip('Another process already owns 127.0.0.1:4173.');
-    return;
   }
-  t.after(() => new Promise((done) => blocker.close(done)));
 
   await assert.rejects(
     promisify(execFile)(process.execPath, [join(viewerRoot, 'serve.mjs')], { timeout: 5000 }),
     (error) => {
+      assert.equal(error.killed, false, 'The Viewer command timed out waiting to exit.');
       assert.equal(error.code, 1);
       assert.equal(error.stdout, '');
       assert.match(error.stderr, /127\.0\.0\.1:4173 is already in use/);
@@ -103,13 +102,16 @@ test('the local server applies one file count limit across inventory subfolders'
   const atLimit = await (await fetch(endpoint)).json();
   assert.equal(atLimit.inventories.length, 99);
   assert.ok(atLimit.inventories.some(({ acsFile }) => acsFile === 'inventory/last.json'));
-  assert.equal(atLimit.limitReached, false);
+  assert.equal(atLimit.countLimitReached, false);
+  assert.equal(atLimit.filesSkipped, false);
 
   await writeFile(join(dir, 'overflow.json'), snapshot);
   const overLimit = await (await fetch(endpoint)).json();
-  assert.deepEqual(overLimit.inventories, atLimit.inventories);
-  assert.equal(overLimit.limitReached, true);
-  assert.ok(overLimit.notices.some((notice) => /limit reached \(100 JSON files per refresh\)/.test(notice)));
+  assert.equal(overLimit.inventories.length, 100);
+  assert.ok(overLimit.inventories.some(({ acsFile }) => acsFile === 'inventory/overflow.json'));
+  assert.equal(overLimit.countLimitReached, true);
+  assert.equal(overLimit.filesSkipped, true);
+  assert.ok(overLimit.notices.some((notice) => /limit reached \(100 JSON files per refresh\).*stopped at inventory\/captures\/malformed.json/.test(notice)));
 });
 
 test('the local server skips oversized files and accepts a file at the byte limit', async (t) => {
@@ -120,10 +122,11 @@ test('the local server skips oversized files and accepts a file at the byte limi
   await writeFile(join(dir, 'b-at-limit.json'), JSON.stringify(capture).padEnd(maxBytes));
 
   const origin = await start(t, { roots: [['inventory', dir]] });
-  const { inventories, notices, limitReached } = await (await fetch(origin + '/api/agbom')).json();
+  const { inventories, notices, countLimitReached, filesSkipped } = await (await fetch(origin + '/api/agbom')).json();
   assert.deepEqual(inventories.map(({ acsFile }) => acsFile), ['inventory/b-at-limit.json']);
   assert.equal(Buffer.byteLength(inventories[0].acsText), maxBytes);
-  assert.equal(limitReached, true);
+  assert.equal(countLimitReached, false);
+  assert.equal(filesSkipped, true);
   assert.ok(notices.some((notice) => /inventory\/a-oversized\.json.*exceeds the 1 MiB per-file limit/.test(notice)));
 });
 
@@ -173,6 +176,35 @@ const draft = { specFormat: 'CycloneDX', specVersion: '2.0-dev', inventories: [{
 const legacy = { bomFormat: 'CycloneDX', specVersion: '1.6' };
 const model = { type: 'machine-learning-model', name: 'Model', version: '1', 'bom-ref': 'model' };
 const writeJson = (directory, name, value) => writeFile(join(directory, name), JSON.stringify(value));
+
+test('capture indexes report invalid series and unavailable captures with their paths', async (t) => {
+  const directory = await temporaryInventory(t);
+  await mkdir(join(directory, 'nested'));
+  await writeJson(directory, 'capture-index.json', {});
+  await writeJson(directory, 'nested/capture-index.json', {series: [{captures: [
+    {file: 'available.acs.json', label: 'Available capture'},
+    {file: 'mistyped.acs.json'}, {file: 'oversized.acs.json'},
+  ]}]});
+  await writeJson(directory, 'nested/available.acs.json', capture);
+  await writeFile(join(directory, 'nested/oversized.acs.json'), JSON.stringify(capture).padEnd(1024 * 1024 + 1));
+  const { inventories, notices } = await discover([['inventory', directory]]);
+  assert.equal(inventories[0].label, 'Available capture');
+  assert.ok(notices.includes('inventory/capture-index.json · Expected a series array.'));
+  assert.ok(notices.includes('inventory/nested/capture-index.json · $.series[0].captures[1] has an unavailable capture inventory/nested/mistyped.acs.json.'));
+  assert.ok(notices.includes('inventory/nested/capture-index.json · $.series[0].captures[2] has an unavailable capture inventory/nested/oversized.acs.json. It was skipped because of the 1 MiB per-file limit.'));
+});
+
+test('CycloneDX standalone agent IDs are scoped to inventory subjects', async (t) => {
+  const roots = await inventoryRoot(t, {'agents.cdx.json': {...draft, inventories: [
+    {subject: {refId: 'first'}, components: [{refId: 'second', type: 'application'}]},
+    {subject: {refId: 'second'}},
+    {subject: {refId: 'duplicate'}}, {subject: {refId: 'duplicate'}},
+  ]}});
+  const {inventories, notices} = await discover(roots);
+  assert.deepEqual(inventories.map(({inventoryIndex}) => inventoryIndex), [0, 1]);
+  assert.equal(notices.length, 2);
+  assert.ok(notices.every((notice) => notice.includes('ambiguous inventory subject refId "duplicate"')));
+});
 
 test('discovers all supported ACS filenames, refreshes additions and removals, and isolates bad neighbors', async (t) => {
   const directory = await temporaryInventory(t);
@@ -350,7 +382,7 @@ test('an export needs a matching inventory, which may have an empty component li
 
   await writeJson(directory, 'ledger.cdx.json', draft);
   const paired = await discover(roots);
-  assert.deepEqual(paired.inventories, [{ ...acsOnly, cdxText: JSON.stringify(draft) }]);
+  assert.deepEqual(paired.inventories, [{ ...acsOnly, cdxText: JSON.stringify(draft), cdxRoot: 'inventory' }]);
   assert.deepEqual(paired.notices, []);
 });
 
@@ -424,16 +456,18 @@ test('the inventory count allows exactly 100 JSON files across roots and subdire
   const inventory = async () => (await fetch(origin + '/api/agbom')).json();
 
   const exact = await inventory();
-  assert.equal(exact.limitReached, false);
+  assert.equal(exact.countLimitReached, false);
+  assert.equal(exact.filesSkipped, false);
   assert.equal(exact.inventories.length, 99);
   assert.equal(exact.inventories.at(-1).acsFile, 'second/a-last.acs.json');
   assert.deepEqual(exact.notices, ['first/captures/malformed.json · Malformed JSON']);
   await writeJson(second, 'z-overflow.acs.json', capture);
   const overflow = await inventory();
-  assert.equal(overflow.limitReached, true);
+  assert.equal(overflow.countLimitReached, true);
+  assert.equal(overflow.filesSkipped, true);
   assert.deepEqual(overflow.inventories, exact.inventories);
   assert.deepEqual(overflow.notices, [...exact.notices,
-    'Local inventory limit reached (100 JSON files per refresh). The scan stopped at second/z-overflow.acs.json. Move some files out of inventory/ and refresh.']);
+    'Local inventory limit reached (100 JSON files per refresh). The scan stopped at second/z-overflow.acs.json. Captures or CycloneDX partners beyond this point may be missing. Move some files out of second/ and refresh.']);
 });
 
 test('the inventory accepts exactly 1 MiB and skips a JSON file one byte larger', async (t) => {
@@ -446,7 +480,8 @@ test('the inventory accepts exactly 1 MiB and skips a JSON file one byte larger'
   await writeFile(join(directory, 'a-oversized.json'), tooLarge);
   await writeFile(join(directory, 'b-exact.json'), exact);
   const result = await discover([['inventory', directory]]);
-  assert.equal(result.limitReached, true);
+  assert.equal(result.countLimitReached, false);
+  assert.equal(result.filesSkipped, true);
   assert.deepEqual(result.inventories.map(({ acsFile, acsText }) => [acsFile, Buffer.byteLength(acsText)]), [['inventory/b-exact.json', bytes]]);
   assert.deepEqual(result.notices, ['inventory/a-oversized.json · Skipped because it exceeds the 1 MiB per-file limit.']);
 });

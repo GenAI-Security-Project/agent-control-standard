@@ -20,7 +20,7 @@ flowchart LR
     DET -->|"allow / deny / modify / ask / defer"| OA
 ```
 
-The Guardians in release 0.1.5 run the deterministic layer only. None of them ships an LLM layer.
+The Guardians in release 0.1.6 run the deterministic layer only. None of them ships an LLM layer.
 
 ## What specification v0.1.0 defines
 
@@ -39,7 +39,7 @@ See [Conformance Profiles](./spec/conformance.md) for what each profile requires
 
 ACS publishes no SDK, so this page shows the wire messages themselves rather than library calls ([D-033](./decisions/index.md#d-033-remove-sdk-examples-from-the-documentation)). Every example below follows the v0.1.0 schemas and mapping files.
 
-To watch an agent governed today, run one of the reference implementations that release 0.1.5 ships. Adapters govern Claude Code, Cursor and NVIDIA NAT through each host's own hook or middleware configuration, with no agent code changes. In its enforce mode, a gateway governs any OpenAI Responses API client. [What runs in release 0.1.5](./spec/instrument/README.md#what-runs-in-release-015) lists each one, the hooks it covers and how it fails.
+To watch an agent governed today, run one of the reference implementations that release 0.1.6 ships. Adapters govern Claude Code, Codex, Cursor and NVIDIA NAT through each host's own hook or middleware configuration, with no agent code changes. In its enforce mode, a gateway governs any OpenAI Responses API client. [What runs in release 0.1.6](./spec/instrument/README.md#what-runs-in-release-016) lists each one, the hooks it covers and how it fails.
 
 ### Instrumentable
 
@@ -372,7 +372,7 @@ To watch an agent governed today, run one of the reference implementations that 
 
         Components refer to each other by `id`, never by nesting, so two snapshots diff cleanly. `registration_provenance` records how each component entered the inventory, here from the agent's configuration file. `agbom_hash` is the SHA-256 of the JCS form of the document without `agbom_hash`, so a Guardian can tell a changed inventory from a re-sent one. The `value` fields in `signature` are placeholders, and the identifiers and `chain_hash` are sample values.
 
-        The reference implementations in release 0.1.5 don't send `agbom/snapshot` yet. The canonical schema is [`agbom/document.json`](https://genai-security-project.github.io/agent-control-standard/schema/v0.1.0/agbom/document.json).
+        The reference implementations in release 0.1.6 don't send `agbom/snapshot` yet. The canonical schema is [`agbom/document.json`](https://genai-security-project.github.io/agent-control-standard/schema/v0.1.0/agbom/document.json).
 
     === "CycloneDX 1.6"
 
@@ -459,7 +459,7 @@ To watch an agent governed today, run one of the reference implementations that 
 
 - [Core concepts](./topics/core_concepts.md)
 - [Run a Guardian](./topics/reference-implementations.md)
-- [What runs in release 0.1.5](./spec/instrument/README.md#what-runs-in-release-015)
+- [What runs in release 0.1.6](./spec/instrument/README.md#what-runs-in-release-016)
 - [Instrument](./spec/instrument/README.md)
 - [Trace](./spec/trace/README.md)
 - [Inspect](./spec/inspect/README.md)
