@@ -8,6 +8,7 @@ If that describes you and you aren't listed here, open a PR that names the work.
 
 - **Aaron Ormerod** ([@aaronormerod](https://github.com/aaronormerod))
 - **Almog Langleben** ([@almogbhl](https://github.com/almogbhl))
+- **AngeYobo** ([@AngeYobo](https://github.com/AngeYobo))
 - **Ariel Fogel** ([@afogel](https://github.com/afogel))
 - **Bar Kaduri** ([@bar-capsule](https://github.com/bar-capsule))
 - **DanPazlev** ([@DanPazlev](https://github.com/DanPazlev))
@@ -19,6 +20,7 @@ If that describes you and you aren't listed here, open a PR that names the work.
 - **Imran Siddique** ([@imran-siddique](https://github.com/imran-siddique))
 - **Jason Crittenden** ([@jrcrittenden](https://github.com/jrcrittenden))
 - **Konstantin Trunin** ([@President](https://github.com/President))
+- **Lance Reed Dye** ([@Lrd0036](https://github.com/Lrd0036))
 - **Marco Bellingeri** ([@MK023](https://github.com/MK023))
 - **Mayur Agnihotri** ([@Mayur021](https://github.com/Mayur021))
 - **narko4u** ([@narko4u](https://github.com/narko4u))
