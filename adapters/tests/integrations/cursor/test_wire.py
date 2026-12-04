@@ -113,6 +113,35 @@ class ExampleConfigMatchesDefaultWiring(unittest.TestCase):
         self.assertLessEqual(example_hooks, mapped,
             "the copy-paste example must not invoke an unmapped hook")
 
+    def test_read_gates_wire_fail_closed_and_unwire_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            settings = Path(d) / "hooks.json"
+            secret = Path(d) / "hmac.key"
+            secret.write_text("0" * 64)
+            env = {**os.environ, "HOME": d}
+            wire_proc = subprocess.run(
+                [sys.executable, str(WIRE),
+                 "--guardian-url=http://127.0.0.1:8787/acs",
+                 f"--secret-file={secret}", "--key-id=test-key",
+                 f"--settings={settings}",
+                 "--hooks=beforeReadFile,beforeTabFileRead",
+                 "--write"],
+                capture_output=True, text=True, timeout=30, cwd=d, env=env,
+            )
+            self.assertEqual(wire_proc.returncode, 0, wire_proc.stderr)
+            wired = json.loads(settings.read_text()).get("hooks", {})
+            for hook in ("beforeReadFile", "beforeTabFileRead"):
+                entry = wired.get(hook, [{}])[0]
+                self.assertIs(entry.get("failClosed"), True, hook)
+                self.assertIn("ACS_DEFAULT_DENY=1", entry.get("command", ""), hook)
+
+            unwire_proc = subprocess.run(
+                [sys.executable, str(WIRE), f"--settings={settings}", "--unwire", "--write"],
+                capture_output=True, text=True, timeout=30, cwd=d, env=env,
+            )
+            self.assertEqual(unwire_proc.returncode, 0, unwire_proc.stderr)
+            self.assertNotIn("hooks", json.loads(settings.read_text()))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
