@@ -11,7 +11,7 @@ If that describes you and you aren't listed here, open a PR that names the work.
 - **AngeYobo** ([@AngeYobo](https://github.com/AngeYobo))
 - **Ariel Fogel** ([@afogel](https://github.com/afogel))
 - **Bar Kaduri** ([@bar-capsule](https://github.com/bar-capsule))
-- **DanPazlev** ([@DanPazlev](https://github.com/DanPazlev))
+- **Dan Sorensen** ([@DanPazlev](https://github.com/DanPazlev))
 - **Eli Sherman** ([@esherman-credo](https://github.com/esherman-credo))
 - **Eva Benn** ([@evabenn](https://github.com/evabenn))
 - **Evgeniy Kokuykin** ([@artmaro](https://github.com/artmaro))
