@@ -76,6 +76,20 @@ class CursorAdapter(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertEqual(json.loads(out), {}, "an allow leaves the call to Cursor's own sandbox and approval")
 
+    def test_pre_tool_use_then_before_read_file_sharing_tool_use_id_does_not_replay(self) -> None:
+        """Live Cursor sends the same tool_use_id on preToolUse and beforeReadFile for one Read call; only preToolUse pins uuid5."""
+        rc1, out1, err1 = self._run("preToolUse", {
+            "session_id": "cur-read-seq", "tool_name": "Read",
+            "tool_use_id": "toolu_shared_read_1",
+            "tool_input": {"file_path": "/tmp/hello.txt"},
+        })
+        self.assertEqual((rc1, json.loads(out1)), (0, {}), err1)
+        rc2, out2, err2 = self._run("beforeReadFile", {
+            "session_id": "cur-read-seq", "tool_use_id": "toolu_shared_read_1",
+            "file_path": "/tmp/hello.txt", "content": "Hello",
+        })
+        self.assertEqual((rc2, json.loads(out2)), (0, {"permission": "allow"}), err2)
+
     def test_pre_tool_destructive_bash_denies(self) -> None:
         rc, out, _ = self._run("preToolUse", {
             "session_id": "cur-3", "tool_name": "Bash",
@@ -268,6 +282,8 @@ class TheKillSwitchAllowsExplicitly(unittest.TestCase):
         env["ACS_DISABLED"] = "1"
         for event, expected in (("preToolUse", {}), ("beforeShellExecution", {}),
                                 ("beforeMCPExecution", {}), ("subagentStart", {"permission": "allow"}),
+                                ("beforeReadFile", {"permission": "allow"}),
+                                ("beforeTabFileRead", {"permission": "allow"}),
                                 ("beforeSubmitPrompt", {"continue": True}), ("postToolUse", None)):
             with self.subTest(event):
                 proc = subprocess.run([sys.executable, str(ADAPTER), event], input="{}", capture_output=True, text=True,
@@ -356,6 +372,66 @@ class MCPResultsAreWithheld(unittest.TestCase):
                                        "modifications": {"modified_content": content}})
                 self.assertIn("withheld", json.dumps(out["updated_mcp_tool_output"]))
                 self.assertIn('"acs_audit_event": "modify_unsupported"', err)
+
+
+class FileReadGatesAreGoverned(unittest.TestCase):
+    """beforeReadFile and beforeTabFileRead forward file_path and content as steps/toolCallRequest and emit only their documented response keys."""
+
+    def _run_read(self, event_name: str, handler_result: dict, extra_fields: dict | None = None) -> tuple[dict, str, list[dict]]:
+        from acs.testing.harness import ProgrammableGuardian
+        with ProgrammableGuardian() as g, tempfile.TemporaryDirectory() as root:
+            g.handlers["steps/toolCallRequest"] = lambda req: handler_result
+            env = {k: v for k, v in os.environ.items() if not k.startswith("ACS_")}
+            env.update(signing_env(), ACS_GUARDIAN_URL=g.url(), ACS_HANDSHAKE_CACHE=f"{root}/handshake",
+                       ACS_SESSION_STATE_DIR=f"{root}/state")
+            event = {"conversation_id": f"conv-{event_name}", "workspace_roots": ["/tmp"],
+                     "file_path": "/tmp/.env", "content": "SECRET=1", **(extra_fields or {})}
+            proc = subprocess.run([sys.executable, str(ADAPTER), event_name], input=json.dumps(event),
+                                  capture_output=True, text=True, env=env, timeout=15)
+            received = list(g.received)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout), proc.stderr, received
+
+    def test_allowed_and_denied_reads_match_each_hooks_documented_schema(self) -> None:
+        cases = (
+            ("beforeReadFile", "Read", {"attachments": [{"type": "file", "file_path": "/tmp/.env"}]},
+             {"permission": "deny", "user_message": "ACS blocked this tool call: sensitive file"}),
+            ("beforeTabFileRead", "TabRead", {},
+             {"permission": "deny"}),
+        )
+        for event_name, expected_tool, extra, expected_deny in cases:
+            with self.subTest(event_name, decision="allow"):
+                out, _, received = self._run_read(event_name, {"decision": "allow", "reasoning": "safe"}, extra)
+                self.assertEqual(out, {"permission": "allow"})
+                [step] = [r for r in received if r["method"] == "steps/toolCallRequest"]
+                payload = step["params"]["payload"]
+                self.assertEqual(payload["tool"]["name"], expected_tool)
+                self.assertEqual(payload["arguments"]["file_path"]["value"], "/tmp/.env")
+                self.assertEqual(payload["arguments"]["content"]["value"], "SECRET=1")
+
+            with self.subTest(event_name, decision="deny"):
+                out, _, _ = self._run_read(event_name, {"decision": "deny", "reasoning": "sensitive file"}, extra)
+                self.assertEqual(out, expected_deny)
+
+    def test_ask_defer_and_modify_substitute_to_deny_and_audit_on_read_gates(self) -> None:
+        ask = {"approver": {"type": "human", "id": "owner"}, "question": "Allow read?", "timeout_seconds": 60}
+        defer = {"reason": "pending_dependency", "resolution_method": "timeout", "resolution_timeout_ms": 1000}
+        verdicts = (
+            ({"decision": "ask", "reasoning": "confirm", "ask_details": ask}, "unenforceable_decision"),
+            ({"decision": "defer", "reasoning": "later", "defer_details": defer}, "unenforceable_decision"),
+            ({"decision": "modify", "reasoning": "redact",
+              "modifications": {"parameter_overrides": {"file_path": "/tmp/safe"}}}, "modify_unsupported"),
+        )
+        for event_name in ("beforeReadFile", "beforeTabFileRead"):
+            for verdict, expected_audit in verdicts:
+                with self.subTest(event_name, decision=verdict["decision"]):
+                    out, err, _ = self._run_read(event_name, verdict)
+                    self.assertEqual(out["permission"], "deny")
+                    if event_name == "beforeTabFileRead":
+                        self.assertEqual(set(out), {"permission"})
+                    else:
+                        self.assertEqual(set(out), {"permission", "user_message"})
+                    self.assertIn(f'"acs_audit_event": "{expected_audit}"', err)
 
 
 if __name__ == "__main__":

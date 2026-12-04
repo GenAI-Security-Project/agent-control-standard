@@ -69,6 +69,8 @@ HOOK_MAP: dict[str, str] = {
     "afterShellExecution":  "steps/toolCallResult",
     "beforeMCPExecution":   "steps/toolCallRequest",
     "afterMCPExecution":    "steps/toolCallResult",
+    "beforeReadFile":       "steps/toolCallRequest",
+    "beforeTabFileRead":    "steps/toolCallRequest",
     "afterFileEdit":        "steps/toolCallResult",
     "beforeSubmitPrompt":   "steps/userMessage",
     "preCompact":           "steps/preCompact",
@@ -80,8 +82,6 @@ HOOK_MAP: dict[str, str] = {
 # Anything outside HOOK_MAP and KNOWN_UNMAPPED is audited as unmapped_hook_event.
 KNOWN_UNMAPPED: dict[str, str] = {
     "subagentStop": "its event carries no identifier of the subagentStart it ends",
-    "beforeReadFile": "read gate not wired in this adapter (candidate steps/knowledgeRetrieval)",
-    "beforeTabFileRead": "Tab read gate not wired in this adapter (candidate steps/knowledgeRetrieval)",
     "workspaceOpen": "app-lifecycle event outside any agent session",
 }
 
@@ -90,7 +90,7 @@ POST_TOOL_EVENTS = frozenset({
     "afterShellExecution", "afterFileEdit", "afterTabFileEdit",
 })
 
-# Cursor has no defer, so defer asks; preToolUse does not enforce ask, so _translate_permission denies ask and defer there.
+# Cursor has no defer, so defer asks; preToolUse, beforeReadFile, and beforeTabFileRead do not support ask, so _translate_permission denies ask and defer there.
 PERMISSION_MAP: dict[str, str] = {
     "allow": "allow", "deny": "deny", "ask": "ask", "defer": "ask",
 }
@@ -105,11 +105,17 @@ def _emit(payload: dict[str, Any]) -> None:
     sys.stdout.write("\n")
 
 
-def _permission_response(decision: str, message: str = "") -> dict[str, Any]:
+def _permission_response(decision: str, message: str = "", event_name: str = "") -> dict[str, Any]:
     out: dict[str, Any] = {"permission": decision}
+    if event_name == "beforeTabFileRead":
+        return out
     if message:
         if decision == "deny" and not message.startswith("ACS"):
             message = f"ACS blocked this tool call: {message}"
+        if event_name == "beforeReadFile":
+            if decision == "deny":
+                out["user_message"] = message
+            return out
         out["user_message"] = message
         out["agent_message"] = message
     return out
@@ -226,6 +232,19 @@ def _payload_before_mcp(event: dict[str, Any]) -> dict[str, Any]:
     if provider:
         tool["provider"] = str(provider)
     return {"tool": tool, "arguments": _wrap_arguments(args)}
+
+
+def _payload_before_read(event: dict[str, Any], *, tool_name: str = "Read") -> dict[str, Any]:
+    args: dict[str, Any] = {"file_path": event.get("file_path", "")}
+    if event.get("content") is not None:
+        args["content"] = event["content"]
+    if isinstance(event.get("attachments"), list):
+        args["attachments"] = event["attachments"]
+    return {"tool": {"name": tool_name}, "arguments": _wrap_arguments(args)}
+
+
+def _payload_before_tab_read(event: dict[str, Any]) -> dict[str, Any]:
+    return _payload_before_read(event, tool_name="TabRead")
 
 
 _FAILURE_TYPE_TO_EXIT_STATUS = {
@@ -414,6 +433,8 @@ _PAYLOAD_BUILDERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "preToolUse":           _payload_pretool,
     "beforeShellExecution": _payload_before_shell,
     "beforeMCPExecution":   _payload_before_mcp,
+    "beforeReadFile":       _payload_before_read,
+    "beforeTabFileRead":    _payload_before_tab_read,
     "postToolUse":          _payload_posttool,
     "postToolUseFailure":   _payload_posttool,
     "afterShellExecution":  _payload_after_shell,
@@ -461,8 +482,8 @@ def build_request(event_name: str, event: dict[str, Any]) -> dict[str, Any]:
     if method == "steps/turnEnd" and not current_turn(_session_id(event), workspace=_workspace(event)):
         return {}
 
-    # Tool requests get a uuid5 request_id so their result can cite it; the shell and MCP hooks carry no id, so theirs stay uncorrelated.
-    if method == "steps/toolCallRequest":
+    # preToolUse gets a uuid5 request_id so postToolUse can cite it; tool-specific hooks can carry the same tool_use_id in the same call, so each gets a fresh uuid4.
+    if event_name == "preToolUse":
         ref = _tool_use_request_id(event.get("tool_use_id") or event.get("tool_call_id"))
         request_id = ref or str(uuid.uuid4())
     else:
@@ -530,16 +551,16 @@ def _send_session_start(event: dict[str, Any], session: Negotiated, config: Conf
 
 def _translate_permission(decision: Decision, event_name: str, original_input: dict,
                           tool_name: str = "") -> dict[str, Any]:
-    if decision.disposition in ("ask", "defer") and event_name == "preToolUse":
-        # Cursor accepts ask on preToolUse but does not enforce it, so the tool would run: deny instead.
+    if decision.disposition in ("ask", "defer") and event_name in ("preToolUse", "beforeReadFile", "beforeTabFileRead"):
+        # preToolUse accepts ask without enforcing it, and the read gates document only allow and deny: deny instead.
         audit_event("unenforceable_decision", decision=decision.disposition, event=event_name,
                     reason=decision.reasoning or "(none)", substituted="deny")
         return _permission_response("deny", f"ACS Guardian asked for approval Cursor cannot hold here: "
-                                            f"{decision.reasoning or '(no reasoning)'}")
+                                            f"{decision.reasoning or '(no reasoning)'}", event_name)
     if decision.disposition == "allow" and event_name in CURSOR_DECIDES_EVENTS:
         return {}
     if decision.disposition in PERMISSION_MAP:
-        return _permission_response(PERMISSION_MAP[decision.disposition], decision.reasoning)
+        return _permission_response(PERMISSION_MAP[decision.disposition], decision.reasoning, event_name)
     if decision.disposition == "modify":
         # §6.3: a modifications object that breaks the composition rules is a DENY, never half-applied.
         violation = modify_composition_violation(decision.modifications)
@@ -547,13 +568,13 @@ def _translate_permission(decision: Decision, event_name: str, original_input: d
             audit_event("modify_composition_invalid", event=event_name,
                         detail=violation)
             return _permission_response(
-                "deny", f"MODIFY refused ({violation}); failing closed per §6.3")
+                "deny", f"MODIFY refused ({violation}); failing closed per §6.3", event_name)
         if decision.modifications.get("redactions"):
             # updated_input cannot express redactions, so the override half is never applied alone.
             audit_modify_unsupported("redactions", event=event_name)
             return _permission_response(
                 "deny", "MODIFY refused: Cursor cannot apply the requested "
-                "redactions without dropping part of the decision")
+                "redactions without dropping part of the decision", event_name)
         overrides = decision.modifications.get("parameter_overrides")
         if event_name != "preToolUse":
             unsupported = "no updated_input on this event"
@@ -568,7 +589,7 @@ def _translate_permission(decision: Decision, event_name: str, original_input: d
             return {"updated_input": merged}
         audit_modify_unsupported(unsupported, event=event_name, tool=tool_name)
         return _permission_response("deny",
-                                     f"MODIFY substituted to DENY: {decision.reasoning}")
+                                     f"MODIFY substituted to DENY: {decision.reasoning}", event_name)
     return {}
 
 
@@ -662,7 +683,7 @@ def translate_response(acs_response: dict[str, Any], event_name: str,
         reason = (f"unusable Guardian disposition '{decision.disposition}' — cannot be "
                   f"interpreted; failing closed (see issue #32)")
         if event_name in PERMISSION_EVENTS:
-            return _permission_response("deny", reason)
+            return _permission_response("deny", reason, event_name)
         if event_name == "beforeSubmitPrompt":
             return {"__exit_code": 2, "_reasoning": reason}
         if event_name == "postToolUse":
@@ -908,7 +929,7 @@ def _explicit_allow(event_name: str) -> int:
     if event_name in CURSOR_DECIDES_EVENTS:
         sys.stdout.write("{}\n")
     elif event_name in PERMISSION_EVENTS:
-        _emit(_permission_response("allow"))
+        _emit(_permission_response("allow", event_name=event_name))
     elif event_name == "beforeSubmitPrompt":
         sys.stdout.write(json.dumps({"continue": True}) + "\n")
     return 0
@@ -947,7 +968,7 @@ def _deny_with_audit(audit_type: str, event_name: str,
                 **audit_extras)
     if event_name in PERMISSION_EVENTS:
         _emit(_permission_response(
-            "deny", f"ACS adapter: {label} ({cause})"))
+            "deny", f"ACS adapter: {label} ({cause})", event_name))
         return 0
     if event_name == "beforeSubmitPrompt":
         sys.stderr.write(f"acs-adapter: prompt blocked ({cause})\n")

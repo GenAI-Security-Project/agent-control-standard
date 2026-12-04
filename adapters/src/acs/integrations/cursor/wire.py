@@ -106,7 +106,8 @@ DEFAULT_HOOKS = CURRENT_CORE_HOOKS + SUBAGENT_HOOKS
 # Gate hooks get Cursor's failClosed for a crashed hook and ACS_DEFAULT_DENY=1, so an ACS_DEFAULT_DENY=0 inherited from the environment leaves them closed.
 GATE_HOOKS = frozenset({
     "preToolUse", "beforeSubmitPrompt",
-    "beforeShellExecution", "beforeMCPExecution", "subagentStart",
+    "beforeShellExecution", "beforeMCPExecution",
+    "beforeReadFile", "beforeTabFileRead", "subagentStart",
 })
 
 # Embedded in the command, so a wired entry is recognized without parsing it.
@@ -308,7 +309,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--hook-command", default=None,
                     help=f"Command the hooks run (default: the absolute path of the installed "
                          f"{HOOK_SCRIPT} console script).")
-    p.add_argument("--hooks", default=",".join(DEFAULT_HOOKS),
+    p.add_argument("--hooks", default=None,
                     help="Comma-separated hook names to wire (default: the ACS-Core minimum set, "
                          "postToolUseFailure, stop, and the subagentStart gate ACS-Core requires of a "
                          f"subagent-capable client: {','.join(DEFAULT_HOOKS)}).")
@@ -361,7 +362,10 @@ def main(argv: list[str] | None = None) -> int:
                                    cursor_imports=not args.cursor_third_party_imports_off)):
             return 1
 
-    hook_names = [h.strip() for h in args.hooks.split(",") if h.strip()]
+    if args.hooks is not None:
+        hook_names = [h.strip() for h in args.hooks.split(",") if h.strip()]
+    else:
+        hook_names = [] if args.unwire else list(DEFAULT_HOOKS)
     args.hooks = hook_names  # for the warning function
 
     existing = load_settings(settings_path)
@@ -371,6 +375,7 @@ def main(argv: list[str] | None = None) -> int:
             hook_names if args.hooks else DEFAULT_HOOKS + [
                 "stop", "beforeShellExecution", "afterShellExecution",
                 "beforeMCPExecution", "afterMCPExecution",
+                "beforeReadFile", "beforeTabFileRead",
                 "afterFileEdit", "afterTabFileEdit",
                 "subagentStart", "preCompact",
                 "postToolUseFailure", "afterAgentThought",
