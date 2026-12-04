@@ -13,6 +13,11 @@
 #     errors are HTTP 200, so an endpoint probe is ambiguous before the handshake).
 #   - run_conformance.py gates on a hard Layer A failure (after the run_conformance-ci-gate.patch);
 #     verify.py already exits 2 on a verification failure.
+#   - The standalone Guardian requires ACS_HMAC_SECRET (base64, >=32 bytes) and ACS_HMAC_KEY_ID,
+#     then rejects every unsigned request including the ClientHello (server.ts: "verify every
+#     non-ping request ... when the deployment configures a key"). CI mints one ephemeral key per
+#     run and hands it to both sides -- base64 to the Guardian, the same bytes as hex to the suite
+#     (run_conformance.py --secret is hex) -- under one shared key_id.
 name: Wire conformance
 on:
   pull_request:
@@ -38,8 +43,22 @@ jobs:
       - name: Install Guardian dependencies
         working-directory: reference-implementations/agt
         run: bun install --frozen-lockfile
+      - name: Provision an ephemeral HMAC key for this run
+        run: |
+          # The standalone Guardian requires ACS_HMAC_SECRET (base64, >=32 bytes) and
+          # ACS_HMAC_KEY_ID and then rejects every unsigned request (section 10), so CI
+          # mints one ephemeral key per run and hands the same bytes to both sides:
+          # base64 to the Guardian, hex to the suite (--secret is hex), one shared key_id.
+          secret_b64="$(openssl rand -base64 32)"
+          secret_hex="$(printf '%s' "$secret_b64" | base64 -d | od -An -v -tx1 | tr -d ' \n')"
+          {
+            echo "ACS_HMAC_SECRET=${secret_b64}"
+            echo "ACS_HMAC_KEY_ID=ci-conformance"
+            echo "SUITE_SECRET_HEX=${secret_hex}"
+          } >> "${GITHUB_ENV}"
       - name: Start the reference Guardian
         working-directory: reference-implementations/agt
+        # Inherits ACS_HMAC_SECRET and ACS_HMAC_KEY_ID from $GITHUB_ENV (previous step).
         run: |
           bun run guardian > "${RUNNER_TEMP}/guardian.log" 2>&1 &
           echo "$!" > "${RUNNER_TEMP}/guardian.pid"
@@ -55,7 +74,8 @@ jobs:
       - name: Run the conformance suite
         working-directory: reference-implementations/conformance
         run: |
-          python3 run_conformance.py --guardian-url http://127.0.0.1:8787/acs
+          python3 run_conformance.py --guardian-url http://127.0.0.1:8787/acs \
+            --secret "$SUITE_SECRET_HEX" --key-id "$ACS_HMAC_KEY_ID"
           python3 verify.py
       - name: Stop the Guardian
         if: always()
