@@ -1119,7 +1119,7 @@ test('an ambiguous row keeps the verdict of a link to an AIBOM without an associ
   assert.ok(text.includes('BOM-Link model component'), text);
 });
 
-test('an ACS model never borrows from a CycloneDX model whose links it does not read', async (t) => {
+test('an ACS model reads BOM-Links from a CycloneDX counterpart tagged as a model', async (t) => {
   const directory = await temporaryInventory(t);
   const uuid = '3e671687-395b-41f5-a30f-a58921a69b79';
   const model = (ref, version) => ({ type: 'machine-learning-model', 'bom-ref': ref, name: edgeModel.name, version,
@@ -1141,7 +1141,10 @@ test('an ACS model never borrows from a CycloneDX model whose links it does not 
   await openLocal(page, origin);
   await page.locator('#personal-focus-filter').selectOption('model');
   const row = page.locator('#personal-evidence tr').filter({ hasText: 'Referenced model AIBOM' });
-  assert.notEqual(await row.locator('.association-evidence > strong').innerText(), 'Matching recorded identifier and revision');
+  const card = row.locator('.association-evidence');
+  assert.equal(await card.locator(':scope > strong').innerText(), 'Mismatch');
+  assert.ok(await card.getByText('The BOM-Link fragment and the local association identify different model components.', { exact: true }).isVisible());
+  assert.ok(await row.getByRole('button', { name: 'Open AIBOM JSON' }).isVisible());
 });
 
 test('an ACS model pairs with the CycloneDX model whose link names the association entry', async (t) => {
@@ -1170,6 +1173,99 @@ test('an ACS model pairs with the CycloneDX model whose link names the associati
   // The second CycloneDX model links entry y, which must not make the
   // association's entry x ambiguous.
   assert.equal(await row.locator('.association-evidence > strong').innerText(), 'Matching recorded identifier and revision');
+});
+
+const maintenanceUuid = '3e671687-395b-41f5-a30f-a58921a69b79';
+const modelLink = (fragment, uuid = maintenanceUuid) => ({type: 'bom', url: `urn:cdx:${uuid}/1#${fragment}`});
+const modelEntry = (reference) => ({type: 'machine-learning-model', 'bom-ref': reference,
+  name: edgeModel.name, version: edgeModel.version, purl: 'pkg:huggingface/' + edgeModel.name});
+const modelDocument = (components, uuid = maintenanceUuid) => ({bomFormat: 'CycloneDX', specVersion: '1.7',
+  serialNumber: 'urn:uuid:' + uuid, version: 1, components});
+
+async function openMaintenanceAssociation(t, { links = [], aibom = modelDocument([modelEntry('x')]), selector = 'x',
+  acs = [edgeModel], otherInventories = [], extra = {} } = {}) {
+  const directory = await temporaryInventory(t);
+  const cdx = edgeExport('ledger', edgeModel.version);
+  cdx.inventories[0].components[0].externalReferences = links;
+  cdx.inventories.push(...otherInventories);
+  const inventory = acs ? 'ledger.acs.json' : 'ledger.cdx.json';
+  if (acs) await saveFixture(directory, inventory, edgeCapture('ledger', 'Ledger', acs));
+  const aibomFile = 'model.aibom.json';
+  const files = { [aibomFile]: aibom, 'ledger.cdx.json': cdx, ...extra, 'model-associations.json': {
+    associations: [{inventory, modelId: edgeModel.id, aibom: aibomFile, aibomComponentRef: selector}],
+  } };
+  await Promise.all(Object.entries(files).map(([name, value]) => saveFixture(directory, name, value)));
+  const origin = await httpViewer(t, {roots: [['inventory', directory]]});
+  const {page} = await monitoredPage(t);
+  await openLocal(page, origin);
+  await page.locator('#personal-focus-filter').selectOption('model');
+  const row = page.locator('#personal-evidence tr').filter({hasText: 'Referenced model AIBOM'});
+  return {page, row, status: row.locator('.association-evidence > strong')};
+}
+
+test('an unrelated conflicted AIBOM leaves the selected association verifiable', async (t) => {
+  const uuid = '22222222-2222-4222-8222-222222222222';
+  const other = modelDocument([modelEntry('other')], uuid);
+  const {row, status} = await openMaintenanceAssociation(t, {
+    links: [modelLink('x'), modelLink('other', uuid)],
+    extra: {'other.aibom.json': other, 'other-copy.aibom.json': {...other, description: 'Different bytes'}},
+  });
+  assert.ok(await row.getByText('Conflicting AIBOM copies', {exact: true}).isVisible());
+  assert.equal(await status.innerText(), 'Matching recorded identifier and revision');
+});
+
+test('one CycloneDX model linking two entries in the same AIBOM gives one ambiguous verdict', async (t) => {
+  const {row, status} = await openMaintenanceAssociation(t, {
+    links: [modelLink('x'), modelLink('y')], aibom: modelDocument([modelEntry('x'), modelEntry('y')]),
+  });
+  assert.equal(await status.innerText(), 'Insufficient evidence');
+  assert.ok(await row.getByText('Multiple machine-learning-model entries match.', {exact: true}).isVisible());
+  assert.equal(await row.getByText('BOM-Link model component', {exact: false}).count(), 0);
+});
+
+test('a whole-link component reference and association selector can name the same foreign reference', async (t) => {
+  const foreign = modelLink('model%20ref', '22222222-2222-4222-8222-222222222222');
+  const selector = foreign.url.replace('%20', ' ');
+  const {row, status} = await openMaintenanceAssociation(t, {
+    links: [foreign], aibom: modelDocument([modelEntry(selector)]), selector,
+  });
+  assert.equal(await status.innerText(), 'Matching recorded identifier and revision');
+  assert.ok(await row.getByText('BOM-Link model component', {exact: false}).isVisible());
+  assert.ok(await row.getByText('The AIBOM model records the whole CycloneDX BOM-Link.', {exact: true}).isVisible());
+});
+
+test('the same model ID in separate CycloneDX inventories is verified within each inventory', async (t) => {
+  const [{components}] = edgeExport('second', 'second-revision').inventories;
+  const {page, row, status} = await openMaintenanceAssociation(t, {acs: null, links: [modelLink('x')],
+    otherInventories: [{subject: {refId: 'second'}, components}]});
+  await localAgent(page).selectOption('inventory:inventory/ledger.cdx.json#inventory-0');
+  assert.equal(await status.innerText(), 'Matching recorded identifier and revision');
+  await localAgent(page).selectOption('inventory:inventory/ledger.cdx.json#inventory-1');
+  assert.equal(await status.innerText(), 'Mismatch');
+  assert.ok(await row.getByText('$.inventories[1].components[0].version', {exact: true}).isVisible());
+});
+
+test('an ACS non-model component with the same ID leaves a single model eligible for the association', async (t) => {
+  const {status} = await openMaintenanceAssociation(t, {acs: [edgeModel, {id: edgeModel.id, type: 'tool'}]});
+  assert.equal(await status.innerText(), 'Matching recorded identifier and revision');
+});
+
+test('a parent-relative model file resolves inside its inventory root', async (t) => {
+  const directory = await temporaryInventory(t);
+  await mkdir(join(directory, 'captures'));
+  await mkdir(join(directory, 'models'));
+  await saveFixture(directory, 'models/model.aibom.json', modelDocument([modelEntry('x')]));
+  const cdx = edgeExport('ledger', edgeModel.version);
+  cdx.inventories[0].components[0].externalReferences = [{type: 'bom', url: '../models/model.aibom.json'}];
+  await saveFixture(directory, 'captures/ledger.cdx.json', cdx);
+  const roots = [['local/inventory', directory]];
+  const origin = await httpViewer(t, {roots});
+  const {page} = await monitoredPage(t);
+  await openLocal(page, origin);
+  await page.locator('#personal-focus-filter').selectOption('model');
+  assert.equal(await page.locator('#local-notices details').count(), 0);
+  await page.locator('#personal-evidence').getByRole('button', {name: 'Open AIBOM JSON'}).click();
+  assert.equal(await page.locator('#aibom-title').innerText(), 'model.aibom.json');
 });
 
 
@@ -1434,8 +1530,7 @@ for (const [limit, exceed] of [
     await refreshEdgePairs(pairs);
     const notice = page.locator('#local-notices details');
     assert.ok(await notice.evaluate(({ open }) => open));
-    const explanation = (await notice.innerText()) + '\n' + (await artifacts.innerText());
-    t.diagnostic(explanation);
+    const explanation = await artifacts.innerText();
     await assertEdgeUnpaired(pairs);
     await localAgent(page).selectOption('agent:neighbor');
     await assertEdgeExport(pairs, 'neighbor-revision');
@@ -1448,7 +1543,7 @@ for (const [limit, exceed] of [
     assert.equal(await selector.inputValue(), 'inventory/z-target.acs.json');
     await assertEdgeExport(pairs, limit === 'size' ? 'restored-revision' : 'previous-revision');
 
-    const reason = limit === 'size' ? /1 MiB/ : /100 JSON files/;
+    const reason = limit === 'size' ? /partner skipped because of the 1 MiB/ : /partner skipped because of the 100-file/;
     assert.match(explanation, reason);
     assert.match(explanation, /z-target\.cdx\.json/, 'The limit warning should explain which counterpart was excluded');
   });
@@ -1513,7 +1608,10 @@ test('mixed capture-index labels and duplicate filenames stay selectable in Loca
   const {page} = await monitoredPage(t);
   await openLocal(page, origin);
   await localAgent(page).selectOption('agent:capture-agent');
-  assert.equal(await page.locator('#local-notices').innerText(), '');
+  const notices = page.locator('#local-notices details');
+  await notices.locator('summary').click();
+  assert.ok(await notices.getByText('inventory/capture-index.json · $.series[1].captures[2] has an unavailable capture inventory/missing.acs.json.',
+    {exact: true}).isVisible());
   assert.equal(await localAgent(page).locator('option:checked').textContent(), 'Example assistant');
   assert.equal(await localAgent(page).locator('option[value="agent:id-fallback"]').textContent(), 'id-fallback');
   const label = async (select, name) => (await select.locator('option:not([disabled])').filter({hasText: name}).textContent()).split(' · ')[0];
