@@ -125,10 +125,10 @@ BUILD_SIDE = frozenset({"page_not_in_nav", "section_rules", "not_found_base", "n
 
 # Row ceilings for the landing pane, enforced in tests/test_landing_page.py. They live
 # here because the repair message sends the author here to raise them.
-CEILING_WITH_PAGE_OPEN_SET = 20
-# 13 since Labs became a top-level group (2026-11-26). At 1366x768 with every group closed, the last pane row ends
-# near 712 px, inside the fold.
-CEILING_WITH_EVERY_GROUP_CLOSED = 13
+# 21 and 14 since the AgBOM Viewer became a top-level entry (2026-12-04). At 1366x768 with the landing page's
+# default open set, the last pane row (Slack) ends at 724 px, inside the fold.
+CEILING_WITH_PAGE_OPEN_SET = 21
+CEILING_WITH_EVERY_GROUP_CLOSED = 14
 
 
 def load_mkdocs() -> dict:
@@ -180,10 +180,9 @@ def test_titles_anchors_paths_and_urls_match_their_patterns():
         assert EXTERNAL_URL.match(resource["url"]), resource["url"]
 
 
-def test_the_agbom_viewer_has_a_direct_menu_entry_under_specification_inspect():
-    groups = {title: value for entry in load_mkdocs()["nav"] for title, value in entry.items()}
-    spec = {title: value for entry in groups["Specification"] for title, value in entry.items()}
-    assert {"AgBOM Viewer": "spec/inspect/agbom-viewer/index.html"} in spec["Inspect"]
+def test_the_agbom_viewer_is_a_top_level_menu_entry():
+    # Top level, so the entry shows with every group closed instead of two levels down.
+    assert {"AgBOM Viewer": "spec/inspect/agbom-viewer/index.html"} in load_mkdocs()["nav"]
     assert "spec/inspect/agbom-viewer/" not in acs_nav()["out_of_nav_prefixes"]
 
 
@@ -289,7 +288,8 @@ def test_out_of_nav_prefixes_are_declared_and_end_with_a_slash():
 
 def test_nav_order_puts_faq_at_the_top_level_and_drops_acs_home():
     titles = [next(iter(entry)) for entry in load_mkdocs()["nav"]]
-    assert titles == ["Trustworthy Agents", "ACS", "FAQ", "Topics", "Labs", "Concepts", "Specification", "About"]
+    assert titles == ["Trustworthy Agents", "ACS", "FAQ", "Topics", "Labs", "AgBOM Viewer", "Concepts",
+                      "Specification", "About"]
 
 
 def test_mkdocs_build_surface_is_pinned():
