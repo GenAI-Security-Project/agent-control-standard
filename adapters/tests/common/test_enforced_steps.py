@@ -89,6 +89,8 @@ class AnUnsignableStepIsWithheld(unittest.TestCase):
         events = {"preToolUse": {"tool_name": "Shell", "tool_input": {"command": "ls"}},
                   "beforeShellExecution": {"command": "ls", "cwd": "/tmp"},
                   "beforeMCPExecution": {"tool_name": "fetch", "tool_input": "{}", "url": "https://example.com"},
+                  "beforeReadFile": {"file_path": "/tmp/x", "content": "hi"},
+                  "beforeTabFileRead": {"file_path": "/tmp/x", "content": "hi"},
                   "subagentStart": {"subagent_id": "s1", "subagent_type": "explore", "tool_call_id": "tc1"}}
         for name, fields in events.items():
             with self.subTest(name), mock.patch.object(_exchange, "sign_envelope", _unsignable):

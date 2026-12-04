@@ -132,7 +132,7 @@ Per-event output keys differ. See the [mapping table](mapping.md#disposition-map
 
 Cursor's own sandbox and approval then decide the call.
 
-### Allow (`subagentStart`)
+### Allow (`subagentStart`, `beforeReadFile`, `beforeTabFileRead`)
 
 ```json
 {"permission": "allow"}
@@ -143,10 +143,12 @@ Cursor's own sandbox and approval then decide the call.
 ```json
 {
   "permission": "deny",
-  "user_message": "destructive Bash pattern in: rm -rf /home/u",
-  "agent_message": "destructive Bash pattern in: rm -rf /home/u"
+  "user_message": "ACS blocked this tool call: destructive Bash pattern in: rm -rf /home/u",
+  "agent_message": "ACS blocked this tool call: destructive Bash pattern in: rm -rf /home/u"
 }
 ```
+
+`beforeReadFile` omits `agent_message`, and `beforeTabFileRead` emits `{"permission": "deny"}` only.
 
 ### Modify (preToolUse with parameter_overrides)
 
