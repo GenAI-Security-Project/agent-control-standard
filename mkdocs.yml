@@ -94,6 +94,7 @@ nav:
     - "Module 7: Forge a decision": labs/finbot/modules/7.md
     - Lab glossary: labs/finbot/modules/glossary.md
     - Claims ledger: labs/finbot/CLAIMS.md
+  - AgBOM Viewer: spec/inspect/agbom-viewer/index.html
   - Concepts:
     - Overview: concepts/README.md
     - Agents: concepts/agents.md
@@ -125,7 +126,6 @@ nav:
     - Inspect:
       - Overview: spec/inspect/README.md
       - AgBOM with CycloneDX: spec/inspect/extend_cyclonedx.md
-      - AgBOM Viewer: spec/inspect/agbom-viewer/index.html
       - Inspect Local BOMs: spec/inspect/agbom_viewer_local.md
       - Test the Viewer with the Museum BERT pack: spec/inspect/agbom_viewer_museum.md
       - AgBOM with SPDX: spec/inspect/extend_spdx.md
