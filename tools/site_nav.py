@@ -37,6 +37,10 @@ EXTERNAL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:|^/")
 EXTERNAL_URL = re.compile(r"\Ahttps://(github\.com|owasp\.org/slack/invite)(/|\Z)")
 DOC_PATH = re.compile(r"\A(?!/)(?!.*(^|/)\.\.(/|$))[A-Za-z0-9_./-]+\.md\Z")
 REPO_URL = "https://github.com/GenAI-Security-Project/agent-control-standard"
+# Non-Markdown pages the menu may name, matched exactly rather than by a pattern so a
+# lookalike path cannot pass. The AgBOM Viewer is a standalone HTML page with its own
+# header, and the menu links to it directly so readers do not have to find it in prose.
+STATIC_PAGES = frozenset({"spec/inspect/agbom-viewer/index.html"})
 
 PANE_LABEL = "Navigation"
 _VOID = frozenset({
