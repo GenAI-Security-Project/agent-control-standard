@@ -112,7 +112,7 @@ flowchart LR
 
 Each processor sends a batch about every five seconds. At shutdown, the exporter first ends any span still open with an `acs.decision.failure` event, then flushes both processors. An output that hasn't finished within three seconds is reported on stderr and its unexported spans are dropped.
 
-An output that is failing when a flush or the shutdown begins is not tried again then, so closing does not wait on a collector that is already known to be down. Its spans are dropped and counted.
+An output whose write or send failed or timed out, and that has not recovered since, is not tried again when a flush or the shutdown begins, so closing does not wait on a collector that is already known to be down. Its spans are dropped and counted.
 
 Use synthetic sessions for lab runs. The envelope log holds raw envelopes before any redaction, a span's `acs.reasoning` repeats the Guardian's explanation of them, and `acs.provenance.source_id` goes out as the host sent it: by `provenance.json` it can be a URL or a file path, so a signed URL or a home-directory path would too.
 
