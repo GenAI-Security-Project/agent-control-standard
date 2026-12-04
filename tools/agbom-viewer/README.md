@@ -1,6 +1,6 @@
 # Maintain the AgBOM Viewer
 
-Use Node.js 22 or later. Run the commands below from the repository root. To inspect your own BOMs, see [Inspect Local BOMs](../../docs/spec/inspect/agbom_viewer_local.md).
+Use Node.js 22 or later. Run every command in this file from the repository root. To inspect your own BOMs, see [Inspect Local BOMs](../../docs/spec/inspect/agbom_viewer_local.md).
 
 ## Rebuild the public viewer data
 
@@ -34,7 +34,7 @@ $env:Path = 'C:\Program Files\nodejs;' + $env:Path
 Install the locked Node dependencies. The Viewer functionality suite also needs the matching headless Chromium. In PowerShell, `npm.cmd` selects the Windows command shim. On macOS or Linux, use `npm`.
 
 ```powershell
-npm.cmd ci --prefix tests/agbom_viewer
+npm.cmd ci --ignore-scripts --prefix tests/agbom_viewer
 npm.cmd --prefix tests/agbom_viewer exec -- playwright install chromium --only-shell
 ```
 

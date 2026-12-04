@@ -21,12 +21,9 @@ const agbomModelEvidence = (() => {
       ...items(bom.inventories).flatMap((inventory, i) => visit(inventory?.components, ['inventories', i, 'components'])),
     ];
     if (subject?.type !== 'machine-learning-model') return listed;
-    // A listed copy replaces the subject only when they share a reference as
-    // written. Matching across encodings here could drop a subject that
-    // carries references its copy lacks, so that case stays two entries.
-    const duplicates = listed.filter(({entry}) =>
-      modelReferences(subject).some((reference) => hasModelReference(entry, reference)));
-    return duplicates.length && duplicates.every(({entry}) => sameModelIdentity(subject, entry))
+    const duplicates = listed.filter(({entry}) => shareModelReference(subject, entry));
+    return duplicates.some(({entry}) => modelReferences(subject).every((reference) => hasModelReference(entry, reference))) &&
+      duplicates.every(({entry}) => sameModelIdentity(subject, entry))
       ? listed : [{entry: subject, path: subjectPath}, ...listed];
   }
 
@@ -57,12 +54,23 @@ const agbomModelEvidence = (() => {
     if (serial && Number.isInteger(bom.version) && bom.version > 0) return 'urn:cdx:' + serial[1] + '/' + bom.version;
   }
 
-  function aibomReferenceKey(cdxFile, reference) {
+  function aibomReferenceKey(cdxFile, reference, root = '') {
     if (typeof reference !== 'string') return undefined;
     const link = parseBomLink(reference);
     if (link) return link.document.toLowerCase();
-    const parent = cdxFile?.slice(0, cdxFile.lastIndexOf('/') + 1) ?? '';
-    return parent + reference.replace(/^\.\//, '');
+    if (!reference || reference.startsWith('/') || /[\\:]/.test(reference)) return undefined;
+    const rootPrefix = root ? root + '/' : '';
+    if (!cdxFile?.startsWith(rootPrefix)) return undefined;
+    const parts = cdxFile.slice(rootPrefix.length).split('/').slice(0, -1);
+    for (const part of reference.split('/')) {
+      if (part === '..') {
+        if (!parts.length) return undefined;
+        parts.pop();
+      } else if (part && part !== '.') {
+        parts.push(part);
+      }
+    }
+    return rootPrefix + parts.join('/');
   }
 
   function draftInventoryIndices(cdx, agentId) {
@@ -70,6 +78,11 @@ const agbomModelEvidence = (() => {
     const matches = inventories.flatMap((inventory, index) => inventory?.subject?.refId === agentId ? [index] : []);
     if (matches.length) return matches;
     return inventories.length === 1 && inventories[0]?.subject?.refId == null ? [0] : [];
+  }
+
+  function cdxComponentKind(component) {
+    return items(component?.properties).find((property) => property?.name === 'acs:kind')?.value ??
+      (component?.type === 'machine-learning-model' ? 'model' : undefined);
   }
 
   function bomReferenceKey(value) {
@@ -103,7 +116,9 @@ const agbomModelEvidence = (() => {
   }
 
   function hasModelReference(entry, target) {
-    return modelReferences(entry).some((reference) => sameBomReference(reference, target));
+    const link = parseBomLink(target);
+    return modelReferences(entry).some((reference) => sameBomReference(reference, target) ||
+      (link?.fragment && sameWholeLink(reference, link)));
   }
 
   const isParsedLink = (value) => typeof value?.reference === 'string' && typeof value?.document === 'string';
@@ -123,26 +138,30 @@ const agbomModelEvidence = (() => {
   // two entries the decoded link could mean surface as ambiguous. In this
   // document the raw fragment is a last resort, read only when nothing
   // decoded matched, for a producer that wrote a literal "%" into a bom-ref.
+  // A plain selector can also match the decoded fragment of a recorded whole link.
   function resolveReference(entries, reference, document) {
     if (typeof reference !== 'string' && !isParsedLink(reference)) return [];
     const link = typeof reference === 'string' ? parseBomLink(reference) : reference;
-    if (!link) return entries.filter(({entry}) => hasModelReference(entry, reference));
+    if (!link) return entries.filter(({entry}) => modelReferences(entry).some((value) =>
+      sameBomReference(value, reference) || parseBomLink(value)?.fragment === reference));
     // A link with no fragment, or an empty one, names a document, never a component.
     if (!link.fragment) return [];
     const inDocument = sameBomReference(link.document, document);
-    const named = entries.filter(({entry}) => modelReferences(entry).some((value) => sameWholeLink(value, link)) ||
-      (inDocument && hasModelReference(entry, link.fragment)));
+    const named = entries.filter(({entry}) => modelReferences(entry).some((value) => sameWholeLink(value, link) ||
+      (inDocument && sameBomReference(value, link.fragment))));
     if (named.length || !inDocument) return named;
-    return entries.filter(({entry}) => hasModelReference(entry, link.rawFragment));
+    return entries.filter(({entry}) => modelReferences(entry).some((value) => sameBomReference(value, link.rawFragment)));
   }
 
+  function referenceTargetsAibom(entries, link, document) {
+    return sameBomReference(link.document, document) || resolveReference(entries, link, document).length > 0;
+  }
 
   // Two entries share a reference when one of their references is equal, or
   // is the same whole BOM-Link after decoding, the comparison resolveReference
   // uses, so the conflict check groups entries the way a link does.
   function shareModelReference(left, right) {
-    return modelReferences(left).some((reference) => hasModelReference(right, reference) ||
-      (parseBomLink(reference)?.fragment && modelReferences(right).some((other) => sameWholeLink(other, parseBomLink(reference)))));
+    return modelReferences(left).some((reference) => hasModelReference(right, reference));
   }
 
   function upstreamEvidence(entry, path) {
@@ -214,16 +233,14 @@ const agbomModelEvidence = (() => {
     const document = aibomDocumentLink(aibom);
     const named = (reference) => resolveReference(entries, reference, document);
     const noDocument = 'The AIBOM has no urn:uuid serial number with a positive integer version, so a BOM-Link cannot name its document.';
-    // A component BOM-Link counts only in this AIBOM's document.
-    const links = componentLinks.filter((link) => sameBomReference(document, link.document));
+    const targetsAibom = (link) => referenceTargetsAibom(entries, link, document);
+    const links = componentLinks.filter(targetsAibom);
     if (componentLinks.length && !links.length) {
       return { status: 'Mismatch', detail: document
         ? 'The component BOM-Link points to a different document UUID or BOM revision.' : noDocument };
     }
-    // A selector written as a BOM-Link to another document still counts when
-    // an entry records that whole link as its bom-ref.
     const selectorLink = typeof selector === 'string' ? parseBomLink(selector) : undefined;
-    if (selectorLink && !sameBomReference(selectorLink.document, document) && !named(selectorLink).length) {
+    if (selectorLink && !targetsAibom(selectorLink)) {
       return { status: 'Mismatch', detail: document
         ? 'The association component reference points to a different document UUID or BOM revision.' : noDocument,
         disagreements: [associationFact('Association component reference', selector, 'aibomComponentRef'), ...links.map(linkFact)] };
@@ -321,8 +338,8 @@ const agbomModelEvidence = (() => {
     return { ...facts, status: 'Matching recorded identifier and revision' };
   }
 
-  return { aibomDocumentLink, aibomReferenceKey, draftInventoryIndices, inspectModelIdentity,
-    modelEntries, parseBomLink, resolveReference, sameBomReference };
+  return { aibomDocumentLink, aibomReferenceKey, cdxComponentKind, draftInventoryIndices, inspectModelIdentity,
+    modelEntries, parseBomLink, referenceTargetsAibom, resolveReference, sameBomReference };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = agbomModelEvidence;

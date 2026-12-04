@@ -18,12 +18,18 @@ real coding agent.
 
 The reference implementation runs [Microsoft's Agent Governance Toolkit](https://github.com/microsoft/agent-governance-toolkit)
 (AGT) behind the ACS wire contract, with host shims for Claude Code and OpenCode. It
-needs [`bun`](https://bun.sh) and nothing else to start.
+needs [`bun`](https://bun.sh) to start, plus `openssl` to make the shared secret.
+
+The Guardian and its shims sign every message with a shared secret, so export the same
+secret and its label in every terminal you use below. The Guardian refuses to start
+without them.
 
 ```bash
 git clone https://github.com/GenAI-Security-Project/agent-control-standard
 cd agent-control-standard/reference-implementations/agt
 bun install
+export ACS_HMAC_SECRET="$(openssl rand -base64 32)"
+export ACS_HMAC_KEY_ID="2026-12"
 bun run guardian        # second terminal: bun run inspector
 ```
 
@@ -34,13 +40,15 @@ Guardian listening at http://localhost:8787/acs
 Envelope log: .acs/envelopes.jsonl
 Session context log: .acs/session-context.jsonl
 Failure posture: proceed   (override with ACS_ON_DECISION_FAILURE=deny)
+Signature verification: HMAC-SHA256 (required)
 ```
 
 The `Failure posture: proceed` line matters more than it looks. Read on. In a second
 terminal, the Inspector reports `last_observed_posture=(none observed)` and
 `fail-open proceeds=0` until an envelope crosses the wire.
 
-Connect a coding agent to the running Guardian:
+Connect a coding agent to the running Guardian, from a terminal that holds the same
+`ACS_HMAC_SECRET` and `ACS_HMAC_KEY_ID`:
 
 ```bash
 mkdir -p .claude && cp hosts/claude-code/settings.json .claude/settings.json
@@ -63,7 +71,7 @@ echo '{"session_id":"demo","hook_event_name":"PreToolUse","tool_name":"Bash","to
 ```
 
 ```json
-{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"This command was blocked because it matches a destructive-shell-command pattern. Policy: destructive_shell_command_blocked, from AGT's stock bundle (agt_stock). Matched at offset 0."}}
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"This command was blocked because it matches a destructive-shell-command pattern. Policy: destructive_shell_command_blocked, from AGT's stock bundle (agt_stock). Matched at offset 0.","additionalContext":"This command was blocked because it matches a destructive-shell-command pattern. Policy: destructive_shell_command_blocked, from AGT's stock bundle (agt_stock). Matched at offset 0."}}
 ```
 
 That JSON is a real deny from a real Guardian, not a transcript. A working Guardian and
@@ -81,17 +89,18 @@ is unreachable stops governing, and the host proceeds as if nothing asked. Only 
 shim's audit log records the bypass. Set `ACS_ON_DECISION_FAILURE=deny` on the Guardian
 before trusting it to fail closed. The project has decided that deny becomes the
 default ([D-036](https://owaspacs.org/docs/decisions/#d-036-default-the-failure-posture-to-deny)),
-and every other component release 0.1.5 ships already denies by default.
+and every other component release 0.1.6 ships already denies by default.
 
 ### Where this reference implementation stands
 
 Two gaps sit above the fold on purpose, because a project that hides its own gap list
 forfeits the right to be trusted on the rest of it.
 
-The wire is not authenticated. ACS-Core requires a baseline HMAC-SHA256 signature on
-every envelope. The TypeScript AGT Guardian implements none of it, so anything that can
-reach the port can read decisions and cause decisions. The Go Guardian and the Python
-example Guardian, both listed below, sign every envelope. The default failure posture
+The wire proves integrity, not identity. Since release 0.1.6 the TypeScript AGT Guardian
+and its shims sign and verify every envelope with HMAC-SHA256, the ACS-Core baseline,
+and refuse a replayed or stale request. Anyone who holds the shared secret can still
+sign as either side, and the replay store lives in memory, so a Guardian restart
+forgets it. The default failure posture
 of this tree is fail-open, as covered above.
 
 The defensible claim for this tree is narrow: one Guardian, two agent clients, one wire
@@ -110,16 +119,16 @@ When behavior does not match the specification, open an issue at
 with four things: what was run, what was expected, the specification section that set
 that expectation, and what happened instead.
 
-## Try the rest of release 0.1.5
+## Try the rest of release 0.1.6
 
-Release 0.1.5 implements specification v0.1.0 and ships more than the AGT tree. Each
+Release 0.1.6 implements specification v0.1.0 and ships more than the AGT tree. Each
 part below has its own README with the commands, and the
 [Run a Guardian](https://owaspacs.org/docs/topics/reference-implementations/) page on
 the site maps how they fit together.
 
 | What | Where | What it gives you |
 |---|---|---|
-| Reference adapters | [`adapters/`](adapters/README.md) | Claude Code, Cursor, and NVIDIA NAT 1.7.0 connected to any Guardian through each host's own hook configuration, with no agent code changes. Fail closed by default |
+| Reference adapters | [`adapters/`](adapters/README.md) | Claude Code, Codex, Cursor, and NVIDIA NAT 1.7.0 connected to any Guardian through each host's own hook configuration, with no agent code changes. Fail closed by default |
 | Python example Guardian | [`adapters/docs/guardian/`](adapters/docs/guardian/README.md) | A small teaching Guardian, `acs-example-guardian`, with an opt-in OPA policy backend and opt-in ML-DSA-65 decision signing |
 | Go Guardian | [`reference-implementations/agt-go/`](reference-implementations/agt-go/README.md) | The same AGT policies through the AGT runtime, with signed traffic, usable as a Go library, with Codex and OpenCode examples |
 | Gateway | [`adapters/gateway/`](adapters/gateway/README.md) | Governs any OpenAI Responses API client you can't modify. Set `OPENAI_BASE_URL`, run the gateway in shadow or enforce mode (the default is off), and change nothing else |
@@ -302,7 +311,7 @@ first. These three do, in the order they matter most right now.
 
 ### Port it to another language
 
-Three Guardians ship in release 0.1.5: the TypeScript AGT Guardian, the Go Guardian,
+Three Guardians ship in release 0.1.6: the TypeScript AGT Guardian, the Go Guardian,
 which runs the same AGT policies, and the Python example Guardian, a teaching artifact.
 Ports to other languages, Rust among them, are welcome. The Go Guardian shows the bar:
 its answers match the TypeScript Guardian's on 49 recorded sessions, and
@@ -319,7 +328,9 @@ appends on the decision path, with no batching. Trace export is
 partial: set `ACS_OTEL_FILE` or `ACS_OTEL_ENDPOINT` and the Guardian exports OTLP spans
 for the two live methods, `steps/toolCallRequest` and `steps/toolCallResult`, as the
 [Guardian README](reference-implementations/agt/packages/guardian/README.md#export-traces)
-describes. Failures only the host sees, such as an unreachable Guardian, stay in the host's
+describes. The exporter can also write the four session and message spans that
+`otel-mapping.json` defines, but a live run has none until the Guardian handles those
+steps. Failures only the host sees, such as an unreachable Guardian, stay in the host's
 audit log until a converter turns them into spans of the same format.
 [How the reference Guardian produces a trace](docs/spec/trace/extend_opentelemetry.md#how-the-reference-guardian-produces-a-trace)
 explains how the two streams join. A [sample trace](reference-implementations/agt/samples/trace/acs-trace-sample.jsonl)
@@ -396,7 +407,7 @@ taxonomy, and the sign-off every commit needs. Start there, not here.
 
 ## What's next
 
-Release 0.1.5 is current, and it implements specification v0.1.0. The release number
+Release 0.1.6 is current, and it implements specification v0.1.0. The release number
 changes with each release, and the specification version names the schema namespace.
 [CHANGELOG.md](./CHANGELOG.md) says what each release changed, and every tagged release is
 listed on the [tags page](https://github.com/GenAI-Security-Project/agent-control-standard/tags).

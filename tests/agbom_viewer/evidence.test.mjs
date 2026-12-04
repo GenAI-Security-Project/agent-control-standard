@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { buildPublicData, publicDir, root } from '../../tools/agbom-viewer/build.mjs';
-import { compareSnapshots, corroborateDiff, inspectModelIdentity, modelEntries, parseBomLink, reportedEvent, sameBomReference } from '../../tools/agbom-viewer/src/local-evidence.mjs';
+import { aibomReferenceKey, compareSnapshots, corroborateDiff, inspectModelIdentity, modelEntries, parseBomLink, reportedEvent, sameBomReference } from '../../tools/agbom-viewer/src/local-evidence.mjs';
 import { assertPairSemantics, assertRuleBindings } from './mapping-semantics.mjs';
 import { canonicalHash, mappingPairs, mappingRules } from './mapping-support.mjs';
 
@@ -276,10 +276,9 @@ test('a percent-encoded BOM-Link fragment identifies the same model component as
     const foreign = { ...aibom, components: [{ ...entry, 'bom-ref': other + '#' + recorded }] };
     const viaSelector = inspectModelIdentity(model, { record: { aibom: 'model.aibom.json', aibomComponentRef: other + '#' + written }, aibom: foreign });
     assert.equal(viaSelector.entry, foreign.components[0], recorded + ' / ' + written);
-    // A component link counts only in this AIBOM's document.
     const viaLink = inspectModelIdentity(model, { record: {}, aibom: foreign, aibomFile: 'model.aibom.json' },
       [{ ...parseBomLink(other + '#' + written), path: '$' }]);
-    assert.equal(viaLink.detail, 'The component BOM-Link points to a different document UUID or BOM revision.');
+    assert.equal(viaLink.entry, viaSelector.entry);
   }
   // An AIBOM whose document cannot be named says why.
   const unversioned = { ...aibom, version: undefined };
@@ -561,6 +560,36 @@ test('mixed-case hexadecimal revisions and upstream commit prefixes agree', () =
 const bomLink = 'urn:cdx:12345678-abcd-4321-9876-abcdef123456/1';
 const equivalentBomLink = 'urn:cdx:12345678-ABCD-4321-9876-ABCDEF123456/1';
 const linkedModel = { components: [{ ...entry, 'bom-ref': bomLink + '#Model' }] };
+
+test('relative AIBOM paths normalize within the referring inventory root', () => {
+  const file = 'local/inventory/captures/ledger.cdx.json';
+  const root = 'local/inventory';
+  assert.equal(aibomReferenceKey(file, '../models/./model.aibom.json', root), 'local/inventory/models/model.aibom.json');
+  assert.equal(aibomReferenceKey(file, '../../other/model.aibom.json', root), undefined);
+});
+
+test('a plain association selector finds the fragment recorded in a whole BOM-Link', () => {
+  const uuid = 'abcdef01-2345-6789-abcd-ef0123456789';
+  for (const target of [uuid, '22222222-2222-4222-8222-222222222222']) {
+    const reference = 'urn:cdx:' + target + '/1#model%20ref';
+    const selected = {...entry, 'bom-ref': reference};
+    const aibom = {serialNumber: 'urn:uuid:' + uuid, version: 1, components: [selected]};
+    const outcome = inspectModelIdentity(model, {record: {...modelAssociation, aibomComponentRef: 'model ref'}, aibom},
+      [{...parseBomLink(reference), path: '$.externalReferences[0].url'}]);
+    assert.equal(outcome.status, matching);
+    assert.equal(outcome.entry, selected);
+  }
+});
+
+test('metadata and listed model copies collapse when whole BOM-Links differ only in encoding', () => {
+  const uuid = 'abcdef01-2345-6789-abcd-ef0123456789';
+  const document = 'urn:cdx:' + uuid + '/1';
+  const subject = {...entry, 'bom-ref': document + '#model%20ref'};
+  const listed = {...entry, 'bom-ref': document + '#model ref'};
+  const aibom = {serialNumber: 'urn:uuid:' + uuid, version: 1, metadata: {component: subject}, components: [listed]};
+  assert.deepEqual(modelEntries(aibom), [{entry: listed, path: ['components', 0]}]);
+  assert.equal(identity(aibom, document + '#model%20ref').status, matching);
+});
 
 test('BOM-Link lookup preserves document ID, document revision and fragment case', () => {
   assert.equal(identity(linkedModel, bomLink + '#Model').status, matching);

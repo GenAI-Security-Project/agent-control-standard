@@ -1,6 +1,6 @@
 # acs-gateway
 
-Version 0.1.5. An OpenAI Responses API gateway that makes an unmodified client an Observed Agent, with off, shadow, and enforce modes.
+Version 0.1.6. An OpenAI Responses API gateway that makes an unmodified client an Observed Agent, with off, shadow, and enforce modes.
 
 An agent you can't modify can still be governed. Point its `OPENAI_BASE_URL` at this gateway, change nothing else, and every tool call it receives has already passed an ACS Guardian. The gateway sits at the model boundary of an OpenAI Responses API client and acts as that client's ACS Observed Agent.
 
