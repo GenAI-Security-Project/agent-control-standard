@@ -84,7 +84,7 @@ def test_parameter_overrides_rewrite_the_arguments(gateway, harness_guardian, up
 
 @pytest.mark.parametrize("tool,cause,extra_event", [
     ("slow_tool", "decision_timeout", None),
-    ("rate_limited_tool", "http_429_error", "guardian_http_error"),
+    ("rate_limited_tool", "http_429_refusal", "guardian_http_error"),
     ("tampered_tool", "response_signature_invalid", "verification_failed"),
 ])
 def test_a_decision_failure_denies_and_says_why(gateway, harness_guardian, upstream, audit, tool, cause, extra_event):

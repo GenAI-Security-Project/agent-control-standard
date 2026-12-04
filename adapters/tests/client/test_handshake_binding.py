@@ -4,7 +4,7 @@ from __future__ import annotations
 import unittest
 
 from acs.client import _handshake
-from acs.client._outcome import Negotiated, NoAnswer, SessionRefused
+from acs.client._outcome import Negotiated, SessionRefused
 from acs.core import HANDSHAKE_METHOD
 from tests.client.test_session import HELLO, _answer, _result, _SessionTest, _signed
 
@@ -63,25 +63,26 @@ class SignedServerHellos(_SessionTest):
         decision, _ = self._open(build, session_id="hello-with-request-id")
         self.assertIsInstance(decision, Negotiated)
 
-    def test_a_signed_step_result_offered_as_a_server_hello_is_no_answer(self) -> None:
-        # The required ServerHello fields still keep a step answer from passing as a ServerHello.
+    def test_a_signed_step_result_offered_as_a_server_hello_refuses_the_session(self) -> None:
+        # The required ServerHello fields still keep a step answer from passing as a ServerHello. The
+        # Guardian answered, so the session is refused whatever the startup posture (§4.1, §6.4).
         step = {"type": "final", "acs_version": "0.1.0", "decision": "allow"}
         build = _answer(lambda h: _result(h, {**step, "request_id": h["params"]["request_id"]}))
         decision, _ = self._open(build, session_id="hello-step-answer")
-        self.assertIsInstance(decision, NoAnswer)
+        self.assertIsInstance(decision, SessionRefused)
         self.assertEqual(decision.cause, "invalid_server_hello")
 
     def test_an_id_with_neither_result_nor_error_fails_the_shape_gate(self) -> None:
-        # Review findings R8-M5, CR9-9. The rule's shape check (BINDING_SHAPE) refuses it, so it is
-        # no answer (malformed_response). The rule itself is pinned directly by
-        # test_a_response_with_neither_result_nor_error_binds_nothing in
+        # Review findings R8-M5, CR9-9. The rule's shape check (BINDING_SHAPE) rejects it, and an answer
+        # that fails response-envelope.json refuses the session (§6.4, malformed_response). The rule
+        # itself is pinned directly by test_a_response_with_neither_result_nor_error_binds_nothing in
         # tests/core/test_response_binding.py. A signature can't be attached, since it lives inside
         # the result or error object.
         for body in ({"jsonrpc": "2.0"}, {"jsonrpc": "2.0", "result": None}, {"jsonrpc": "2.0", "error": None}):
             with self.subTest(body=body):
                 decision, _ = self._open(_answer(lambda h, body=body: {**body, "id": h["id"]}),
                                          session_id=f"hello-bare-{len(body)}-{list(body)[-1]}")
-                self.assertEqual(decision, NoAnswer("malformed_response"))
+                self.assertEqual(decision, SessionRefused("malformed_response"))
 
     def test_a_signed_refusal_binds_by_id_whatever_the_client_hello_params(self) -> None:
         # Review findings CR10-1, CR10-4: the handshake decides binding through the one rule, so a
