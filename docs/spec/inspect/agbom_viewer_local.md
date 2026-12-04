@@ -15,11 +15,13 @@ Run the AgBOM Viewer from your ACS checkout to inspect your own bills of materia
 
 Wait for **Local inventory refreshed.** before reopening an updated BOM. The Viewer keeps your current capture and filters when available.
 
-Each refresh considers up to 100 JSON files across `inventory/` and its subfolders. The viewer skips files larger than 1 MiB and opens **Local data notices** when a limit excludes files. Move files you do not need out of `inventory/` and refresh to inspect the rest.
+Each refresh reads up to 100 JSON files under `inventory/`. In each folder it reads the files first, in name order, and then the subfolders. When the limit stops the scan, **Local data notices** names the first skipped file and warns that captures or CycloneDX partners past that point may be missing.
+
+The Viewer also skips each file larger than 1 MiB and reports it separately in **Local data notices**. Move files you do not need out of `inventory/` and refresh to inspect the rest.
 
 ## Select an agent and capture
 
-**Agent** lists ACS captures with a nonblank `agent.agent_id` and supported standalone CycloneDX inventories with an identifiable subject. For an ACS capture, the Viewer uses `agent.name` when supplied and falls back to the ID. For a standalone CycloneDX inventory, it uses the subject name and falls back to the subject's `refId`. The subject reference must be nonblank and unique among inventory references in that file.
+**Agent** lists ACS captures with a nonblank `agent.agent_id` and supported standalone CycloneDX inventories with an identifiable subject. For an ACS capture, the Viewer uses `agent.name` when supplied and falls back to the ID. For a standalone CycloneDX inventory, it uses the subject name and falls back to the subject's `refId`. The subject's `refId` must be nonblank and unique among the inventory subjects in that file. A component inside an inventory can share another inventory's subject `refId`.
 
 ACS captures group by agent ID. Standalone inventories are identified by their source file and position in that file. When agent names collide, the Viewer adds file or ID information to distinguish the choices. **Local data notices** lists the filename and reason for excluded AgBOMs.
 
@@ -68,13 +70,15 @@ The Viewer orders ACS snapshots by the `generated_at` timestamp recorded in the 
 | Capture and export together | Place `startup.acs.json` beside `startup.cdx.json`. ACS captures can also use `startup.agbom.json` or `startup.json`. Use separate folders for captures with the same filenames. |
 | Capture and export in separate folders | With no same-folder match, the Viewer looks for a unique compatible CycloneDX 2.0 or 2.0-dev export. It checks for a shared AgBOM hash, then a matching agent ID and capture time, then a matching filename stem and agent ID. Competing matches appear in **Local data notices**. |
 | Standalone CycloneDX inventories | Each eligible inventory has its own **Agent** choice. The inventory appears under **Capture phase not recorded**. |
-| Capture labels and model files | An optional `capture-index.json` supplies labels and phases for **ACS Capture**, **Baseline**, and **Comparison**. An optional `model-associations.json` records a capture’s model and its AIBOM. Paths in these files are relative to the folder that contains them. |
+| Capture labels and model files | An optional `capture-index.json` supplies labels and phases for **ACS Capture**, **Baseline**, and **Comparison**. An optional `model-associations.json` records a capture’s model and its AIBOM. Paths in these files resolve relative to the folder that contains them and must stay inside it. The Viewer ignores a path that starts with `/`, contains `\` or `:`, or has an empty, `.` or `..` segment. |
 
-Open a model AIBOM through its linked AgBOM. Select the agent and capture, set **Focus area** to **Model**, then choose **Open AIBOM JSON** in **Referenced model AIBOM**. Keep the linked file under `inventory/` so the Viewer can resolve it.
+Open a model AIBOM through its linked AgBOM. Select the agent and capture, set **Focus area** to **Model**, then choose **Open AIBOM JSON** in **Referenced model AIBOM**. Keep the linked file under `inventory/`. A relative link resolves against the folder of the CycloneDX export that holds it, and the Viewer ignores one that starts with `/`, contains `\` or `:`, or climbs above the inventory root.
 
 **Local data notices** lists the path of each recognized AIBOM that has no link from a local AgBOM.
 
-The Viewer detects model AIBOMs that include library or framework components from their contents. For model AIBOMs that also include data components, use an `.aibom.json` suffix. When a BOM-Link includes a component fragment, the viewer checks the document UUID and BOM revision, then looks up that exact component reference. When model entries share a reference and disagree, **Mismatch** shows the conflicting values and their sources.
+The Viewer detects model AIBOMs that include library or framework components from their contents. For model AIBOMs that also include data components, use an `.aibom.json` suffix.
+
+A component's BOM-Link counts for an AIBOM when it names that AIBOM's document UUID and BOM revision, or when one of the AIBOM's model entries records that same whole BOM-Link. Its component fragment then selects the model entry with that reference. A plain component reference also matches a model entry that records a whole BOM-Link with that fragment. When model entries share a reference and disagree, **Mismatch** shows the conflicting values and their sources.
 
 A BOM-Link resolves byte-identical copies across folders as one AIBOM document. If files claim the same document UUID and BOM revision with different bytes, **Conflicting AIBOM copies** lists the paths. **BOM revision** comes from the AIBOM document’s top-level `version`. **Recorded model revision** comes from the model component.
 
