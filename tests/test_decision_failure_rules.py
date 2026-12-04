@@ -90,7 +90,7 @@ def test_no_page_still_says_the_default_is_proceed():
 
 
 def test_no_pending_note_names_a_decision_the_text_carries():
-    carried = ("D-036", "D-040", "D-043", "D-045", "D-046", "D-054", "D-055", "D-056", "D-057")
+    carried = ("D-036", "D-040", "D-043", "D-045", "D-046", "D-057", "D-058", "D-059", "D-060")
     found = []
     for page in (ROOT / "docs").rglob("*.md"):
         lines = page.read_text(encoding="utf-8").splitlines()

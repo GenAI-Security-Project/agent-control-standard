@@ -14,7 +14,7 @@ This log leaves out private vulnerability reports and anything about an unfixed 
 
 ## Decisions
 
-### D-057: Settle the steps that have nothing to block, the batching fallback and retries
+### D-060: Settle the steps that have nothing to block, the batching fallback and retries
 
 **Date:** 2026-11-30 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0
 
@@ -22,7 +22,7 @@ At a hook that takes no `DENY`, and for a method outside `methods_evaluated` tha
 
 **Source:** [PR #603](https://github.com/GenAI-Security-Project/agent-control-standard/pull/603).
 
-### D-056: Settle every HTTP status the Guardian can return
+### D-059: Settle every HTTP status the Guardian can return
 
 **Date:** 2026-11-30 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0
 
@@ -30,7 +30,7 @@ Any HTTP status other than `2xx`, `408` and `5xx` is a refusal whatever its body
 
 **Source:** [PR #603](https://github.com/GenAI-Security-Project/agent-control-standard/pull/603).
 
-### D-055: Send an error unsigned only when the Guardian has no key to sign with
+### D-058: Send an error unsigned only when the Guardian has no key to sign with
 
 **Date:** 2026-11-29 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0
 
@@ -38,7 +38,7 @@ The Guardian signs every error it has a key for. It has none for a `key_id` it c
 
 **Source:** [PR #603](https://github.com/GenAI-Security-Project/agent-control-standard/pull/603).
 
-### D-054: Keep a pending ASK blocked through a Guardian outage
+### D-057: Keep a pending ASK blocked through a Guardian outage
 
 **Date:** 2026-11-29 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0
 
@@ -128,7 +128,7 @@ AgBOM stays inside ACS rather than joining the separate AI BOM effort, which cov
 
 ### D-043: Treat ASK as a soft deny
 
-**Date:** 2026-11-05 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0. Partly superseded by D-054.
+**Date:** 2026-11-05 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0. Partly superseded by D-057.
 
 The Guardian owns the ASK timeout, and no answer in time means deny. The Observed Agent never turns an ASK into an allow by itself, so `timeout_disposition: allow` loses its meaning. If the Guardian is unreachable when the timeout falls, that is an ordinary decision failure.
 
@@ -152,7 +152,7 @@ A pull request gets reviewed when it references an issue carrying `status:accept
 
 ### D-040: Split decision failures from refusals
 
-**Date:** 2026-11-04 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0. Partly superseded by D-045 and D-046, extended by D-056.
+**Date:** 2026-11-04 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0. Partly superseded by D-045 and D-046, extended by D-059.
 
 A step ends one of three ways. A verified decision is honored. A step with no usable answer follows `on_decision_failure`: the Guardian is silent past the timeout, the connection or TLS handshake fails, an HTTP `408`, `429` or `5xx` arrives with no JSON-RPC body, or the Guardian answers with a signed `-32603`. A refusal or an integrity failure blocks the step whatever the posture: any other HTTP `4xx`, any unsigned error, any other signed error, a bad signature, an unknown `key_id`, a mismatched id, or a response that fails `response-envelope.json`, an `allow` included.
 
@@ -162,7 +162,7 @@ This summary was corrected on 2026-11-29 to match [its source](https://github.co
 
 ### D-039: Sign every request and response
 
-**Date:** 2026-11-04 · **Decided by:** Spec lead · **Status:** decided. Signed errors are in release 0.2.0, and the ServerHello signature is a spec change pending. Partly superseded by D-055.
+**Date:** 2026-11-04 · **Decided by:** Spec lead · **Status:** decided. Signed errors are in release 0.2.0, and the ServerHello signature is a spec change pending. Partly superseded by D-058.
 
 Every request and every response is signed, errors and the ServerHello included. The one exception besides `system/ping` is the `SIGNATURE_INVALID` error for an unknown `key_id`, and the Observed Agent blocks it like any unsigned error. A ServerHello signature matters more under a default deny, because a rewritten ServerHello declaring `proceed` is the remaining way to fail open.
 
