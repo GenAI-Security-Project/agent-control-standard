@@ -41,11 +41,9 @@
  * that lies is a lie the type system then teaches every reader. The first two
  * live in `HostFailureKind` below, the third in `RefusalFailureKind`.
  *
- * `error_without_decision` is what is left of the JSON-RPC-error case once
- * the refusals are taken out of it: an error whose code this host does not
- * recognise as a refusal of this envelope. See REFUSAL_RPC_CODES in
- * failure-posture.ts for why the recognised set is enumerated rather than
- * inferred, and for what that leaves in this bucket.
+ * `error_without_decision` is the one JSON-RPC error that is not a refusal:
+ * a signed `-32603`, the Guardian vouching that it failed internally (D-040).
+ * Every other error is a refusal. See classifyDeliveryFailure.
  */
 export type DeliveryFailureKind = "timeout" | "transport" | "error_without_decision" | "unknown";
 
@@ -72,7 +70,15 @@ export type HostFailureKind =
    * guardian" tells an incident reviewer to go and look at a Guardian that
    * answered correctly, when the fault is in this host's own rendering table.
    */
-  | "decision_unrenderable";
+  | "decision_unrenderable"
+  /**
+   * The request was built but this host could not sign it -- input nested
+   * deeply enough to overflow canonicalisation, say. Never sent, and never
+   * answered by the posture: an ACS-Core Guardian must refuse an unsigned
+   * request, so this host refuses it first, the same as a refusal. Under
+   * `proceed` the posture would have run a step that without HMAC is denied.
+   */
+  | "unsignable";
 
 /**
  * What the Guardian did when it was ALIVE and would not answer this envelope
@@ -97,6 +103,20 @@ export type HostFailureKind =
 export type RefusalFailureKind = "refused";
 
 /**
+ * Something answered and the answer cannot be trusted: its signature failed
+ * verification, or it answers a different request (its JSON-RPC id or
+ * `result.request_id` does not match the one sent). A tampered deny, a
+ * stripped signature, or a replayed earlier allow all land here.
+ *
+ * Not a delivery failure, so never answered by the posture: under `proceed`
+ * an on-path attacker could otherwise turn any decision into an allow. Issue
+ * #308 rules that such a reply blocks the step whatever `on_decision_failure`
+ * says, and is recorded as an integrity failure, class `signature_invalid`,
+ * not as a deny from the Guardian.
+ */
+export type IntegrityFailureKind = "signature_invalid";
+
+/**
  * Everything `AuditEntry.failure.kind` can name about one step: the wire's
  * failures, the Guardian's refusals, and this host's own faults.
  *
@@ -105,7 +125,7 @@ export type RefusalFailureKind = "refused";
  * answers; a reader asking "what can an audit entry say about a step?" gets
  * seven; and neither question is answered with the other one's list.
  */
-export type StepFailureKind = DeliveryFailureKind | RefusalFailureKind | HostFailureKind;
+export type StepFailureKind = DeliveryFailureKind | RefusalFailureKind | IntegrityFailureKind | HostFailureKind;
 
 /**
  * WHERE in the exchange the failure happened. Three materially different
@@ -118,14 +138,16 @@ export type StepFailureKind = DeliveryFailureKind | RefusalFailureKind | HostFai
  *   "request"  -- no request was ever built, so nothing was asked of
  *                 anything. Host-side configuration, and the reasoning must
  *                 not name a Guardian that was never contacted.
+ *   "sign"     -- a request was built and this host could not sign it, so
+ *                 it was never sent. Fails closed, never by posture.
  *   "render"   -- a decision arrived and was honoured in principle; this
  *                 host could not express it.
  *
- * A boolean could only express two of the three, and a second boolean would
+ * A boolean could only express two of these, and a second boolean would
  * have admitted a combination that means nothing ("nothing was sent, and a
  * decision arrived").
  */
-export type FailureStage = "delivery" | "request" | "render";
+export type FailureStage = "delivery" | "request" | "sign" | "render";
 
 /** What went wrong establishing this session's negotiated config, for
  * `AuditEntry.session_failure`. */

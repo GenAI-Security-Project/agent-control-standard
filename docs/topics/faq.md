@@ -173,8 +173,8 @@ The conformance line is between *not having the surface* and *suppressing the ho
 
 No, same principle for all three: ACS specifies the category (you need a transport, you need signed envelopes, you need an identity scheme) and catalogs the options the spec defines; the deployment picks which.
 
-- **Transport.** Specification v0.1.0 defines HTTP(S) (for SaaS, on-prem, multi-tenant Guardians) and stdio (for IDE-embedded Guardians). Every integration release 0.1.5 ships uses HTTP, including the IDE ones, which reach a local Guardian. gRPC and unix sockets come in a later version ([Specification §16](../spec/instrument/specification.md#16-roadmap)). The handshake declares which is in use, and the envelope and method semantics are transport-agnostic.
-- **Cryptography.** ACS-Core's baseline is HMAC-SHA256, which any deployment can satisfy without infrastructure investment. ACS-Crypto adds asymmetric and post-quantum algorithms (ML-DSA-65 primary, SLH-DSA-128s backup, hybrid composites for transitional deployments) for deployments that need non-repudiation or PQC readiness. Release 0.1.5 ships experimental ML-DSA-65 decision signing only, off by default, with no hybrid and no ACS-Crypto claim. [Sign and verify decisions](./signed-decisions.md) explains what it covers.
+- **Transport.** Specification v0.1.0 defines HTTP(S) (for SaaS, on-prem, multi-tenant Guardians) and stdio (for IDE-embedded Guardians). Every integration release 0.1.6 ships uses HTTP, including the IDE ones, which reach a local Guardian. gRPC and unix sockets come in a later version ([Specification §16](../spec/instrument/specification.md#16-roadmap)). The handshake declares which is in use, and the envelope and method semantics are transport-agnostic.
+- **Cryptography.** ACS-Core's baseline is HMAC-SHA256, which any deployment can satisfy without infrastructure investment. ACS-Crypto adds asymmetric and post-quantum algorithms (ML-DSA-65 primary, SLH-DSA-128s backup, hybrid composites for transitional deployments) for deployments that need non-repudiation or PQC readiness. Release 0.1.6 ships experimental ML-DSA-65 decision signing only, off by default, with no hybrid and no ACS-Crypto claim. [Sign and verify decisions](./signed-decisions.md) explains what it covers.
 - **Identity.** SPIFFE, OIDC, mTLS, and organizational PKI are all deployment choices; ACS reserves `policy_references[].policy_version` as a stable pointer so audit replay works regardless of the scheme.
 
 **ACS catalogs what exists; the deployment picks what to use.**
@@ -198,7 +198,7 @@ Four steps:
 
 ### Does ACS work in IDE, SaaS, and on-prem deployments?
 
-Yes. Specification v0.1.0 allows stdio for the IDE case (coding assistants and IDE copilots), but the IDE integrations release 0.1.5 ships use HTTP to a Guardian on the same machine. The SaaS case uses HTTP(S). The on-prem case can use either, depending on whether the Guardian is in the same process tree or accessed over the network. The handshake negotiates the transport and the profiles. How the transport is authenticated, for example mTLS or bearer tokens over HTTP(S), is the deployment's choice in specification v0.1.0, and transport authentication is planned work for v0.2.0.
+Yes. Specification v0.1.0 allows stdio for the IDE case (coding assistants and IDE copilots), but the IDE integrations release 0.1.6 ships use HTTP to a Guardian on the same machine. The SaaS case uses HTTP(S). The on-prem case can use either, depending on whether the Guardian is in the same process tree or accessed over the network. The handshake negotiates the transport and the profiles. How the transport is authenticated, for example mTLS or bearer tokens over HTTP(S), is the deployment's choice in specification v0.1.0, and transport authentication is planned work for v0.2.0.
 
 ### What is the operational overhead?
 
@@ -352,7 +352,7 @@ ACS-Core (mandatory), and six optional profiles: ACS-Trace, ACS-Inspect, ACS-Ins
 
 [Specification §16](../spec/instrument/specification.md#16-roadmap) and the [v0.2.0 milestone](https://github.com/GenAI-Security-Project/agent-control-standard/milestone/15) are the live list. The highlights: streaming and batching semantics, A2A wrapping (the `protocols/A2A/*` namespace is reserved in v0.1.0), multi-tenant isolation, the sensitivity-tier timeout model, recursive ASK and quorum, a policy-author attestation profile, and a Cedar binding.
 
-Release 0.1.5 already ships three test suites with the reference implementations: the adapters' emission-conformance check, the AGT conformance harness, and the Go Guardian's conformance map. Each proves something narrower than an ACS-Core claim, as [Run a Guardian](./reference-implementations.md#check-what-the-test-suites-prove) explains. The one-page [conformance claim template](../spec/conformance-claim-template.md) is available for implementers to fill in.
+Release 0.1.6 already ships three test suites with the reference implementations: the adapters' emission-conformance check, the AGT conformance harness, and the Go Guardian's conformance map. Each proves something narrower than an ACS-Core claim, as [Run a Guardian](./reference-implementations.md#check-what-the-test-suites-prove) explains. The one-page [conformance claim template](../spec/conformance-claim-template.md) is available for implementers to fill in.
 
 ### How do I follow or contribute?
 

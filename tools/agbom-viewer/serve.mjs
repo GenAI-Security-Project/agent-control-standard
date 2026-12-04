@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildPublicData, publicDir, repoRoot, root } from './build.mjs';
 import { discover } from './inventory.mjs';
+import { lifecyclePhases } from './src/local-evidence.mjs';
 
 const hostname = '127.0.0.1';
 export const docsPath = '/docs/spec/inspect/agbom-viewer/';
@@ -13,7 +14,7 @@ const inventoryRoots = [['inventory', join(repoRoot, 'inventory')]];
 const guidePath = 'guide.md';
 const guide = join(repoRoot, 'docs', 'spec', 'inspect', 'agbom_viewer_local.md');
 const staticFiles = [
-  'index.html', 'viewer.css', 'viewer.js', 'use-cases.js', 'assets/InterVariable.woff2', 'assets/OFL.txt',
+  'index.html', 'viewer.css', 'model-evidence.js', 'viewer.js', 'use-cases.js', 'assets/InterVariable.woff2', 'assets/OFL.txt',
 ];
 const contentTypes = {
   html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8',
@@ -47,12 +48,19 @@ async function scenario() {
   const events = await Promise.all(index.events.map(async ({file, ...entry}) =>
     ({ ...entry, file: prefix + file, capture: prefix + entry.capture,
       baseline: entry.baseline && prefix + entry.baseline, payload: JSON.parse(await read(file)) })));
+  const phases = lifecyclePhases(new Map(captures.map(({id, acsText}) => [id, JSON.parse(acsText)])),
+    events.map(({payload}) => payload));
+  for (const capture of captures) {
+    const evidence = phases.get(capture.id) ?? new Set();
+    if (capture.phase === 'startup' || capture.phase === 'runtime') evidence.add(capture.phase);
+    capture.phase = evidence.size === 1 ? [...evidence][0] : undefined;
+  }
   return { captures, events, file: prefix + indexPath };
 }
 
 export async function createViewerServer({ mode = 'local', roots = inventoryRoots } = {}) {
   const localMode = mode === 'local';
-  const { script, examples } = await buildPublicData(localMode ? { guideHref: './' + guidePath } : {});
+  const { script, examples } = await buildPublicData();
   const files = new Map(examples);
   for (const file of staticFiles) files.set(file, await readFile(join(publicDir, file)));
   files.set('viewer-data.js', localMode ? script : await readFile(join(publicDir, 'viewer-data.js')));
@@ -60,10 +68,11 @@ export async function createViewerServer({ mode = 'local', roots = inventoryRoot
   if (localMode) {
     const html = files.get('index.html').toString('utf8')
       .replace("font-src 'self' file:", "connect-src 'self'; font-src 'self' file:")
+      .replace('id="inspect-link" href="../"', 'id="inspect-link" href="https://owaspacs.org/docs/spec/inspect/"')
       .replace('<!-- LOCAL_SCRIPT -->', '<script type="module" src="./local.js"></script>')
       .replace('<!-- LOCAL_NAV -->', '<a href="#your-inventories" data-view="your-inventories">Local BOMs</a>')
       .replace('<!-- LOCAL_VIEWS -->', await readFile(join(root, 'src', 'local.html'), 'utf8'))
-      .replace('ACS Inspect documentation</a>', 'Local viewer guide</a>');
+      .replace('<strong data-local-guide-link>Local BOMs</strong>', '<a href="#your-inventories" data-view-link>Local BOMs</a>');
     files.set('index.html', html);
     for (const file of ['local.js', 'local-evidence.mjs']) files.set(file, await readFile(join(root, 'src', file)));
   }

@@ -371,7 +371,7 @@ def stray_scripts(built_site: Path) -> list[str]:
     digests = theme_script_digests() | first_party_script_digests()
     docs = Path(__file__).resolve().parent.parent / "docs"
     viewer = "spec/inspect/agbom-viewer"
-    viewer_scripts = {f"{viewer}/{name}" for name in ("viewer-data.js", "viewer.js", "use-cases.js")}
+    viewer_scripts = {f"{viewer}/{name}" for name in ("viewer-data.js", "viewer.js", "use-cases.js", "model-evidence.js")}
     stray: list[str] = []
     for path in built_site.rglob("*.js"):
         rel = path.relative_to(built_site).as_posix()

@@ -1,6 +1,6 @@
 # Sign and Verify Decisions
 
-When an auditor asks what the Guardian decided, the answer should not rest on anyone's word. A signature can settle it, but only one that a single party can produce. Release 0.1.5 adds experimental post-quantum decision signing and an offline checker, so a third party can confirm what a Guardian signed long after the session ended.
+When an auditor asks what the Guardian decided, the answer should not rest on anyone's word. A signature can settle it, but only one that a single party can produce. Release 0.1.6 ships experimental post-quantum decision signing and an offline checker, so a third party can confirm what a Guardian signed long after the session ended.
 
 ## See why HMAC is not enough
 
@@ -8,7 +8,7 @@ When an auditor asks what the Guardian decided, the answer should not rest on an
 
 That is fine inside one trust domain, where the agent and the Guardian run under the same operator. It falls short when the two sit on opposite sides of a trust boundary, or when someone outside both must judge a dispute. The project leads decided that ACS uses symmetric keys inside a trust domain and asymmetric keys across trust domains ([D-047](../decisions/index.md#d-047-use-symmetric-keys-inside-a-trust-domain-and-asymmetric-keys-across-trust-domains)). Which hooks need which kind waits until after specification v0.2.0.
 
-## Know what ships in 0.1.5
+## Know what ships in 0.1.6
 
 HMAC-SHA256 stays the default on every component. Nothing below changes until you turn it on.
 
@@ -18,7 +18,7 @@ On the agent side, `acs.client` and the gateway verify those answers when `ACS_R
 
 One key signs every session, so each signed answer also carries a hash of the request it answers, inside the signed bytes. An answer captured in one session therefore fails as the answer to any other request.
 
-All of this needs the `pqc` extra. It is experimental and off by default. It is a lab convention built for the project's December 9, 2026 guided lab, and release 0.1.5 makes no ACS-Crypto conformance claim for it. ACS-Crypto is the optional conformance profile for asymmetric and post-quantum signatures. No hybrid signature ships.
+All of this needs the `pqc` extra. It is experimental and off by default. It is a lab convention built for the project's December 9, 2026 guided lab, and release 0.1.6 makes no ACS-Crypto conformance claim for it. ACS-Crypto is the optional conformance profile for asymmetric and post-quantum signatures. No hybrid signature ships.
 
 The diagram starts with the **handshake**. The agent's `handshake/hello` message, its ClientHello, offers the algorithms it can verify, and the Guardian's **ServerHello** answers with the ones the session will use.
 
@@ -52,12 +52,12 @@ What a pass proves depends on what you gave it. Under ML-DSA-65 with the fingerp
 
 ## Know the limits
 
-These limits hold in release 0.1.5:
+These limits hold in release 0.1.6:
 
 - Keep TLS on the connection to the Guardian. Signatures protect what was decided, not who can reach the port.
 - The `pqc` and `nat` extras cannot be installed together, so a NAT deployment signs with HMAC-SHA256 only.
 - The key document format, the request hash and the handshake fields that negotiate ML-DSA-65 are lab conventions. Specification v0.1.0 does not yet say how an asymmetric key is published, bound to an identity or revoked.
-- Only the Python example Guardian signs with ML-DSA-65. The Go Guardian signs with HMAC-SHA256, and the TypeScript AGT Guardian does not sign yet.
+- Only the Python example Guardian signs with ML-DSA-65. The Go Guardian and the TypeScript AGT Guardian sign with HMAC-SHA256.
 
 ## Weigh the cost
 

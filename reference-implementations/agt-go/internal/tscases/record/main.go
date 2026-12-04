@@ -5,15 +5,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"time"
 
 	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/acs"
+	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/guardian"
 	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/internal/observedagent"
 	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/internal/tscases"
 )
@@ -37,37 +38,43 @@ func run(url, out, tree string) error {
 	if err != nil {
 		return err
 	}
+	secret, err := guardian.DecodeHMACSecret([]byte(os.Getenv("ACS_HMAC_SECRET")))
+	if err != nil {
+		return fmt.Errorf("ACS_HMAC_SECRET: %w", err)
+	}
+	signer, err := guardian.NewHMACSigner(guardian.HMACKey{ID: os.Getenv("ACS_HMAC_KEY_ID"), Secret: secret})
+	if err != nil {
+		return err
+	}
+	transport := func(_ context.Context, body []byte) ([]byte, error) {
+		resp, err := http.Post(url, "application/json", bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		return io.ReadAll(resp.Body)
+	}
+	ctx := context.Background()
 	rec := tscases.Recording{TSTrees: trees, Cases: tscases.Corpus()}
 	for ci := range rec.Cases {
-		session := observedagent.NewUUID()
+		// The TypeScript Guardian answers a step only in a session that has
+		// said hello, and only when the step is signed, so each case signs as
+		// an Observed Agent does. Send verifies each answer's signature too.
+		client := &observedagent.Client{Transport: transport, Signer: signer, AgentID: "parity", SessionID: observedagent.NewUUID()}
+		hello := observedagent.DefaultHello(acs.StepToolCallRequest, acs.StepToolCallResult)
+		if o, err := client.Handshake(ctx, hello); err != nil || o.Hello == nil {
+			return fmt.Errorf("%s: handshake: %v: %s", rec.Cases[ci].Name, err, o.Raw)
+		}
 		for si := range rec.Cases[ci].Steps {
 			step := &rec.Cases[ci].Steps[si]
-			id := observedagent.NewUUID()
-			rawID, _ := json.Marshal(id)
-			body, err := json.Marshal(acs.Request{JSONRPC: acs.JSONRPCVersion, Method: step.Method, ID: rawID, Params: acs.Params{
-				ACSVersion: acs.Version, RequestID: id, Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-				Metadata: acs.Metadata{AgentID: "parity", SessionID: session}, Payload: step.Payload,
-			}})
+			o, err := client.Send(ctx, observedagent.Request{Method: step.Method, Payload: step.Payload})
 			if err != nil {
-				return err
+				return fmt.Errorf("%s step %d: %w: %s", rec.Cases[ci].Name, si, err, o.Raw)
 			}
-			resp, err := http.Post(url, "application/json", bytes.NewReader(body))
-			if err != nil {
-				return err
+			if o.Result != nil {
+				step.Result = &o.Result.Decision
 			}
-			raw, err := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			if err != nil {
-				return err
-			}
-			var r struct {
-				Result *acs.Decision `json:"result"`
-				Error  *acs.Error    `json:"error"`
-			}
-			if err := json.Unmarshal(raw, &r); err != nil {
-				return fmt.Errorf("%s step %d: %w: %s", rec.Cases[ci].Name, si, err, raw)
-			}
-			step.Result, step.Error = r.Result, r.Error
+			step.Error = o.Error
 		}
 	}
 	b, err := json.MarshalIndent(rec, "", "  ")

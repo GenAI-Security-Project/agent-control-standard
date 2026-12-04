@@ -7,6 +7,7 @@
   <title>AgBOM Viewer</title>
   <link rel="stylesheet" href="./viewer.css">
   <script defer src="./viewer-data.js"></script>
+  <script defer src="./model-evidence.js"></script>
   <script defer src="./viewer.js"></script>
   <script defer src="./use-cases.js"></script>
   <!-- LOCAL_SCRIPT -->
@@ -15,7 +16,10 @@
   <a class="skip" href="#main">Skip to viewer</a>
   <header class="topbar">
     <div class="topbar-inner">
-      <span class="brand"><strong>OWASP ACS - AgBOM Viewer</strong></span>
+      <div class="brand">
+        <strong>OWASP ACS - AgBOM Viewer</strong>
+        <a id="inspect-link" href="../">Back to Inspect</a>
+      </div>
       <button class="theme" id="theme" type="button" aria-pressed="false">
         <span class="theme-symbol" aria-hidden="true">☼</span><span id="theme-label">Light mode</span>
       </button>
@@ -30,6 +34,7 @@
         <a href="#mapping-rules" data-view="mapping-rules">Mapping rules</a>
         <a href="#use-case" data-view="use-case">Explore Use Cases</a>
         <!-- LOCAL_NAV -->
+        <a href="#tool-guide" data-view="tool-guide">Tool Guide</a>
       </nav>
     </aside>
     <main id="main">
@@ -39,7 +44,12 @@
       </header>
       <section id="agbom-json" class="view" aria-labelledby="sample-title">
         <h2 id="sample-title">Sample AgBOM</h2>
-        <p class="muted explanation">This structural sample illustrates all eight ACS component types and their relationships. Inspect the whole AgBOM or select a component.</p>
+        <div class="change-controls">
+          <div class="select-field"><label for="sample-agent">Agent</label><select id="sample-agent"></select></div>
+          <div class="select-field"><label for="sample-capture">ACS Capture</label><select id="sample-capture"></select></div>
+        </div>
+        <p class="muted explanation" id="sample-description"></p>
+        <div id="sample-comparison"></div>
         <div class="sample-controls">
           <label class="select-field" for="sample-component">Part of the sample<select id="sample-component"></select></label>
           <a id="sample-download" download>Download full CycloneDX 2.0-dev AgBOM JSON</a>
@@ -91,16 +101,65 @@
       </section>
       <section id="use-case" class="view" hidden>
         <h2>Explore Use Cases</h2>
-        <div class="select-field use-case-choice" id="use-case-picker" hidden>
-          <label for="use-case-choice">Use case</label>
-          <select id="use-case-choice"></select>
+        <div class="change-controls">
+          <div class="select-field"><label for="use-case-choice">Agent</label><select id="use-case-choice"></select></div>
+          <div class="select-field"><label for="scenario-capture">ACS Capture</label><select id="scenario-capture"></select></div>
         </div>
         <section id="case-context" class="panel scenario-context"></section>
         <div id="scenario-content"></div>
       </section>
       <!-- LOCAL_VIEWS -->
+      <section id="tool-guide" class="view" aria-labelledby="tool-guide-title" hidden>
+        <h2 id="tool-guide-title">AgBOM Viewer Tool Guide</h2>
+        <section class="panel scenario-context">
+          <h3>Choose where to start</h3>
+          <ul class="local-evidence">
+            <li>Open <a href="#agbom-json" data-view-link>Sample AgBOM</a> to inspect a bundled example.</li>
+            <li>Open <a href="#use-case" data-view-link>Explore Use Cases</a> to follow a scenario and compare its captures.</li>
+            <li>Use <a href="#cyclonedx-mapping" data-view-link>CycloneDX mapping</a> to trace ACS fields into CycloneDX.</li>
+            <li>Use <a href="#field-reference" data-view-link>Field reference</a> and
+              <a href="#mapping-rules" data-view-link>Mapping rules</a> to look up specific fields and rules.</li>
+          </ul>
+        </section>
+        <section class="panel scenario-context">
+          <h3 class="section-heading">Inspect a capture and its model</h3>
+          <p>Choose an <strong>Agent</strong>, then use <strong>ACS Capture</strong> to select a snapshot of its inventory.
+            The Viewer groups snapshots by lifecycle phase into <strong>Startup</strong>, <strong>Runtime</strong>, and
+            <strong>Capture phase not recorded</strong>. Empty groups show <strong>None</strong>.</p>
+          <p>Capture phase is a Viewer classification outside the canonical ACS AgBOM. For local files, the phase comes from matching
+            ACS lifecycle evidence or an explicit <code>capture-index.json</code> entry. Bundled examples can supply their own phase metadata.</p>
+          <p>Open <strong>Compare snapshots</strong> and choose a <strong>Baseline</strong> and <strong>Comparison</strong>.
+            Two eligible captures can come from the same group.</p>
+          <p>Read changes side by side in the <strong>Snapshot matrix</strong>, or select <strong>Change brief</strong> to group them by component.
+            Use <strong>Swap snapshots</strong> to reverse the comparison. Open <strong>Technical details</strong> for exact values and
+            <strong>Files and capture metadata</strong> for the source files.</p>
+          <p>The <strong>ACS snapshot</strong> records the agent’s components and relationships at capture time.
+            Its paired <strong>CycloneDX AgBOM</strong> represents that inventory in CycloneDX.
+            A linked <strong>model AIBOM</strong> describes a specific model and its revision.</p>
+          <p>In the mapping for a capture, find <strong>Referenced model AIBOM</strong>.
+            Select <strong>Open AIBOM JSON</strong> to inspect the model’s identity and revision in the source document.</p>
+        </section>
+        <section class="panel scenario-context">
+          <h3 class="section-heading">Inspect your own BOMs</h3>
+          <p><strong data-local-guide-link>Local BOMs</strong> is available when you run the Viewer locally.
+            Run the Viewer from an ACS checkout, put your BOM files under <code>inventory/</code> at the repository root, and open the view.</p>
+          <p><strong>Agent</strong> lists ACS captures with an agent ID and standalone CycloneDX inventories with a usable subject reference.
+            The Viewer displays the name when supplied and falls back to the ID or reference. Check <strong>Local data notices</strong> for excluded AgBOMs.</p>
+          <p>To open a linked model file, select the agent and capture, then choose <strong>Open AIBOM JSON</strong> in <strong>Referenced model AIBOM</strong>.</p>
+          <p>See <a href="https://owaspacs.org/docs/spec/inspect/agbom_viewer_local/">Inspect Local BOMs</a>
+            for installation, file layout, and how to optionally assign capture phases in <code>capture-index.json</code>.</p>
+        </section>
+        <section class="panel scenario-context">
+          <h3 class="section-heading">Try the Museum BERT test pack</h3>
+          <p>You can test the Museum BERT pack only in a locally running AgBOM Viewer.
+            The <a href="https://github.com/GenAI-Security-Project/agent-control-standard/tree/integration/tests/agbom_viewer/fixtures/museum-collections-hf-bert/">Museum BERT fixture</a> comes with the ACS checkout.
+            It contains three captures of the Museum Collections Assistant, linked BERT model AIBOMs,
+            and a standalone Museum Kiosk inventory.</p>
+          <p>Follow <a href="https://owaspacs.org/docs/spec/inspect/agbom_viewer_museum/">Test the Viewer with the Museum BERT pack</a>
+            for setup and expected results.</p>
+        </section>
+      </section>
       <footer>
-        <a id="guide-link" href="../">ACS Inspect documentation</a>
         <details id="about"><summary>About</summary><p id="publication-label" hidden></p><p id="reviewed-acs"></p><p id="target-commit"></p><p id="mapping-revision"></p></details>
       </footer>
     </main>

@@ -20,7 +20,7 @@ ACS is developed under the [OWASP GenAI Security Project](https://genai.owasp.or
 
 **Protocol integration**: Specification v0.1.0 defines how ACS wraps MCP traffic and reserves the A2A namespace, and A2A wrapping is planned for v0.2.0.
 
-**Reference implementations**: Release 0.1.5 ships three Guardians (Python, TypeScript, and Go), configuration-only adapters for Claude Code, Cursor, and NVIDIA NAT, and a gateway for any OpenAI Responses API client. [Run a Guardian](./topics/reference-implementations.md) shows where to start.
+**Reference implementations**: Release 0.1.6 ships three Guardians (Python, TypeScript, and Go), configuration-only adapters for Claude Code, Codex, Cursor, and NVIDIA NAT, and a gateway for any OpenAI Responses API client. [Run a Guardian](./topics/reference-implementations.md) shows where to start.
 
 **Community adoption**: Build with the community. Open standards, open implementations, open collaboration.
 

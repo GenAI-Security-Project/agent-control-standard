@@ -12,7 +12,7 @@ A deployment that implements **ACS-Core** (this section's mandatory baseline) is
     - The ServerHello is signed, as errors are in §17.1 ([D-039](../../decisions/index.md#d-039-sign-every-request-and-response)).
     - Shared-secret signing serves one trust domain, and public-key signing serves agents that cross trust domains ([D-047](../../decisions/index.md#d-047-use-symmetric-keys-inside-a-trust-domain-and-asymmetric-keys-across-trust-domains)).
 
-    Notes headed "In release 0.1.5" say what the reference implementations do today. [What runs in release 0.1.5](./README.md#what-runs-in-release-015) lists them.
+    Notes headed "In release 0.1.6" say what the reference implementations do today. [What runs in release 0.1.6](./README.md#what-runs-in-release-016) lists them.
 
 ## 1. Design Principles
 
@@ -45,7 +45,7 @@ flowchart LR
 ```
 
 !!! note "Non-normative: policy engines"
-    The diagram's Cedar/Rego label names the engines the interface allows. Rego is the reference language in specification v0.1.0, and a Cedar binding is planned for specification v0.2.0 (§12.1, [D-006](../../decisions/index.md#d-006-use-rego-as-the-reference-policy-language)). In release 0.1.5, every reference Guardian runs the deterministic layer only, and none ships an agent layer.
+    The diagram's Cedar/Rego label names the engines the interface allows. Rego is the reference language in specification v0.1.0, and a Cedar binding is planned for specification v0.2.0 (§12.1, [D-006](../../decisions/index.md#d-006-use-rego-as-the-reference-policy-language)). In release 0.1.6, every reference Guardian runs the deterministic layer only, and none ships an agent layer.
 
 ### 2.1 End-to-end flow
 
@@ -243,8 +243,8 @@ Every decision failure and every refusal MUST be recorded as an audit event, und
 
 Under `deny` the record shows why the step was blocked, and under `proceed` it makes the bypass visible rather than silent. When the Observed Agent blocks a step that got no decision, it SHOULD tell the user and the agent that ACS blocked it and why, in text it composes from the class and cause rather than copying from the response. A deployment that opts into `proceed` trades enforcement for availability: an adversary who can disrupt the channel converts control into audit.
 
-!!! note "In release 0.1.5"
-    The reference implementations in release 0.1.5 predate parts of this section. Among the differences:
+!!! note "In release 0.1.6"
+    The reference implementations in release 0.1.6 predate parts of this section. Among the differences:
 
     - The adapters deny a step that gets no usable decision unless the adapter's own configuration opts into `proceed`: `ACS_DEFAULT_DENY=0` in the hook environment for Claude Code and Cursor, or `default_deny: false` in NAT's `workflow.yml`. A ServerHello that declares `deny` overrides that opt-in, so the Guardian can only tighten the posture.
     - The adapters treat four of the refusals above as decision failures, so these follow the posture: an HTTP status with no JSON-RPC body other than `2xx`, `400`, `408`, `413` and `5xx`, such as `302`, `401`, `403` or `429`; a signed error outside the six codes in `acs.core.GUARDIAN_REFUSAL_CODES`, such as `-32007`; a body that is not a JSON-RPC 2.0 answer; and a signed `allow` that fails `response-envelope.json`. Under the default `deny` these block too.
@@ -252,11 +252,11 @@ Under `deny` the record shows why the step was blocked, and under `proceed` it m
     - The Go host adapter behind the Codex and OpenCode example hooks takes the posture the ServerHello declares and has no setting of its own, so it follows a Guardian's `proceed` and also proceeds when the ServerHello leaves the field out. It treats any HTTP status other than `200` as a decision failure.
     - The gateway in enforce mode always denies, and no ServerHello can loosen it.
     - The example Guardian declares `on_decision_failure: deny` by default, and so does the Go Guardian's shipped `guardian.yaml`. The Go library declares `proceed` when its configuration leaves the field empty.
-    - The TypeScript Guardian (AGT) declares `proceed`.
+    - The TypeScript Guardian (AGT) declares `proceed`. Its shims block the step on an answer whose signature fails, and on an HTTP 4xx other than 408, a 429 included, whatever the posture.
 
     They differ from this section in other places too. [PR #616](https://github.com/GenAI-Security-Project/agent-control-standard/pull/616) brings the adapters in line, and [issue #722](https://github.com/GenAI-Security-Project/agent-control-standard/issues/722) tracks the Go and TypeScript hosts.
 
-    [What runs in release 0.1.5](./README.md#what-runs-in-release-015) links each implementation's README.
+    [What runs in release 0.1.6](./README.md#what-runs-in-release-016) links each implementation's README.
 
 ### 6.5 MODIFY-incapable clients (normative)
 
@@ -434,8 +434,8 @@ The registry is crypto-agile: the `{ algorithm, value, key_id }` envelope suppor
 | `ML-DSA-65+ECDSA-P256` | Hybrid | OPTIONAL. Transitional composite for PQC forward-resistance with classical co-signature. |
 | `ML-DSA-65+RSA-PSS-SHA256` | Hybrid | OPTIONAL. Transitional composite. |
 
-!!! note "In release 0.1.5: experimental ML-DSA-65 decision signing"
-    Release 0.1.5 ships ML-DSA-65 decision signing as an experiment, off by default. HMAC-SHA256 stays the default. With `ACS_RESPONSE_SIGNING=ML-DSA-65`, the example Guardian signs each decision, publishes its public key document at `GET /keys`, and binds each signed answer to the request it answers by hash. The adapters and the gateway verify those answers, and [acs-verify](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/docs/acs-verify.md) checks a recorded transcript offline.
+!!! note "In release 0.1.6: experimental ML-DSA-65 decision signing"
+    Release 0.1.6 ships ML-DSA-65 decision signing as an experiment, off by default. HMAC-SHA256 stays the default. With `ACS_RESPONSE_SIGNING=ML-DSA-65`, the example Guardian signs each decision, publishes its public key document at `GET /keys`, and binds each signed answer to the request it answers by hash. The adapters and the gateway verify those answers, and [acs-verify](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/docs/acs-verify.md) checks a recorded transcript offline.
 
     The key document, the request hash field and the handshake fields are lab conventions, not part of this specification, and the release makes no ACS-Crypto claim. [Signing in the adapters](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/docs/signing.md) explains the setup and its limits, and the [signature benchmark](../../topics/signature-benchmark.md) measures the cost.
 
@@ -471,7 +471,7 @@ Spec defines the **interface** to the deterministic-layer engine, not the engine
 | OPA / Rego | v0.1 starting reference |
 | Cedar | v0.2 fast-follow |
 
-!!! note "In release 0.1.5"
+!!! note "In release 0.1.6"
     The TypeScript and Go Guardians evaluate AGT Rego policies through the AGT runtime. The example Guardian has an opt-in OPA backend, `ACS_POLICY_BACKEND=opa`, that denies on every OPA failure. The backend's binding is a lab convention, not part of this specification.
 
 Custom engines plug in by respecting the interface. ACS layers conventions on top: modification format, reasoning format, no external HTTP calls in canonical policies, bundle layout, baseline policy bundle.

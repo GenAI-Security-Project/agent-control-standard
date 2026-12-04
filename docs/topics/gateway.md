@@ -2,7 +2,7 @@
 
 Some agents you cannot change: a vendor's product, a team's service, a demo you only run. If the agent speaks the OpenAI Responses API, you can still govern it. Point its `OPENAI_BASE_URL` at the ACS gateway, run the gateway in shadow or enforce mode, and change nothing else in the agent. Every tool call the model proposes then reaches a Guardian before the agent sees it. The address alone is not enough: the gateway's mode defaults to off, and off governs nothing.
 
-The gateway ships in release 0.1.5 as `acs-gateway`, a reference implementation built for the project's December 9, 2026 guided lab. Its [README](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/gateway/README.md) owns every setting, mode and record format. This page explains what the gateway does and where it stops.
+The gateway ships in release 0.1.6 as `acs-gateway`, a reference implementation built for the project's December 9, 2026 guided lab. Its [README](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/gateway/README.md) owns every setting, mode and record format. This page explains what the gateway does and where it stops.
 
 ## Know what the gateway can see
 
@@ -74,7 +74,7 @@ That transcript is what `acs-verify` checks offline. [Sign and verify decisions]
 
 ## Run it
 
-The gateway needs a Guardian that holds the same HMAC secret and the same `key_id`, the label that names which secret signed a message. The README's [Run it](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/gateway/README.md#run-it) section starts the example Guardian and the gateway in enforce mode with a handful of environment variables. Then point your client at the gateway's address.
+The gateway needs a Guardian that holds the same HMAC secret and the same `key_id`, the label that names which secret signed a message. The README's [Run it](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/gateway/README.md#run-it) section starts the example Guardian and the gateway in enforce mode with a handful of environment variables. Then point your client at the gateway's address. When the gateway holds the model key in `ACS_UPSTREAM_KEY_FILE`, it also needs a client token file in `ACS_GATEWAY_CLIENT_TOKEN_FILE`, and each client sends that token as `Authorization: Bearer <token>` in place of a model key.
 
 ## Read Next
 
