@@ -98,6 +98,20 @@ acs-cursor-wire \
 
 What it wires by default: the six unconditional hooks of the ACS-Core minimum set, plus `subagentStart`, which ACS-Core requires of a subagent-capable client such as Cursor, `postToolUseFailure`, which carries a failed tool's error text, and `stop`, which closes the turn.
 
+`beforeReadFile` and `beforeTabFileRead` are opt-in. The default wiring does not include them. To wire them along with the defaults, each fail-closed like the other gates:
+
+```bash
+acs-cursor-wire \
+  --guardian-url=http://127.0.0.1:8787/acs \
+  --secret-file=~/.acs/hmac.key \
+  --key-id=2026-11 \
+  --audit-file=~/.acs/audit.log \
+  --hooks=sessionStart,beforeSubmitPrompt,preToolUse,postToolUse,postToolUseFailure,afterAgentResponse,stop,sessionEnd,subagentStart,beforeReadFile,beforeTabFileRead \
+  --write
+```
+
+Both hooks send the file's content to the Guardian before Cursor hands the file to the agent or to Tab. Content above 512 KiB goes as its length and SHA-256 hash instead, so a Guardian that must inspect content decides those reads on the path alone, or denies them.
+
 | Cursor event | ACS step method | Posture |
 |---|---|---|
 | `sessionStart` | sessionStart | the posture; a Guardian `deny` refuses the session |
@@ -325,7 +339,7 @@ Honest, item-by-item against the ACS-Core baseline in `docs/spec/conformance.md`
 | Profiles (`profiles_supported` / `profiles_accepted`) | ✓ always claims `acs-core`: a hook with no usable secret and label refuses its session before the handshake. A ServerHello accepting a profile the adapter did not claim is not a valid answer, a claimed profile the Guardian leaves out is audited as `profile_not_accepted`, and a hook's `ACS_REQUIRE_PROFILES` turns a left-out profile into a refusal of that hook's steps. |
 | JSON-RPC envelope shape (`request-envelope.json`) | ✓ validates against canonical schema for every mapped hook (emission suite), with format checking |
 | Hook taxonomy (Core minimum set) | ✓ the six unconditional hooks are covered, and so is `subagentStart`, which ACS-Core requires of a subagent-capable client. Cursor exposes the spawn boundary, and the default wiring gates it fail-closed. Nineteen Cursor events are mapped in total; `subagentStop` is intentionally omitted — see the honesty table below. |
-| Dispositions | ALLOW / DENY supported on **permission (pre-execution) events** (`preToolUse`, `beforeShellExecution`, `beforeMCPExecution`, `beforeReadFile`, `beforeTabFileRead`, `beforeSubmitPrompt`, `subagentStart`). ASK holds on `beforeShellExecution` and `beforeMCPExecution`; on `preToolUse`, `beforeReadFile` and `beforeTabFileRead`, ASK and DEFER deny, audited as `unenforceable_decision`. DEFER is substituted to ASK where ASK holds (Cursor has no defer). MODIFY supported on `preToolUse` via `updated_input`. A `deny` on `sessionStart` refuses the session, so every later step of it is denied. **Lifecycle / post-execution hooks (`afterAgentResponse → steps/agentResponse`, `sessionEnd`, `afterShellExecution`, etc.) are observation-only** — Cursor fires them after the message / side effect has occurred; a Guardian `deny` cannot undo it. See `mapping.md`. |
+| Dispositions | ALLOW / DENY supported on **permission (pre-execution) events** (`preToolUse`, `beforeShellExecution`, `beforeMCPExecution`, `beforeReadFile`, `beforeTabFileRead`, `beforeSubmitPrompt`, `subagentStart`); the two read gates and the Shell and MCP gates apply only when wired, since the default wiring leaves them out. ASK holds on `beforeShellExecution` and `beforeMCPExecution`; on `preToolUse`, `beforeReadFile` and `beforeTabFileRead`, ASK and DEFER deny, audited as `unenforceable_decision`. DEFER is substituted to ASK where ASK holds (Cursor has no defer). MODIFY supported on `preToolUse` via `updated_input`. A `deny` on `sessionStart` refuses the session, so every later step of it is denied. **Lifecycle / post-execution hooks (`afterAgentResponse → steps/agentResponse`, `sessionEnd`, `afterShellExecution`, etc.) are observation-only** — Cursor fires them after the message / side effect has occurred; a Guardian `deny` cannot undo it. See `mapping.md`. |
 | Unknown-disposition fail posture | ✓ |
 | SessionContext + published `chain_hash` | ✓ session_id coerced to UUID; Guardian computes rolling SHA-256 chain |
 | Replay protection | ✓ Guardian enforcement (REPLAY_DETECTED -32005, TIMESTAMP_OUT_OF_WINDOW -32006) |
