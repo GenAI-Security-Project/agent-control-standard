@@ -43,7 +43,7 @@ Agents reach a Guardian in one of two ways. An **adapter** is a small program th
 
 Three Guardians ship in 0.1.6, and all three verify requests and sign answers with HMAC-SHA256, the ACS-Core baseline. The adapters and the gateway are documented and tested with two of them, the Python example Guardian and the Go Guardian. The TypeScript AGT Guardian works with its own Claude Code and OpenCode shims, which share its secret. No guide or test pairs it with the adapters, and no Cursor shim ships for it.
 
-The table's posture column needs two terms. When an agent connects, it opens with a **handshake**: its ClientHello says what it supports, and the Guardian's **ServerHello** answers with what the session will use. The ServerHello declares a **failure posture**, which says what the agent does when no usable decision arrives: `deny` blocks the step, and `proceed` lets it run. [Know what happens when the Guardian fails](#know-what-happens-when-the-guardian-fails) covers it in full.
+The table's posture column needs two terms. When an agent connects, it opens with a **handshake**: its ClientHello says what it supports, and the Guardian's **ServerHello** answers with what the session will use. The **failure posture** says what the agent does when no usable decision arrives: `deny` blocks the step, and `proceed` lets it run. The agent's own configuration sets it, `deny` by default. A ServerHello that declares `deny` makes it stricter, and one that declares `proceed` leaves it as it is. That is the §6.4 rule. The AGT shims and the Go Codex and OpenCode example hooks don't follow it yet: they take a declared `proceed`. [Know what happens when the Guardian fails](#know-what-happens-when-the-guardian-fails) covers it in full.
 
 | Guardian | Where it lives | Policy | Signing | Failure posture it declares | Start here |
 |---|---|---|---|---|---|
@@ -86,19 +86,19 @@ The TypeScript and Go Guardians run **AGT's Rego** policies, pinned to one upstr
 
 ## Know what happens when the Guardian fails
 
-A Guardian can crash, hang, or answer with something the agent can't verify. Every component in 0.1.6 except the TypeScript AGT Guardian fails closed by default: a step with no usable decision is blocked.
+A Guardian can crash, hang, or answer with something the agent can't verify. Every component in 0.1.6 fails closed by default, except the TypeScript AGT Guardian and its shims: a step with no usable decision is blocked. The Go example hooks follow whatever the ServerHello declares.
 
-The specification text still makes `proceed` the default ([§6.4](../spec/instrument/specification.md#64-honoring-decisions-normative), [§4.1](../spec/instrument/specification.md#41-handshake-failure-normative)). The project leads have since decided on deny ([D-036](../decisions/index.md#d-036-default-the-failure-posture-to-deny)), and only the agent's own configuration may opt back into `proceed` ([D-045](../decisions/index.md#d-045-only-the-observed-agents-own-configuration-can-opt-into-proceed)). The specification text does not reflect either decision yet. The shipped code follows the decisions, except where the table says otherwise.
+The specification makes deny the default ([§6.4](../spec/instrument/specification.md#64-honoring-decisions-normative), [§4.1](../spec/instrument/specification.md#41-handshake-failure-normative)), and only the agent's own configuration may opt into `proceed`. The shipped code predates parts of it, and the note "In release 0.1.6" in §6.4 names the main differences.
 
 | Component | When no usable decision arrives |
 |---|---|
-| Claude Code, Codex, Cursor and NAT adapters | The step is denied, and a session whose handshake fails is refused. Only the adapter's own configuration (the hook environment, or `default_deny` in NAT's `workflow.yml`) can opt into `proceed`, and a Guardian that declares `deny` overrides that opt-in |
+| Claude Code, Codex, Cursor and NAT adapters | The step is denied, and a session whose handshake fails is refused. Only the adapter's own configuration can opt into `proceed`: the hook environment or `default_deny` in NAT's `workflow.yml` for a step, and `ACS_STARTUP_POSTURE=proceed` for a handshake that gets no answer. A Guardian that declares `deny` overrides the step opt-in |
 | Gateway | The call is removed or the result replaced, always. No ServerHello can loosen it |
 | Python example Guardian | Declares `deny` in its ServerHello. `ACS_ON_DECISION_FAILURE=proceed` makes it declare `proceed` |
-| Go Guardian | Declares `deny` in the reference `guardian.yaml` |
+| Go Guardian | Declares `deny` in the reference `guardian.yaml`. Its Codex and OpenCode example hooks take the posture the ServerHello declares and have no setting of their own, so they follow a Guardian's `proceed` and also proceed when the ServerHello leaves the field out |
 | TypeScript AGT Guardian | Declares `proceed` unless `ACS_ON_DECISION_FAILURE=deny`, and its shims follow that declaration. The shims write every fail-open proceed to their audit log. An answer whose signature is invalid, or can't be checked, blocks the step whatever the posture |
 
-A refusal is different from silence. A bad signature or a mismatched id blocks the step whatever the posture says ([D-040](../decisions/index.md#d-040-split-decision-failures-from-refusals)). The project also decided that an HTTP 429 from the Guardian counts as a refusal ([D-046](../decisions/index.md#d-046-treat-http-429-as-a-refusal)). The gateway follows that decision and removes the call. The AGT shims follow it too: an HTTP 4xx other than 408, a 429 included, blocks the step whatever the posture. The Claude Code, Codex, Cursor and NAT adapters do not yet: a 429 with no JSON-RPC body is a decision failure to them, so it follows the posture, which is `deny` unless the adapter's own configuration (the hook environment, or `default_deny` in NAT's `workflow.yml`) opts into `proceed`.
+A refusal is different from silence: [§6.4](../spec/instrument/specification.md#64-honoring-decisions-normative) blocks it whatever the posture says ([D-040](../decisions/index.md#d-040-split-decision-failures-from-refusals), [D-046](../decisions/index.md#d-046-treat-http-429-as-a-refusal), [D-059](../decisions/index.md#d-059-settle-every-http-status-the-guardian-can-return)). The reference code predates parts of that rule. The gateway removes the call for a 429 with no JSON-RPC body, and the AGT shims block it. The Claude Code, Codex, Cursor and NAT adapters let some refusals, that 429 among them, follow the posture, and the AGT shims do too for a refused handshake on a host with no key.
 
 ## Check what the test suites prove
 

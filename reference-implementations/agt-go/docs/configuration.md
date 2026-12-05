@@ -128,8 +128,9 @@ endpoint therefore embed the library with a shared `SessionContextStore`.
 | `protocol.answer_margin` | Part of `decision_timeout` the Guardian keeps after the decision: half to record it, half to sign and send the answer, network time included. Reading a request and its policy decision end at `decision_timeout` minus `answer_margin` after the request arrives; a step still undecided then is answered DENY `evaluation_failed`, while the agent still waits. A session negotiated under another `decision_timeout` keeps the same proportion; its lock and load run under this Guardian's own deadline, since its terms are known only once it is loaded, and the rest of its step under its own timeout. Each Guardian that shares a store sets `server.write_timeout` above the longest `decision_timeout` among them. | Positive and shorter than `decision_timeout`; `policy.opa_timeout` is shorter than the difference. `guardian.yaml` ships 500ms. |
 | `protocol.skew_window` | Accepted timestamp distance in either direction. | Positive duration. |
 
-`on_decision_failure` tells the Observed Agent what to do when it cannot obtain
-or verify a decision. The Guardian cannot enforce the agent's behavior after
+`on_decision_failure: deny` tells the Observed Agent to fail closed when it
+cannot obtain a decision, whatever its own setting, and `proceed` leaves the
+agent's own setting in force (specification §6.4). The Guardian cannot enforce the agent's behavior after
 communication fails. The `guardian.Config` zero value advertises `proceed`;
 `guardian.yaml` explicitly advertises `deny`.
 
