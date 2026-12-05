@@ -120,6 +120,50 @@ Fields not in the public skill docs but present in real payloads: `cursor_versio
 
 ---
 
+## beforeReadFile
+
+```json
+{
+  "conversation_id": "00000000-0000-0000-0000-000000000001",
+  "generation_id": "00000000-0000-0000-0000-000000000002",
+  "model": "default",
+  "file_path": "/path/to/workspace/hello.txt",
+  "content": "Hello\n",
+  "attachments": [],
+  "tool_use_id": "tool_00000000-0000-0000-0000-000000000003",
+  "session_id": "00000000-0000-0000-0000-000000000001",
+  "hook_event_name": "beforeReadFile",
+  "cursor_version": "3.7.x",
+  "workspace_roots": ["/path/to/workspace"],
+  "user_email": "<user@example.com>",
+  "transcript_path": "/Users/<user>/.cursor/projects/<workspace-slug>/agent-transcripts/<session-id>/<session-id>.jsonl"
+}
+```
+
+Built from Cursor's hooks docs (common fields plus the hook's own), not a capture. `tool_use_id` is not in the public docs, but live Cursor sends it with the same value as the `preToolUse` for the same `Read` call, so the adapter gives `beforeReadFile` its own `request_id`.
+
+---
+
+## beforeTabFileRead
+
+```json
+{
+  "conversation_id": "00000000-0000-0000-0000-000000000001",
+  "generation_id": "00000000-0000-0000-0000-000000000002",
+  "model": "default",
+  "file_path": "/path/to/workspace/app.py",
+  "content": "def main():\n    pass\n",
+  "hook_event_name": "beforeTabFileRead",
+  "cursor_version": "3.7.x",
+  "workspace_roots": ["/path/to/workspace"],
+  "user_email": "<user@example.com>"
+}
+```
+
+Built from Cursor's hooks docs (common fields plus the hook's own), not a capture. Tab sends no `attachments`.
+
+---
+
 ## Adapter response shapes
 
 Per-event output keys differ. See the [mapping table](mapping.md#disposition-mapping) for the full matrix.

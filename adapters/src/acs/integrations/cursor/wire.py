@@ -196,12 +196,12 @@ def merge_wire(existing: dict, hook_names: list[str],
     return out
 
 
-def merge_unwire(existing: dict, hook_names: list[str]) -> dict:
-    """A copy of hooks.json without ACS's entries; an event or hooks dict left empty is removed."""
+def merge_unwire(existing: dict, hook_names: list[str] | None = None) -> dict:
+    """A copy of hooks.json without ACS's entries, on every event or only hook_names; an event or hooks dict left empty is removed."""
     out = json.loads(json.dumps(existing))
     hooks = out.get("hooks", {})
     for name in list(hooks.keys()):
-        if name not in hook_names:
+        if hook_names is not None and name not in hook_names:
             continue
         entries = hooks.get(name) or []
         kept = [e for e in entries
@@ -331,7 +331,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--host-allowlist", default=None,
                     help="Comma-separated hostnames the adapter will accept as Guardian URLs.")
     p.add_argument("--unwire", action="store_true",
-                    help="Remove any ACS-wired hooks (preserves non-ACS entries).")
+                    help="Remove the ACS-wired entry from every event, or only from --hooks "
+                         "(preserves non-ACS entries).")
     p.add_argument("--cursor-third-party-imports-off", action="store_true",
                     help="Cursor's 'Include Third-Party Plugins, Skills, and Other Configs' setting is off, "
                          "so Cursor runs no Claude Code hooks; skip the copies only that import combines.")
@@ -370,16 +371,7 @@ def main(argv: list[str] | None = None) -> int:
 
     existing = load_settings(settings_path)
     if args.unwire:
-        new = merge_unwire(
-            existing,
-            hook_names if args.hooks else DEFAULT_HOOKS + [
-                "stop", "beforeShellExecution", "afterShellExecution",
-                "beforeMCPExecution", "afterMCPExecution",
-                "beforeReadFile", "beforeTabFileRead",
-                "afterFileEdit", "afterTabFileEdit",
-                "subagentStart", "preCompact",
-                "postToolUseFailure", "afterAgentThought",
-            ])
+        new = merge_unwire(existing, hook_names or None)
     else:
         # Gate hooks fail closed by default; --default-deny closes every hook and --all-fail-open opens every hook.
         entries_by_hook: dict[str, dict] = {}

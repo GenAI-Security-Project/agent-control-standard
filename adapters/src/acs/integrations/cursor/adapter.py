@@ -234,10 +234,21 @@ def _payload_before_mcp(event: dict[str, Any]) -> dict[str, Any]:
     return {"tool": tool, "arguments": _wrap_arguments(args)}
 
 
+# Inline content stays well under the 1 MiB request cap; larger content goes as its length and SHA-256.
+_MAX_INLINE_CONTENT_BYTES = 512 * 1024
+
+
 def _payload_before_read(event: dict[str, Any], *, tool_name: str = "Read") -> dict[str, Any]:
     args: dict[str, Any] = {"file_path": event.get("file_path", "")}
-    if event.get("content") is not None:
-        args["content"] = event["content"]
+    content = event.get("content")
+    if content is not None:
+        encoded = json.dumps(content).encode("utf-8")
+        if len(encoded) <= _MAX_INLINE_CONTENT_BYTES:
+            args["content"] = content
+        else:
+            raw = content.encode("utf-8", "surrogatepass") if isinstance(content, str) else encoded
+            args["content_length"] = len(raw)
+            args["content_sha256"] = hashlib.sha256(raw).hexdigest()
     if isinstance(event.get("attachments"), list):
         args["attachments"] = event["attachments"]
     return {"tool": {"name": tool_name}, "arguments": _wrap_arguments(args)}
