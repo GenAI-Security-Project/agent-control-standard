@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import sys
@@ -24,6 +25,9 @@ class CursorAdapter(unittest.TestCase):
     def setUpClass(cls) -> None:
         env = {k: v for k, v in os.environ.items() if k != "ACS_HMAC_SECRET_FILE"}
         env.update(signing_env())
+        # Replay state lives in a temporary directory, so a fixed request_id passes on every local run.
+        cls.statedir = tempfile.mkdtemp(prefix="acs-guardian-state-")
+        env["ACS_GUARDIAN_STATE_DIR"] = cls.statedir
         cls.guardian_proc, cls.port = launch_guardian(env=env)
 
     @classmethod
@@ -33,6 +37,7 @@ class CursorAdapter(unittest.TestCase):
             cls.guardian_proc.wait(timeout=2.0)
         except subprocess.TimeoutExpired:
             cls.guardian_proc.kill()
+        shutil.rmtree(cls.statedir, ignore_errors=True)
 
     def setUp(self) -> None:
         # Per-test handshake records, so no run reads a session decision another test stored.
@@ -432,6 +437,21 @@ class FileReadGatesAreGoverned(unittest.TestCase):
                     else:
                         self.assertEqual(set(out), {"permission", "user_message"})
                     self.assertIn(f'"acs_audit_event": "{expected_audit}"', err)
+
+    def test_content_past_the_inline_cap_reaches_the_guardian_as_length_and_hash(self) -> None:
+        import hashlib
+        for name, content in (("ascii", "a" * (2 * 1024 * 1024)), ("cjk", "文" * (300 * 1024))):
+            for event_name in ("beforeReadFile", "beforeTabFileRead"):
+                with self.subTest(event_name, content=name):
+                    out, err, received = self._run_read(event_name, {"decision": "allow", "reasoning": "safe"},
+                                                        {"content": content})
+                    self.assertEqual(out, {"permission": "allow"}, err)
+                    [step] = [r for r in received if r["method"] == "steps/toolCallRequest"]
+                    args = step["params"]["payload"]["arguments"]
+                    raw = content.encode("utf-8")
+                    self.assertNotIn("content", args)
+                    self.assertEqual(args["content_length"]["value"], len(raw))
+                    self.assertEqual(args["content_sha256"]["value"], hashlib.sha256(raw).hexdigest())
 
 
 if __name__ == "__main__":
