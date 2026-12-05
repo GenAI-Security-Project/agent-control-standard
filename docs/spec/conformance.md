@@ -63,10 +63,10 @@ Required for deployments that need cross-vendor observability or SIEM integratio
 
 ## ACS-Inspect
 
-Adds AgBOM snapshot emission per [Inspect](./inspect/README.md). A deployment claiming ACS-Inspect MUST:
+Adds AgBOM snapshot emission per [Inspect](./inspect/README.md). In ACS 0.2, a deployment claiming ACS-Inspect MUST:
 
 1. Emit `agbom/snapshot` once per session before content-bearing hooks fire.
-2. Have the Guardian serialize the canonical AgBOM into at least one of {CycloneDX 1.6, SPDX 3.0, SWID} on request.
+2. Have the Guardian serialize the canonical AgBOM into at least one of the [pinned CycloneDX 2.0-dev](inspect/extend_cyclonedx.md), SPDX 3.0, or SWID on request.
 
 Required when Guardian policy depends on component inventory.
 
