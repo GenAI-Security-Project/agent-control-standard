@@ -317,6 +317,7 @@ export async function discover(roots) {
   const byPath = new Map(inventories.map((inventory) => [inventory.acsFile, inventory]));
   const standalone = exports.filter(({path}) => !handledExports.has(path))
     .flatMap((entry) => standaloneInventories(entry, notices));
+  const standalonePaths = new Set(standalone.map(({cdxFile}) => cdxFile));
   for (const {path, value} of byKind('unsupported')) notices.push(path + ' · Unsupported standalone CycloneDX ' + value.specVersion + ' document.');
   for (const {path, value} of byKind('cdx')) {
     if (!value.inventories.length && !handledExports.has(path)) notices.push(path + ' · CycloneDX document contains no inventories.');
@@ -354,6 +355,7 @@ export async function discover(roots) {
         const id = relativeFile(index, capture?.file);
         const inventory = byPath.get(id);
         if (!inventory) {
+          if (standalonePaths.has(id)) continue;
           const limit = id && skippedByLimit(id);
           const detail = limit ? ' It was skipped because of ' + limit + '.' :
             id && !files.has(id) && countLimitReached ? ' The file count limit may have prevented discovery.' : '';

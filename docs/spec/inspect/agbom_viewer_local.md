@@ -21,7 +21,9 @@ The Viewer also skips each file larger than 1 MiB and reports it separately in *
 
 ## Select an agent and capture
 
-**Agent** lists ACS captures with a nonblank `agent.agent_id` and supported standalone CycloneDX inventories with an identifiable subject. For an ACS capture, the Viewer uses `agent.name` when supplied and falls back to the ID. For a standalone CycloneDX inventory, it uses the subject name and falls back to the subject's `refId`. The subject's `refId` must be nonblank and unique among the inventory subjects in that file. A component inside an inventory can share another inventory's subject `refId`.
+**Agent** lists ACS captures with a nonblank `agent.agent_id` and supported standalone CycloneDX inventories with an identifiable subject. For an ACS capture, the Viewer uses `agent.name` when supplied and falls back to the ID. For a standalone CycloneDX inventory, it uses the subject name and falls back to the subject's `refId`.
+
+Each standalone CycloneDX inventory needs a nonblank `subject.refId`. The Viewer checks for duplicates among the inventory subjects in the same CycloneDX file and reports each inventory with an ambiguous subject ID. Component IDs and subjects in other files can reuse the ID.
 
 ACS captures group by agent ID. Standalone inventories are identified by their source file and position in that file. When agent names collide, the Viewer adds file or ID information to distinguish the choices. **Local data notices** lists the filename and reason for excluded AgBOMs.
 
@@ -29,7 +31,7 @@ Choose **Agent**, then **ACS Capture**. Use **Compare snapshots** above the mapp
 
 The Viewer uses `generated_at` for capture order and falls back to file modification time. Open **Files and capture metadata** to see those times. The comparison defaults to the selected capture and its previous eligible capture. For the earliest capture, the Viewer uses the next eligible capture. A single eligible capture appears in both selectors.
 
-Capture names come from `capture-index.json` when a label is supplied, or from the filename. The Viewer includes enough of the relative path to distinguish duplicate filenames.
+ACS capture names come from `capture-index.json` when a label is supplied, or from the filename. The Viewer includes enough of the relative path to distinguish duplicate filenames.
 
 Use the **Snapshot matrix** for a side-by-side comparison, or choose **Change brief** to group changes by component. **Swap snapshots** reverses the direction. Expand **Technical details** for exact change values and **Files and capture metadata** for source paths.
 
@@ -70,15 +72,19 @@ The Viewer orders ACS snapshots by the `generated_at` timestamp recorded in the 
 | Capture and export together | Place `startup.acs.json` beside `startup.cdx.json`. ACS captures can also use `startup.agbom.json` or `startup.json`. Use separate folders for captures with the same filenames. |
 | Capture and export in separate folders | With no same-folder match, the Viewer looks for a unique compatible CycloneDX 2.0 or 2.0-dev export. It checks for a shared AgBOM hash, then a matching agent ID and capture time, then a matching filename stem and agent ID. Competing matches appear in **Local data notices**. |
 | Standalone CycloneDX inventories | Each eligible inventory has its own **Agent** choice. The inventory appears under **Capture phase not recorded**. |
-| Capture labels and model files | An optional `capture-index.json` supplies labels and phases for **ACS Capture**, **Baseline**, and **Comparison**. An optional `model-associations.json` records a capture’s model and its AIBOM. Paths in these files resolve relative to the folder that contains them and must stay inside it. The Viewer ignores a path that starts with `/`, contains `\` or `:`, or has an empty, `.` or `..` segment. |
+| Capture labels and model files | An optional `capture-index.json` supplies labels and phases for ACS captures. An optional `model-associations.json` records a capture’s model and its AIBOM. Paths in these files resolve relative to the folder that contains them and must stay inside it. The Viewer ignores paths that start with `/`, contain a backslash or `:`, or have an empty, `.` or `..` segment. |
 
-Open a model AIBOM through its linked AgBOM. Select the agent and capture, set **Focus area** to **Model**, then choose **Open AIBOM JSON** in **Referenced model AIBOM**. Keep the linked file under `inventory/`. A relative link resolves against the folder of the CycloneDX export that holds it, and the Viewer ignores one that starts with `/`, contains `\` or `:`, or climbs above the inventory root.
+Open a model AIBOM through its linked AgBOM. Select the agent and capture, set **Focus area** to **Model**, then choose **Open AIBOM JSON** in **Referenced model AIBOM**.
+
+A relative AIBOM link starts in the directory of the CycloneDX AgBOM that records it. For example, `../models/x.aibom.json` in `inventory/captures/startup.cdx.json` resolves to `inventory/models/x.aibom.json`. Each `..` moves up one directory within the same inventory root. The Viewer ignores paths that climb above that root, start with `/`, or contain a backslash or `:`.
 
 **Local data notices** lists the path of each recognized AIBOM that has no link from a local AgBOM.
 
 The Viewer detects model AIBOMs that include library or framework components from their contents. For model AIBOMs that also include data components, use an `.aibom.json` suffix.
 
-A component's BOM-Link counts for an AIBOM when it names that AIBOM's document UUID and BOM revision, or when one of the AIBOM's model entries records that same whole BOM-Link. Its component fragment then selects the model entry with that reference. A plain component reference also matches a model entry that records a whole BOM-Link with that fragment. When model entries share a reference and disagree, **Mismatch** shows the conflicting values and their sources.
+A component's BOM-Link counts for an AIBOM when it names that AIBOM's document UUID and BOM revision, or when one of the AIBOM's model entries records that same whole BOM-Link. Its component fragment then selects the model entry with that reference. If one link names an entry and another points to a missing entry in the same AIBOM, the Viewer reports the broken link alongside the valid link's verdict.
+
+A plain component selector looks for an exact model reference first and falls back to the fragment of a recorded whole BOM-Link only when it finds no exact match. When model entries share a reference and disagree, **Mismatch** shows the conflicting values and their sources.
 
 A BOM-Link resolves byte-identical copies across folders as one AIBOM document. If files claim the same document UUID and BOM revision with different bytes, **Conflicting AIBOM copies** lists the paths. **BOM revision** comes from the AIBOM document’s top-level `version`. **Recorded model revision** comes from the model component.
 
