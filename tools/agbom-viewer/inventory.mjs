@@ -253,7 +253,7 @@ export async function discover(roots) {
     if (candidates.length > 1 || acsFiles.filter((file) => pairName(file.path) === key).length > 1) {
       inventory.exportIssue = 'Ambiguous CycloneDX pair';
     } else if (cdx.kind !== 'cdx') {
-      inventory.exportIssue = 'Expected a valid CycloneDX 2.0 draft export';
+      inventory.exportIssue = 'Expected a valid CycloneDX 2.0-dev export';
     } else if (!cdx.value.inventories.length) {
       inventory.exportIssue = 'CycloneDX export contains no inventories to pair with the ACS snapshot';
       handledExports.add(cdx.path);

@@ -45,33 +45,31 @@ Every component SHOULD carry `registration_provenance` (who declared it — fram
 
 ## Output format mappings
 
-The canonical document is the source of truth; serialized output is a deterministic derivation. The mapping rules live in [`inspect/format-mapping.json`](https://genai-security-project.github.io/agent-control-standard/schema/v0.1.0/inspect/format-mapping.json).
+The canonical document is the source of truth. The Guardian derives serialized output using [`inspect/format-mapping.json`](https://github.com/GenAI-Security-Project/agent-control-standard/blob/release/0.2/specification/v0.1.0/inspect/format-mapping.json).
 
 The diagram below shows the canonical AgBOM deriving into three serialization formats. The derivation runs one way, from the canonical graph outward.
 
 ```mermaid
 flowchart LR
-    AGBOM["Canonical AgBOM<br/>(component graph)"] --> CDX["CycloneDX 1.6"]
+    AGBOM["Canonical AgBOM<br/>(component graph)"] --> CDX["CycloneDX 2.0-dev"]
     AGBOM --> SPDX["SPDX 3.0"]
     AGBOM --> SWID["SWID"]
 ```
 
 | Standard | ACS extension | Status |
 |---|---|---|
-| [CycloneDX 1.6](https://cyclonedx.org/) | [Extending CycloneDX](./extend_cyclonedx.md) | Working draft |
+| CycloneDX 2.0-dev | [Extending CycloneDX](./extend_cyclonedx.md) | Pinned development revision |
 | [SPDX 3.0](https://spdx.dev/) | [Extending SPDX](./extend_spdx.md) | Working draft |
 | [SWID](https://csrc.nist.gov/Projects/Software-Identification-SWID) | [Extending SWID](./extend_swid.md) | Working draft |
 
-A Guardian MAY request a specific serialization in the handshake's AgBOM negotiation (`agbom_serializations_supported` in ServerHello); the canonical form is always the source of truth and the serializations are derivations.
-
-The v0.1.0 mappings target CycloneDX 1.6. The leads decided that the next AgBOM step maps AgBOM fields and terms to CycloneDX 2.0 and records the gaps ([D-044](../../decisions/index.md#d-044-manage-agbom-as-an-acs-sub-stream-and-map-it-to-cyclonedx-first)).
+The Guardian advertises the formats it can render in `ServerHello.agbom_serializations_supported`. The handshake token for CycloneDX 2.0-dev is `cyclonedx-2.0-dev`. [D-055](../../decisions/index.md#d-055-support-only-cyclonedx-20-in-acs-02)
 
 ## ACS-Inspect conformance bar
 
 A deployment claiming **ACS-Inspect** MUST:
 
 1. Emit `agbom/snapshot` once per session, before content-bearing hooks fire.
-2. Have the Guardian accept `agbom/snapshot`, write it into the SessionContext audit chain, and serialize the canonical AgBOM into at least one of {CycloneDX 1.6, SPDX 3.0, SWID} on request.
+2. Have the Guardian accept `agbom/snapshot`, write it into the SessionContext audit chain, and serialize the canonical AgBOM into at least one of CycloneDX 2.0-dev, SPDX 3.0, or SWID on request.
 
 A deployment claiming **ACS-Inspect-Dynamic** additionally MUST:
 

@@ -1,6 +1,6 @@
 # Extending SPDX
 
-SPDX 3.0 is one of the three normative AgBOM serializations in v0.1.0. The canonical AgBOM document is the source of truth, and the Guardian derives SPDX 3.0 JSON-LD from it on request. The mapping rules live in [`inspect/format-mapping.json`](https://genai-security-project.github.io/agent-control-standard/schema/v0.1.0/inspect/format-mapping.json), and this page restates them. Where the two differ, the mapping file wins.
+SPDX 3.0 is one of the normative AgBOM serializations in ACS 0.2. The canonical AgBOM document is the source of truth, and the Guardian derives SPDX 3.0 JSON-LD from it on request. The `inspect/format-mapping.json` schema governs the mapping. When ACS publishes the 0.2 schemas, it will be available at the [ACS 0.2 mapping schema URL](https://owaspacs.org/schema/v0.2.0/inspect/format-mapping.json).
 
 ## Component-type mapping
 

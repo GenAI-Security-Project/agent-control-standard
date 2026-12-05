@@ -37,7 +37,7 @@ See [Conformance Profiles](./spec/conformance.md) for what each profile requires
 
 ## Trustworthy agents are
 
-ACS publishes no SDK, so this page shows the wire messages themselves rather than library calls ([D-033](./decisions/index.md#d-033-remove-sdk-examples-from-the-documentation)). Every example below follows the v0.1.0 schemas and mapping files.
+ACS publishes no SDK, so this page shows the wire messages themselves rather than library calls ([D-033](./decisions/index.md#d-033-remove-sdk-examples-from-the-documentation)). The wire examples follow the v0.1.0 schemas. The CycloneDX rendering shows the ACS 0.2 mapping.
 
 To watch an agent governed today, run one of the reference implementations that release 0.1.6 ships. Adapters govern Claude Code, Codex, Cursor and NVIDIA NAT through each host's own hook or middleware configuration, with no agent code changes. In its enforce mode, a gateway governs any OpenAI Responses API client. [What runs in release 0.1.6](./spec/instrument/README.md#what-runs-in-release-016) lists each one, the hooks it covers and how it fails.
 
@@ -374,86 +374,82 @@ To watch an agent governed today, run one of the reference implementations that 
 
         The reference implementations in release 0.1.6 don't send `agbom/snapshot` yet. The canonical schema is [`agbom/document.json`](https://genai-security-project.github.io/agent-control-standard/schema/v0.1.0/agbom/document.json).
 
-    === "CycloneDX 1.6"
+    === "CycloneDX 2.0-dev (ACS 0.2)"
 
-        The Observed Agent always sends the canonical form. When a downstream consumer asks for CycloneDX, the Guardian derives it from the same document by the rules in [`inspect/format-mapping.json`](https://genai-security-project.github.io/agent-control-standard/schema/v0.1.0/inspect/format-mapping.json):
+        The Observed Agent sends the canonical form. For ACS 0.2, a Guardian that renders the pinned draft advertises `cyclonedx-2.0-dev` in its handshake. The resulting CycloneDX document uses `specVersion: "2.0-dev"`. [CycloneDX mapping](./spec/inspect/extend_cyclonedx.md)
 
         ```json
         {
-          "bomFormat": "CycloneDX",
-          "specVersion": "1.6",
-          "version": 1,
-          "metadata": {
-            "timestamp": "2026-10-13T09:14:59Z",
-            "tools": {
+          "specFormat": "CycloneDX",
+          "specVersion": "2.0-dev",
+          "inventories": [
+            {
+              "subject": {
+                "type": "application",
+                "refId": "research-assistant",
+                "name": "Research assistant",
+                "version": "1.0.0"
+              },
               "components": [
                 {
+                  "type": "machine-learning-model",
+                  "refId": "model-primary",
+                  "name": "example-model",
+                  "version": "2026-08-01",
+                  "properties": [
+                    {"name": "acs:provider", "value": "Example Model Co"},
+                    {"name": "acs:endpoint", "value": "https://models.example.com/v1"},
+                    {"name": "acs:model:context_window", "value": "128000"},
+                    {"name": "acs:provenance:provenance_id", "value": "prov-agbom-1"},
+                    {"name": "acs:provenance:origin", "value": "system"},
+                    {"name": "acs:provenance:source_id", "value": "agent-config.yaml"}
+                  ]
+                },
+                {
                   "type": "application",
-                  "name": "example-agent-framework",
-                  "version": "2.3.0"
-                }
-              ]
-            },
-            "component": {
-              "type": "application",
-              "bom-ref": "research-assistant",
-              "name": "Research assistant",
-              "version": "1.0.0"
-            }
-          },
-          "components": [
-            {
-              "type": "machine-learning-model",
-              "bom-ref": "model-primary",
-              "name": "example-model",
-              "version": "2026-08-01",
-              "supplier": {
-                "name": "Example Model Co"
-              },
-              "properties": [
-                {
-                  "name": "acs:provenance:origin",
-                  "value": "system"
+                  "refId": "tool-database-query",
+                  "name": "database_query",
+                  "version": "1.4.0",
+                  "properties": [
+                    {"name": "acs:kind", "value": "tool"},
+                    {"name": "acs:provider", "value": "Example Corp"},
+                    {"name": "acs:tool:capability", "value": "datastore.read"},
+                    {"name": "acs:provenance:provenance_id", "value": "prov-agbom-2"},
+                    {"name": "acs:provenance:origin", "value": "system"},
+                    {"name": "acs:provenance:source_id", "value": "agent-config.yaml"}
+                  ]
                 },
                 {
-                  "name": "acs:provenance:source_id",
-                  "value": "agent-config.yaml"
-                }
-              ]
-            },
-            {
-              "type": "application",
-              "bom-ref": "tool-database-query",
-              "name": "database_query",
-              "version": "1.4.0",
-              "supplier": {
-                "name": "Example Corp"
-              },
-              "properties": [
-                {
-                  "name": "acs:provenance:origin",
-                  "value": "system"
-                },
-                {
-                  "name": "acs:provenance:source_id",
-                  "value": "agent-config.yaml"
+                  "type": "data",
+                  "refId": "cap-reporting",
+                  "name": "customer-reporting",
+                  "description": "Summarize customer records for weekly reports.",
+                  "properties": [{"name": "acs:kind", "value": "agent_capability"}]
                 }
               ]
             }
           ],
-          "compositions": [
+          "properties": [
+            {"name": "acs:agbom_version", "value": "0.1.0"},
+            {"name": "acs:generated_at", "value": "2026-10-13T09:14:59Z"},
+            {"name": "acs:agbom_hash", "value": "6cdbeb20fb5a8d75d60f140022a93adb77ddb7373a73fd21d1afbfda468a96a4"}
+          ],
+          "blueprints": [
             {
-              "bom-ref": "cap-reporting",
-              "aggregate": "complete",
-              "assemblies": [
-                "tool-database-query"
+              "name": "Observed composition",
+              "modelTypes": ["operational"],
+              "relationships": [
+                {
+                  "ref": "cap-reporting",
+                  "custom": [{"type": "acs:uses-tool", "targets": ["tool-database-query"]}]
+                }
               ]
             }
           ]
         }
         ```
 
-        Each component keeps its canonical `id` as its `bom-ref`. The model becomes a `machine-learning-model` and the tool an `application`. The capability becomes a CycloneDX composition that aggregates the components it references, and provenance rides in `acs:provenance:*` properties. [AgBOM with CycloneDX](./spec/inspect/extend_cyclonedx.md) gives the full table, and the SPDX and SWID pages give the other two derivations.
+        Each component keeps its canonical `id` as its `refId`. The reporting capability is a `data` component, and its `acs:uses-tool` relationship points to the database tool. The `acs:provenance:*` properties carry registration lineage.
 
 ## Read Next
 
