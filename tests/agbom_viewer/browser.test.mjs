@@ -1183,7 +1183,7 @@ const modelDocument = (components, uuid = maintenanceUuid) => ({bomFormat: 'Cycl
   serialNumber: 'urn:uuid:' + uuid, version: 1, components});
 
 async function openMaintenanceAssociation(t, { links = [], aibom = modelDocument([modelEntry('x')]), selector = 'x',
-  acs = [edgeModel], otherInventories = [], extra = {} } = {}) {
+  acs = [edgeModel], otherInventories = [], extra = {}, includeAssociation = true } = {}) {
   const directory = await temporaryInventory(t);
   const cdx = edgeExport('ledger', edgeModel.version);
   cdx.inventories[0].components[0].externalReferences = links;
@@ -1191,9 +1191,10 @@ async function openMaintenanceAssociation(t, { links = [], aibom = modelDocument
   const inventory = acs ? 'ledger.acs.json' : 'ledger.cdx.json';
   if (acs) await saveFixture(directory, inventory, edgeCapture('ledger', 'Ledger', acs));
   const aibomFile = 'model.aibom.json';
-  const files = { [aibomFile]: aibom, 'ledger.cdx.json': cdx, ...extra, 'model-associations.json': {
+  const files = { [aibomFile]: aibom, 'ledger.cdx.json': cdx, ...extra };
+  if (includeAssociation) files['model-associations.json'] = {
     associations: [{inventory, modelId: edgeModel.id, aibom: aibomFile, aibomComponentRef: selector}],
-  } };
+  };
   await Promise.all(Object.entries(files).map(([name, value]) => saveFixture(directory, name, value)));
   const origin = await httpViewer(t, {roots: [['inventory', directory]]});
   const {page} = await monitoredPage(t);
@@ -1221,6 +1222,24 @@ test('one CycloneDX model linking two entries in the same AIBOM gives one ambigu
   assert.equal(await status.innerText(), 'Insufficient evidence');
   assert.ok(await row.getByText('Multiple machine-learning-model entries match.', {exact: true}).isVisible());
   assert.equal(await row.getByText('BOM-Link model component', {exact: false}).count(), 0);
+});
+
+test('a broken BOM-Link fragment keeps its mismatch alongside the valid link verdict', async (t) => {
+  for (const includeAssociation of [false, true]) {
+    await t.test(includeAssociation ? 'with an association' : 'without an association', async (t) => {
+      const {row} = await openMaintenanceAssociation(t, {
+        includeAssociation, links: [modelLink('missing'), modelLink('x')],
+      });
+      assert.ok(await row.getByText('Matching recorded identifier and revision', {exact: true}).isVisible());
+      assert.ok(await row.getByText('BOM-Link model component', {exact: false}).isVisible());
+      assert.ok(await row.getByText('Mismatch', {exact: true}).isVisible());
+      assert.ok(await row.getByText('The BOM-Link fragment does not identify a machine-learning-model entry.',
+        {exact: true}).isVisible());
+      const facts = row.locator('.identity-source').filter({hasText: 'CycloneDX AgBOM source'});
+      assert.deepEqual(await facts.locator('dd code').allTextContents(),
+        [modelLink('missing').url, '$.inventories[0].components[0].externalReferences[0].url']);
+    });
+  }
 });
 
 test('a whole-link component reference and association selector can name the same foreign reference', async (t) => {

@@ -70,8 +70,6 @@ extra:
     # Pages that exist in the build but stay out of nav: on purpose.
     out_of_nav_prefixes:
       - spec/instrument/a2a/hooks/
-      # The CycloneDX mapping page links to this standalone viewer.
-      - spec/inspect/agbom-viewer/
 
 nav:
   - Trustworthy Agents: README.md
@@ -96,6 +94,7 @@ nav:
     - "Module 7: Forge a decision": labs/finbot/modules/7.md
     - Lab glossary: labs/finbot/modules/glossary.md
     - Claims ledger: labs/finbot/CLAIMS.md
+  - AgBOM Viewer: spec/inspect/agbom-viewer/index.html
   - Concepts:
     - Overview: concepts/README.md
     - Agents: concepts/agents.md
