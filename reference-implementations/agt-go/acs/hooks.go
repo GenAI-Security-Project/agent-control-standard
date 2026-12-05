@@ -32,6 +32,13 @@ type SystemPingPayload struct {
 	Echo *string `json:"echo,omitzero"`
 }
 
+// DeferSubscribePayload is the payload of defer/subscribe
+// (hooks/defer-subscribe.json).
+type DeferSubscribePayload struct {
+	// DeferredRequestID is the request_id of the deferred step's request.
+	DeferredRequestID string `json:"deferred_request_id"`
+}
+
 // PingStatusOK is the status system/ping reports (§13).
 const PingStatusOK = "ok"
 

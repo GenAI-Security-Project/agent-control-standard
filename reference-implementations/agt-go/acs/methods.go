@@ -6,6 +6,9 @@ const (
 	MethodSystemPing     = "system/ping"
 	MethodAgBOMSnapshot  = "agbom/snapshot"
 	MethodAgBOMChanged   = "agbom/changed"
+	// MethodDeferSubscribe subscribes to the resolution of a deferred step
+	// (§6.6).
+	MethodDeferSubscribe = "defer/subscribe"
 )
 
 // The native steps/* hooks of §5.
