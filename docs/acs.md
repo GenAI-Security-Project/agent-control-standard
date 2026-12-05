@@ -376,7 +376,7 @@ To watch an agent governed today, run one of the reference implementations that 
 
     === "CycloneDX 2.0-dev (ACS 0.2)"
 
-        The Observed Agent sends the canonical form. For ACS 0.2, a Guardian that renders the pinned draft advertises `cyclonedx-2.0-dev` in its handshake. The resulting CycloneDX document uses `specVersion: "2.0"`. [CycloneDX mapping](./spec/inspect/extend_cyclonedx.md)
+        The Observed Agent sends the canonical form. For ACS 0.2, a Guardian that renders the pinned draft advertises `cyclonedx-2.0-dev` in its handshake. The resulting CycloneDX document uses `specVersion: "2.0-dev"`. [CycloneDX mapping](./spec/inspect/extend_cyclonedx.md)
 
         ```json
         {

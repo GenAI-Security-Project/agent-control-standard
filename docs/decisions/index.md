@@ -28,7 +28,7 @@ This replaces D-014's rule that every schema lives at the path its `$id` declare
 
 **Date:** 2026-11-27 · **Decided by:** project leads and the AgBOM workstream lead · **Status:** decided, spec change pending
 
-ACS 0.2 drops CycloneDX 1.6 and supports CycloneDX 2.0 as the AgBOM's CycloneDX serialization. Nothing in the project had serialized, emitted or deployed CycloneDX 1.6. Until CycloneDX 2.0 is final, the mapping targets a pinned revision of CycloneDX 2.0-dev, and the handshake's `agbom_serializations_supported` names it `cyclonedx-2.0-dev`. Once the mapping is validated against the final CycloneDX 2.0 schema, the value becomes `cyclonedx-2.0`.
+ACS 0.2 drops CycloneDX 1.6 and supports CycloneDX 2.0 as the AgBOM's CycloneDX serialization. Nothing in the project had serialized, emitted or deployed CycloneDX 1.6. Until CycloneDX 2.0 is final, the mapping targets a pinned revision of CycloneDX 2.0-dev, and the handshake's `agbom_serializations_supported` names it `cyclonedx-2.0-dev`. CycloneDX exports declare `"specVersion": "2.0-dev"` while ACS targets the pinned development revision. Once the mapping is validated against the final CycloneDX 2.0 schema, the handshake value becomes `cyclonedx-2.0` and exports declare `"specVersion": "2.0"`.
 
 **Source:** [Discussion #694](https://github.com/GenAI-Security-Project/agent-control-standard/discussions/694) and [issue #670](https://github.com/GenAI-Security-Project/agent-control-standard/issues/670).
 

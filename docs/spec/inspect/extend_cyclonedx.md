@@ -1,5 +1,7 @@
 # Extending CycloneDX
 
+This page defines the normative ACS 0.2 mapping to CycloneDX 2.0-dev. The examples are illustrative.
+
 Explore the current mapping, sample AgBOMs, and use cases in the [AgBOM Viewer](agbom-viewer/index.html).
 
 ## Map the canonical AgBOM to CycloneDX 2.0-dev
@@ -8,7 +10,7 @@ CycloneDX 2.0-dev is a work in progress. ACS 0.2 targets the [CycloneDX 2.0-dev 
 
 The export uses `"specFormat": "CycloneDX"` and `"specVersion": "2.0-dev"`. A Guardian that can render this format advertises `cyclonedx-2.0-dev` in `ServerHello.agbom_serializations_supported`. ACS will adopt the `cyclonedx-2.0` token after validating the mapping against the final CycloneDX 2.0 schema. [D-055](../../decisions/index.md#d-055-support-only-cyclonedx-20-in-acs-02)
 
-The Observed Agent sends the canonical AgBOM on the wire. The Guardian derives CycloneDX output from that document on request. If this page and [`inspect/format-mapping.json`](https://github.com/GenAI-Security-Project/agent-control-standard/blob/release/0.2/specification/v0.1.0/inspect/format-mapping.json) differ, the mapping file governs.
+The Observed Agent sends the canonical AgBOM on the wire. These rules define how an implementation with CycloneDX export support derives a CycloneDX document from that snapshot. The AgBOM Viewer demonstrates the mapping with prepared examples. The `inspect/format-mapping.json` schema governs the mapping. When ACS publishes the 0.2 schemas, it will be available at the [ACS 0.2 mapping schema URL](https://owaspacs.org/schema/v0.2.0/inspect/format-mapping.json).
 
 ### Inventory and components
 
@@ -27,7 +29,7 @@ Add `acs:kind` with the canonical type to each non-model component. Put a servic
 
 ### ACS properties
 
-Use CycloneDX `properties[]` entries with a string `value`. Encode numbers in decimal and arrays and objects as JSON text. Omit properties for absent fields and preserve supplied values, including zero and empty arrays.
+Use CycloneDX `properties[]` entries with a string `value`. Encode numbers in decimal. Encode arrays and objects as JSON text per [RFC 8785 (JCS)](https://www.rfc-editor.org/rfc/rfc8785.html). Omit properties for absent fields and preserve supplied values, including zero and empty arrays.
 
 | Location | ACS property names |
 |---|---|
@@ -43,7 +45,7 @@ Use CycloneDX `properties[]` entries with a string `value`. Encode numbers in de
 | Memory store | `acs:memory_store:scope`, `acs:memory_store:store_type`, `acs:memory_store:path`, `acs:memory_store:window_size` |
 | Skill | `acs:skill:declared_capabilities` |
 
-`acs:agbom_hash` copies the hash of the canonical source when present. Provider and vendor properties preserve source labels. Registration provenance records how the component entered the inventory. The Guardian computes trust classification against local policy. [Instrument §7.1](../instrument/specification.md#71-optional-trust-enum)
+`acs:agbom_hash` copies the hash of the canonical source when present. Provider and vendor properties preserve source labels. Registration provenance records how the component entered the inventory. The Guardian computes trust classification against local policy. CycloneDX output omits that classification. [Instrument §7.1](../instrument/specification.md#71-optional-trust-enum)
 
 ### Relationships and changes
 
@@ -74,6 +76,8 @@ The canonical document retains source values outside these limits. Native Cyclon
 
 ## Examples
 
-This section is non-normative. The [sample ACS inventory](agbom-viewer/examples/sample-agbom-v0.1.0.json) and its [CycloneDX export](agbom-viewer/examples/sample-cyclonedx.json) cover all eight canonical component types. The export uses `acs:exposes-tool` from `mcp_server-2` to `tool-3` and `tool-4`.
+The Viewer examples include model AIBOM links (`externalReferences` of type `bom`) as supplemental evidence outside the ACS mapping.
+
+The [sample ACS inventory](agbom-viewer/examples/sample-agbom-v0.1.0.json) and its [CycloneDX export](agbom-viewer/examples/sample-cyclonedx.json) cover all eight canonical component types. The export uses `acs:exposes-tool` from `mcp_server-2` to `tool-3` and `tool-4`.
 
 The Ledger agent's [startup export](agbom-viewer/examples/example-ledger-agent_startup.cdx.json) and [post-discovery export](agbom-viewer/examples/example-ledger-agent_after-discovery.cdx.json) show how tool discovery changes the inventory and the server's outgoing relationship. Use the [Local BOMs guide](agbom_viewer_local.md) to inspect your own files.
