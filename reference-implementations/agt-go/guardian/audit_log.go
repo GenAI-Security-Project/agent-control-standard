@@ -76,6 +76,12 @@ const (
 	// toolCallRequest among the session's entries this Guardian holds. hooks.md
 	// requires the record; whether to deny is the policy's.
 	EventRequestIDRefUnresolved AuditEventKind = "request_id_ref_unresolved"
+	// EventMCPCallsEvicted: a wrapped tools/call was let through after the
+	// oldest open MCP calls of its session closed to keep the record within
+	// MaxPolicyStateBytes. A later response to a closed call is DENY
+	// mcp_call_not_open. The standard names no event for this; the Guardian
+	// records it so no call is forgotten silently.
+	EventMCPCallsEvicted AuditEventKind = "mcp_calls_evicted"
 	// EventFailure: a store, signer or engine failed, or the Guardian did.
 	// The Message carries the detail the wire does not.
 	EventFailure AuditEventKind = "failure"

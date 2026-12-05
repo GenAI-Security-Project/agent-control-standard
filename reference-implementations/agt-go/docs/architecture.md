@@ -215,7 +215,7 @@ flowchart LR
     A["before Append"] --> B{"Intent differs from<br/>the one set earlier?"}
     B -->|no| C{"chain_hash differs from<br/>the session head?"}
     C -->|no| D{"skillLoad without an<br/>approved skillRegister?"}
-    D -->|no| M{"wrapped tools/call: a request under an open id,<br/>a response to no open call, or a request<br/>that would grow the record past its limit?"}
+    D -->|no| M{"wrapped tools/call: a request under an open id,<br/>a response to no open call, or a request<br/>larger than the record's limit by itself?"}
     M -->|no| E["Append, then Decide"]
     B -->|yes| X["DENY intent_mismatch"]
     C -->|yes| Y["DENY chain_mismatch"]
@@ -346,6 +346,8 @@ session gets at most `MaxDeferrals` DEFER answers, 3 by default; the next one is
    validates, authenticates and routes each request. `handshake` and `step` in
    [`guardian/step.go`](../guardian/step.go) take it to a signed answer;
    [one step, in order](#one-step-in-order) draws the same path.
+   [`guardian/mcp_calls.go`](../guardian/mcp_calls.go) keeps the record of a session's
+   open wrapped MCP `tools/call`s and the rules by which a step opens and closes them.
    The helpers: [`internal/schema/`](../internal/schema/) validates against the
    specification's schemas, [`internal/handshake/`](../internal/handshake/) negotiates
    the session, [`internal/method/`](../internal/method/) routes the nineteen hooks,

@@ -140,3 +140,21 @@ func permitsDeny(decision string) (permits, known bool) {
 	}
 	return false, false
 }
+
+func TestWrappedMethod(t *testing.T) {
+	for _, c := range []struct {
+		name, version, method string
+		ok                    bool
+	}{
+		{"protocols/MCP/tools/call", "", "tools/call", true},
+		{"protocols/mcp/notifications/cancelled", "", "notifications/cancelled", true},
+		{"wrapped:mcp-2026-07-28/notifications/cancelled", "2026-07-28", "notifications/cancelled", true},
+		{"protocols/A2A/message/send", "", "", false},
+		{"steps/toolCallRequest", "", "", false},
+	} {
+		version, m, ok := WrappedMethod(c.name, "MCP")
+		if version != c.version || m != c.method || ok != c.ok {
+			t.Errorf("WrappedMethod(%q) = %q %q %v, want %q %q %v", c.name, version, m, ok, c.version, c.method, c.ok)
+		}
+	}
+}
