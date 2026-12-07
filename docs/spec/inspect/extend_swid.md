@@ -1,6 +1,6 @@
 # Extending SWID
 
-SWID (ISO/IEC 19770-2) is one of the three normative AgBOM serializations in v0.1.0. The canonical AgBOM document is the source of truth, and the Guardian derives SWID XML tags from it on request. The mapping rules live in [`inspect/format-mapping.json`](https://genai-security-project.github.io/agent-control-standard/schema/v0.1.0/inspect/format-mapping.json), and this page restates them. Where the two differ, the mapping file wins.
+SWID (ISO/IEC 19770-2) is one of the three normative AgBOM serializations in ACS 0.2. The canonical AgBOM document is the source of truth, and the Guardian derives SWID XML tags from it on request. The mapping rules live in [`inspect/format-mapping.json`](https://genai-security-project.github.io/agent-control-standard/schema/v0.1.0/inspect/format-mapping.json), and this page restates them. Where the two differ, the mapping file wins.
 
 ## Component mapping
 

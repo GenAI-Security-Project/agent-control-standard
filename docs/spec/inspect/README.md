@@ -5,7 +5,7 @@ AI agents add and remove capabilities at runtime: a model swap mid-session, a ho
 The **Agent Bill of Materials (AgBOM)** is a queryable, dynamic inventory of the components an Observed Agent uses: Models, MCP servers, A2A peers, Tools, Knowledge sources, Memory stores, and Agent capabilities.
 
 !!! info "AgBOM extends industry standards"
-    ACS doesn't introduce a new BOM format. The canonical AgBOM is a structured component graph; CycloneDX, SPDX, and SWID outputs are deterministic derivations of the same graph.
+    ACS doesn't introduce a new BOM format. The canonical AgBOM is a structured component graph. Implementations derive CycloneDX, SPDX, and SWID serializations from that graph using the mapping rules for each format.
 
 AgBOM emission is the subject of the **ACS-Inspect** [conformance profile](../conformance.md#acs-inspect). When Guardian policy depends on component inventory (e.g. banning a model or tool at the boundary), the deployment MUST implement ACS-Inspect.
 
