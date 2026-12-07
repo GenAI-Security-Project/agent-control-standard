@@ -31,10 +31,16 @@ TITLE = re.compile(r"\A[^<>&\n]+\Z")
 ANCHOR = re.compile(r"\A[A-Za-z][A-Za-z0-9_-]*\Z")
 # A value is external when it matches: any scheme, or a path rooted at the host.
 EXTERNAL = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:|^/")
-# A prefix check by design: the host is fixed and any path under it is allowed.
-EXTERNAL_URL = re.compile(r"\Ahttps://(github\.com|owasp\.slack\.com)(/|\Z)")
+# A prefix check by design: the target is fixed and any path under it is allowed. On
+# owasp.org that target is only the Slack invite page, because a bare owasp.slack.com
+# link turns away anyone who is not already in the workspace.
+EXTERNAL_URL = re.compile(r"\Ahttps://(github\.com|owasp\.org/slack/invite)(/|\Z)")
 DOC_PATH = re.compile(r"\A(?!/)(?!.*(^|/)\.\.(/|$))[A-Za-z0-9_./-]+\.md\Z")
 REPO_URL = "https://github.com/GenAI-Security-Project/agent-control-standard"
+# Non-Markdown pages the menu may name, matched exactly rather than by a pattern so a
+# lookalike path cannot pass. The AgBOM Viewer is a standalone HTML page with its own
+# header, and the menu links to it directly so readers do not have to find it in prose.
+STATIC_PAGES = frozenset({"spec/inspect/agbom-viewer/index.html"})
 
 PANE_LABEL = "Navigation"
 _VOID = frozenset({
@@ -203,7 +209,7 @@ def _landing_items(markup: str, base: str) -> list[tuple[_Node, Row]]:
         details = _direct(node, {"details"})
         if details is not None:
             summary = _direct(details, {"summary"})
-            pick = None if summary is None else (_direct(summary, {"a"}) or summary)
+            pick = _direct(node, {"a"}) or (None if summary is None else (_direct(summary, {"a"}) or summary))
         else:
             pick = _direct(node, {"a"}) or _direct(node, _HEADINGS)
         if pick is None:

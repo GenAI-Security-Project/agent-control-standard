@@ -11,8 +11,8 @@ import re
 from pathlib import Path
 
 SPEC = Path(__file__).resolve().parents[1] / "docs" / "spec" / "instrument" / "specification.md"
-POSTURE = (Path(__file__).resolve().parents[1] / "reference-implementations" / "agt" / "packages"
-           / "host-adapter" / "src" / "failure-posture.ts")
+POSTURE_TEST = (Path(__file__).resolve().parents[1] / "reference-implementations" / "agt" / "packages"
+                / "host-adapter" / "test" / "failure-posture.test.ts")
 CODE = "REPLAY_CONSUMED"
 NUMBER = "-32009"
 
@@ -67,12 +67,12 @@ def test_replay_protection_points_at_the_approval_rule():
     assert "(#93-approval-lifetime-normative)" in body, "section 10.3 no longer points at section 9.3"
 
 
-def test_the_host_adapter_fails_closed_on_the_code():
-    """A host that does not count -32009 as a refusal keeps its failure posture, and the default
-    posture is proceed, so a Guardian emitting the code would fail open on the replayed approval."""
-    text = POSTURE.read_text(encoding="utf-8")
-    match = re.search(r"const REFUSAL_RPC_CODES = new Set\(\[([^\]]*)\]\)", text)
-    assert match, "failure-posture.ts no longer declares REFUSAL_RPC_CODES"
-    codes = {c.strip() for c in match.group(1).split(",")}
-    assert NUMBER in codes, f"REFUSAL_RPC_CODES no longer holds {NUMBER}, so the host fails open on it"
+def test_the_host_adapter_tests_name_the_code_as_a_refusal():
+    """The host adapter reads no code to call a JSON-RPC error a refusal (D-040), so a code added later
+    cannot fail open under `proceed`. Naming -32009 in both unit lists keeps that true of this one."""
+    text = POSTURE_TEST.read_text(encoding="utf-8")
+    lists = re.findall(r"it\.each\(\[([^\]]*)\]\)\(\"(?:classifies the guardian's|denies on) %i", text)
+    assert len(lists) == 2, "failure-posture.test.ts no longer has its two refusal-code lists"
+    for codes in lists:
+        assert NUMBER in {c.strip() for c in codes.split(",")}, f"a refusal-code list no longer holds {NUMBER}"
 

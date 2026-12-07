@@ -76,7 +76,16 @@
  * it returns, which is what lets the same function serve a second host with a
  * different wire shape (see render-decision.ts).
  */
-import { buildEnvelope, modificationDocumentOf, type AcsRequestEnvelope, type Hookmap } from "./build-envelope.ts";
+import { pinFirstReads, type AppliedRequestStore } from "./applied-request-store.ts";
+import {
+  buildEnvelope,
+  hostDerivedRequestId,
+  modificationDocumentOf,
+  outputsFor,
+  type AcsRequestEnvelope,
+  type Hookmap,
+} from "./build-envelope.ts";
+import { signEnvelope, type HmacKey } from "./sign-envelope.ts";
 import type { AuditSink } from "./audit-sink.ts";
 import {
   applyFailurePosture,
@@ -87,7 +96,9 @@ import {
 import type { GuardianClient } from "./guardian-client.ts";
 import type { AcsDecision, ValidatedAcsDecision } from "./decision-message.ts";
 import { renderDecision, type HostOutput } from "./render-decision.ts";
-import type { ResolvedSessionConfig } from "./handshake.ts";
+import { SessionConfigNotStoredError, type ResolvedSessionConfig } from "./handshake.ts";
+import type { SessionConfig } from "./session-config.ts";
+import { resolvePath } from "./hookmap-path.ts";
 import { assertOutputIsReplaceable, withResultOutput, type HostOutputLocation } from "./result-output.ts";
 import { validateDecision } from "./validate-decision.ts";
 
@@ -152,8 +163,8 @@ export type GovernStepInput = {
    * Optional because a gate can decline to scope at all: host #1 declares no
    * `tools` at either of its gates -- each has its own settings.json matcher
    * already scoping it, and the two are no longer the same matcher: the
-   * request gate's matcher names two tools, the result gate's matcher still
-   * names one -- so it has nothing to tell and nothing is checked. A caller
+   * request gate's matcher names three tools, the result gate's matcher
+   * names two -- so it has nothing to tell and nothing is checked. A caller
    * whose gate does declare a list and does not tell is refused outright,
    * before anything is asked or audited -- see the guard in `governStep`
    * below, which is what makes this structural rather than a convention a
@@ -167,7 +178,39 @@ export type GovernStepInput = {
    * into a silent skip any more.
    */
   scopedTool?: string;
+  /**
+   * Where the request gate records that the host acted on a retry rather
+   * than on the request it derived from the host's call id, and where the
+   * result gate reads it back (issue #351). Optional because a host that
+   * never asks twice about one call never retries, and a caller that wires
+   * no store gets the derived id at every result, as before. A host whose
+   * Guardian can answer REPLAY_DETECTED wires one, file-backed where the
+   * two gates run in separate processes.
+   */
+  appliedRequests?: AppliedRequestStore;
+  /** The deployment's HMAC key for request signing (§10). When set, every
+   *  envelope is signed with an HKDF-derived per-session key and names the
+   *  key's configured `key_id`. */
+  hmacKey?: HmacKey;
+  /**
+   * Repeats this session's handshake. When the Guardian answers a step with
+   * -32003 (no handshake on record, as after a Guardian restart), §17.1's
+   * recovery action is to re-handshake: `governStep` calls this once and
+   * retries the step with a fresh request under the config it returns.
+   * Without it, -32003 is a refusal.
+   */
+  renegotiate?: () => Promise<SessionConfig>;
+  /**
+   * False when this host's stop at a result gate still delivers the output:
+   * Claude Code's exit 2 at PostToolUse "Shows stderr to Claude; the tool
+   * already ran". A posture `deny` there that no replacement can be built for
+   * is then audited `unenforced` rather than `blocked`, because the step was
+   * not blocked. Defaults to true, the case of a host whose stop withholds.
+   */
+  resultGateStopWithholds?: boolean;
 };
+
+const CAPABILITY_NOT_NEGOTIATED = -32003;
 
 /**
  * What a host is told once a step has been governed: the output to write, the
@@ -291,7 +334,8 @@ export type GovernedStep =
  * `HookmapHookEntryCommon.tools`'s own contract (build-envelope.ts) and
  * host #1's own case: its hookmap declares no `tools` at either gate,
  * because each has its own settings.json matcher already scoping it --
- * `^(Bash|WebFetch)$` at the request gate, `^Bash$` at the result gate.
+ * `^(Bash|WebFetch|Read)$` at the request gate, `^(Bash|Read)$` at the
+ * result gate.
  *
  * `tools` is shared hookmap vocabulary that build-envelope.ts shape-checks at
  * load time (`assertToolsWellFormed`) and normalises (`normalizeTools`), but
@@ -421,6 +465,17 @@ export function auditUngovernedStep(input: {
   });
 }
 
+/** `assertOutputIsReplaceable` as an answer, for a caller that has to choose
+ * an outcome rather than stop. */
+function isReplaceable(location: HostOutputLocation): boolean {
+  try {
+    assertOutputIsReplaceable(location);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Governs one step: build the ACS request, ask the Guardian for a decision,
  * honour it, and render it -- answering any failure along the way with the
@@ -435,11 +490,21 @@ export async function governStep({
   payload,
   hookmap,
   guardian,
-  session,
+  session: initialSession,
   sessionId,
   audit,
   scopedTool,
+  appliedRequests,
+  hmacKey,
+  renegotiate,
+  resultGateStopWithholds = true,
 }: GovernStepInput): Promise<GovernedStep> {
+  // Pin the applied request record's first read for this ask, so a request
+  // built a second time below, such as PR #229's result request rebuilt after
+  // a -32003 re-handshake, names the same request even though the record was
+  // cleared before the first send (issue #351). Reassigning the parameter
+  // keeps every reader of `appliedRequests` in this function on the view.
+  appliedRequests = appliedRequests === undefined ? undefined : pinFirstReads(appliedRequests);
   // Every render below -- the arriving decision's and the posture's -- goes
   // through the hook's own decisions block, so a hook this hookmap does not map
   // has nothing to express either answer through. Checked before this step is
@@ -556,6 +621,8 @@ export async function governStep({
     return { output: {}, decision: null, stage: "ungoverned" };
   }
 
+  // `let`: a re-handshake after -32003 replaces it for the retried step.
+  let session = initialSession;
   const timeoutMs = session.config?.timeout_config.default_ms ?? DEFAULT_TIMEOUT_MS;
 
   // Which kind of gate this hook is, read off the entry's own shape and never
@@ -567,9 +634,10 @@ export async function governStep({
   // an entry declaring `arguments` is a gate that decides whether a step runs,
   // and has no output to replace.
   //
-  // `?? undefined` because a hookmap is YAML: a key written with nothing after
-  // it parses to null, which is a key present and unusable, not a key absent.
-  const outputs = entry?.outputs ?? undefined;
+  // `outputsFor` picks this tool's own `by_tool` paths when the hookmap names
+  // any, through the same function `buildPayload` uses, so the leaf a
+  // replacement is patched into is the leaf that went on the wire.
+  const outputs = entry === undefined ? undefined : outputsFor(entry, payload);
   const outputLocation: HostOutputLocation | undefined = outputs === undefined ? undefined : { payload, outputs };
 
   /**
@@ -621,10 +689,14 @@ export async function governStep({
    * payload that does not carry what this hook's `outputs` block describes at
    * all. That is a posture deny this host cannot carry out, and the honest
    * answers are a loud stop or a block that withholds nothing while claiming to.
-   * It throws, and the caller turns that into a blocking stop. Every other route
-   * -- a leaf that is present and is not prose above all -- is refused before a
-   * decision is sought rather than answered here, because there it would be
-   * answering with a posture something a decision had already answered.
+   * It throws, and the caller turns that into a blocking stop. On a host whose
+   * stop does not withhold (`resultGateStopWithholds: false`) that stop still
+   * delivers the output, so the step is audited `unenforced` rather than
+   * `blocked`, and the throw carries the reasoning that says so. Every other
+   * route -- a leaf that is present and is not prose above all -- is refused
+   * before a decision is sought rather than answered here, because there it
+   * would be answering with a posture something a decision had already
+   * answered.
    *
    * `method` is the ACS method or null, never the host's own event name: an
    * envelope that could not be built has no ACS method to report, and the audit
@@ -637,6 +709,14 @@ export async function governStep({
     stage: FailureStage,
     envelope: AcsRequestEnvelope | undefined,
   ): GovernedStep {
+    // A deny this host's stop cannot carry out: no replacement can be built
+    // for the output, and the stop delivers it anyway. The tool is read from
+    // the same `tool_name` path buildEnvelope names it by.
+    const tool = entry === undefined ? undefined : resolvePath(payload, entry.tool_name);
+    const unenforceable =
+      !resultGateStopWithholds && outputLocation !== undefined && !isReplaceable(outputLocation)
+        ? { tool: typeof tool === "string" ? tool : null }
+        : undefined;
     const decision = applyFailurePosture({
       failure,
       session,
@@ -646,11 +726,17 @@ export async function governStep({
       requestId: envelope?.params.request_id ?? null,
       audit,
       stage,
+      unenforceable,
     });
+    // A deny here cannot be rendered, and this host's stop does not withhold,
+    // so the stop carries the reasoning that says the output was delivered.
+    if (unenforceable !== undefined && decision.decision === "deny") {
+      throw new Error(`governStep: ${decision.reasoning}`);
+    }
     return { output: render(decision), decision, stage };
   }
 
-  const startedAt = performance.now();
+  let startedAt = performance.now();
 
   // Stage "request": nothing has been asked of anything yet. A payload the
   // hookmap's paths do not resolve against, or an entry naming no single payload
@@ -661,11 +747,24 @@ export async function governStep({
   // at the top of this function throws on it and audits nothing, because the
   // posture's answer to it could not be rendered either. Every other way
   // `buildEnvelope` can fail still lands here.
+  //
+  // Stage "sign" follows it and fails closed: signing canonicalises the whole
+  // envelope, and input nested deeply enough overflows that. An unsigned
+  // request is one an ACS-Core Guardian must refuse, so this host refuses it
+  // rather than letting a `proceed` posture run it.
+  const buildRequest = (): AcsRequestEnvelope => buildEnvelope(hookEventName, payload, hookmap, { appliedRequests });
+  const signRequest = (built: AcsRequestEnvelope): AcsRequestEnvelope =>
+    hmacKey ? signEnvelope(built, hmacKey) : built;
   let envelope: AcsRequestEnvelope;
   try {
-    envelope = buildEnvelope(hookEventName, payload, hookmap);
+    envelope = buildRequest();
   } catch (failure) {
     return resolveByPosture(failure, "request", undefined);
+  }
+  try {
+    envelope = signRequest(envelope);
+  } catch (failure) {
+    return resolveByPosture(failure, "sign", envelope);
   }
 
   // Established here, before anything is asked of a Guardian or audited: at a
@@ -721,6 +820,54 @@ export async function governStep({
   // would still be a request that produced no decision if it ever did.
   let decision: ValidatedAcsDecision;
   try {
+    // The applied request record for this call (issue #351). A request gate
+    // clears it before it sends anything: a record that survived from an
+    // earlier ask would otherwise outlive a later ask whose own retry failed
+    // to write, or that threw on the way. Clearing first also orders it
+    // against a parallel ask about the same call, since that ask can only
+    // retry, and so write, after this ask's request reached the Guardian. A
+    // result gate has already read the record into `request_id_ref`, so it
+    // consumes it and leaves nothing behind. Only a call the host identified
+    // can have a record, so a random id touches nothing.
+    const derivedRequestId = hostDerivedRequestId(hookEventName, payload, hookmap);
+    if (derivedRequestId !== undefined) {
+      appliedRequests?.clear(derivedRequestId);
+    }
+
+    let answer = await guardian.requestDecision(envelope, { timeoutMs });
+    if (
+      answer.decisionArrived === false &&
+      renegotiate !== undefined &&
+      (answer.failure as { code?: unknown } | null)?.code === CAPABILITY_NOT_NEGOTIATED
+    ) {
+      // Only a decision replaces the refusal. A failed re-handshake, or a
+      // retry that gets no decision, leaves the -32003 standing, so this path
+      // cannot turn a refusal into a posture fail-open.
+      // A config negotiated but not persisted still governs this step, with
+      // the persistence failure kept for the audit, as resolveSessionConfig does.
+      const { config: renegotiated, failure: renegotiationFailure } = await renegotiate().then(
+        config => ({ config, failure: undefined as unknown }),
+        (error: unknown) => ({
+          config: error instanceof SessionConfigNotStoredError ? error.config : undefined,
+          failure: error,
+        }),
+      );
+      if (renegotiated !== undefined) {
+        // The retry runs under what the Guardian just negotiated, and its
+        // decision's expiry is measured from the retry, not the refused request.
+        const retryTimeoutMs = renegotiated.timeout_config.default_ms;
+        const retryStartedAt = performance.now();
+        const retryEnvelope = signRequest(buildRequest());
+        const retried = await guardian.requestDecision(retryEnvelope, { timeoutMs: retryTimeoutMs });
+        if (retried.decisionArrived) {
+          session = { config: renegotiated, failure: renegotiationFailure };
+          startedAt = retryStartedAt;
+          envelope = retryEnvelope;
+          answer = retried;
+        }
+      }
+    }
+
     // The same document that just went out on the wire -- so a `modify`
     // decision's §6.3 pointers apply against exactly the structure the Guardian
     // saw and addressed. At a gate that decides whether a step runs that is the
@@ -731,16 +878,27 @@ export async function governStep({
     // from the envelope it just built.
     const modificationDocument = modificationDocumentOf(envelope);
 
-    let answer = await guardian.requestDecision(envelope, { timeoutMs });
     // A request id derived from the host's call id (see buildEnvelope's
     // `call_id`) repeats if the host ever asks twice about one call, and a
     // Guardian enforcing Specification §10.3 answers the repeat with
     // REPLAY_DETECTED. That code carries no decision, so under `proceed` it
     // would run the step ungoverned. §17.1's recovery is to regenerate the id
     // and retry, so this does that once, with a random id, inside whatever is
-    // left of the timeout. The result hook still names the derived id, which
-    // resolves against the first request the host sent for this call. Only
-    // the request gate derives its own id, so only it can hit this.
+    // left of the timeout. Only the request gate derives its own id, so only
+    // it can hit this.
+    //
+    // A decision that answers the retry is what this host acts on, so the
+    // retry's id is the one the result for this call has to name
+    // (`request_id_ref`, PR #738). The result hook runs on its own, so the
+    // record goes into the applied request store for it to find; recorded
+    // after the retry's decision, so a record always describes a request
+    // that was actually sent and decided. Without a record the result names
+    // the derived id, which resolves against the first ask: a DENY there and
+    // an allow here would read as a host that ignored the deny, and the
+    // reverse would hide one (issue #351). An ask that is not retried, or
+    // whose retry brings back no decision, leaves no record, since the host
+    // then acts on the derived request's answer, the REPLAY_DETECTED refusal
+    // included.
     if (
       answer.decisionArrived === false &&
       isReplayDetected(answer.failure) &&
@@ -748,8 +906,18 @@ export async function governStep({
     ) {
       const remainingMs = timeoutMs - (performance.now() - startedAt);
       if (remainingMs > 0) {
-        envelope = buildEnvelope(hookEventName, payload, hookmap, { pairWithHostCall: false });
-        answer = await guardian.requestDecision(envelope, { timeoutMs: remainingMs });
+        // Only a decision replaces the refusal, as on the -32003 path above:
+        // a retry that times out or errors leaves the REPLAY_DETECTED
+        // standing, so a stalled retry cannot turn it into a posture allow.
+        const retryEnvelope = signRequest(buildEnvelope(hookEventName, payload, hookmap, { pairWithHostCall: false }));
+        const retried = await guardian.requestDecision(retryEnvelope, { timeoutMs: remainingMs });
+        if (retried.decisionArrived) {
+          envelope = retryEnvelope;
+          answer = retried;
+          if (derivedRequestId !== undefined) {
+            appliedRequests?.set(derivedRequestId, envelope.params.request_id);
+          }
+        }
       }
     }
     const elapsedMs = performance.now() - startedAt;

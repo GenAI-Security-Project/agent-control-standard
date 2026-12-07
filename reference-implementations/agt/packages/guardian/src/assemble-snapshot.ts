@@ -231,7 +231,7 @@ export function assemblePreToolCallSnapshot(
 
   // A tool whose declared policy-target argument is not among its arguments is
   // a registration fault, not a policy decision. Throwing names the tool and
-  // the argument; leaving the leaf undefined would reach AGT as
+  // the argument. Without this guard the undefined leaf would reach AGT as
   // runtime_error:path_missing, which reads like a policy decision and says
   // nothing about which declaration is wrong.
   if (!Object.hasOwn(args, policyTargetArgument)) {
@@ -239,6 +239,14 @@ export function assemblePreToolCallSnapshot(
       `mapping.yaml reads tool ${JSON.stringify(payload.tool.name)}'s policy target from argument ` +
         `${JSON.stringify(policyTargetArgument)}, but this call sent no such argument ` +
         `(it sent: ${Object.keys(args).join(", ") || "none"})`,
+    );
+  }
+  // The stock rules guard on is_string and skip anything else, so a command
+  // sent as an object or array would never be checked and would be allowed.
+  if (typeof args[policyTargetArgument] !== "string") {
+    throw new Error(
+      `tool ${JSON.stringify(payload.tool.name)}'s policy target argument ${JSON.stringify(policyTargetArgument)} ` +
+        `is not a string, so no rule can evaluate it`,
     );
   }
   args[POLICY_TARGET_LEAF] = args[policyTargetArgument];

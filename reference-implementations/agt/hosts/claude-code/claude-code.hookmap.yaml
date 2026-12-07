@@ -81,13 +81,19 @@ hooks:
     # posture. Nothing upstream of this hookmap produces an ACS `defer`
     # decision today, so this entry is a guard against a Guardian that emits
     # one rather than a path this deployment exercises.
+    #
+    # WHY `deny`, `defer` AND `modify` ALSO WRITE `additionalContext` (issue
+    # #109). When several hooks deny one call, Claude Code gives the model the
+    # denial reason of only the hook that finishes last. Claude Code keeps
+    # `additionalContext` from every hook, so it is the field that carries the
+    # Guardian's reasoning to the model whatever else answers. `allow` is left
+    # without it: under `on_decision_failure: proceed` its reasoning says the
+    # Guardian is unreachable, and the model must not learn that before the
+    # step runs. The host's audit log still records a fail-open proceed. `ask`
+    # is left without it too: its reason is shown to the person who answers.
+    # The README's "When another hook answers the same call" has the
+    # measurements.
     decisions:
-      # A genuine Guardian allow only rarely carries a `reasoning` string, but
-      # `applyFailurePosture` always sets one -- a fail-open proceed renders as
-      # a plain allow, and this reason field is the only way its explanation
-      # ("no decision arrived...") reaches the transcript a human reads. An
-      # audited bypass that says nothing to the operator is the thing this
-      # avoids.
       allow:
         output:
           hookSpecificOutput.permissionDecision:       { value: allow }
@@ -96,6 +102,7 @@ hooks:
         output:
           hookSpecificOutput.permissionDecision:       { value: deny }
           hookSpecificOutput.permissionDecisionReason: { from: reasoning, type: string }
+          hookSpecificOutput.additionalContext:        { from: reasoning, type: string }
       ask:
         output:
           hookSpecificOutput.permissionDecision:       { value: ask }
@@ -104,6 +111,7 @@ hooks:
         output:
           hookSpecificOutput.permissionDecision:       { value: deny }
           hookSpecificOutput.permissionDecisionReason: { from: reasoning, type: string }
+          hookSpecificOutput.additionalContext:        { from: reasoning, type: string }
       # `renderDecision` receives a decision that has already been validated,
       # which applies the ACS specification's modification rules to the
       # original tool arguments and puts the result in `applied_input`. Naming
@@ -111,15 +119,14 @@ hooks:
       # modifications object -- a shape its `updatedInput` does not accept, so
       # the rewrite would be reported and never take effect.
       #
-      # A reason path was the one thing this entry was missing. A policy-ordered
-      # rewrite is the only decision that changes what runs without the transcript
-      # saying anything: the command silently differs from the one that was asked
-      # for, and every sibling entry above carries an explanation while this one
-      # did not.
+      # A policy-ordered rewrite changes what runs, so the model has to be told
+      # why. That reaches it through `additionalContext`: like any allow's, the
+      # `permissionDecisionReason` here reaches only Claude Code's debug log.
       modify:
         output:
           hookSpecificOutput.permissionDecision:       { value: allow }
           hookSpecificOutput.permissionDecisionReason: { from: reasoning, type: string }
+          hookSpecificOutput.additionalContext:        { from: reasoning, type: string }
           hookSpecificOutput.updatedInput:             { from: applied_input }
   # The result gate. `outputs.from` is the leaf that becomes the ACS payload's
   # outputs[0].value; `outputs.within` is the object a `modify` decision is
@@ -134,10 +141,10 @@ hooks:
     # Claude Code's id for this one tool call, the same on PreToolUse and
     # PostToolUse, so the result can name the request it answers.
     call_id: $.tool_use_id
-    # THIS GATE'S MATCHER STAYS SINGLE-TOOL WHILE `outputs.from` IS A SINGLE
-    # PATH, and that is the fact to read before widening `^Bash$` in
-    # settings.json to match the request gate's `^(Bash|WebFetch)$`. JSON
-    # cannot carry a comment, so this entry is the only place it can be
+    # THIS GATE'S MATCHER NAMES ONLY THE TOOLS `outputs` HAS A PATH FOR, and
+    # that is the fact to read before widening `^(Bash|Read)$` in
+    # settings.json to match the request gate's `^(Bash|WebFetch|Read)$`.
+    # JSON cannot carry a comment, so this entry is the only place it can be
     # written down.
     #
     # Measured end to end: a `WebFetch` result carries no `stdout`, so
@@ -151,12 +158,41 @@ hooks:
     #
     # So widening this matcher costs a fail-open on every fetch result and buys
     # nothing: no gate in the pinned bundle reads a tool's output for a fetch.
-    # A second tool shape belongs here once `outputs` can name a path per tool,
-    # the way `mapping.yaml` already names the policy-target argument per tool
-    # for the request gate -- not before.
+    # A second tool shape goes under `outputs.by_tool`, the way `mapping.yaml`
+    # names the policy-target argument per tool for the request gate: `from`
+    # and `within` above are the default, and a tool listed under `by_tool`
+    # uses its own pair instead. An entry there holds exactly `from` and
+    # `within` and inherits nothing from the default, so a path written for
+    # Bash's result never applies to a tool whose result does not have it.
     outputs:
       from: $.tool_response.stdout
       within: $.tool_response
+      # stderr is the other text Bash returns. A withholding replaces it with
+      # stdout, so a deny cannot deliver it. A redaction of stdout leaves it as
+      # produced, because the policy evaluates stdout alone.
+      companions:
+        - $.tool_response.stderr
+      by_tool:
+        # Read's result on a text file, captured with a PostToolUse probe hook
+        # on Claude Code 2.1.316 and 2.1.325: {type, file: {filePath, content,
+        # numLines, startLine, totalLines}}. `within` is the whole object, so a
+        # replacement keeps `type` and every `file` field. Claude Code drops a
+        # replacement in any other shape and delivers the original (#330).
+        #
+        # TEXT ONLY. Read on an image or a PDF returns `file.base64`, and on a
+        # notebook `file.cells`. Neither carries `file.content`, so the payload
+        # builder throws and the session's posture decides. Measured on 2.1.325
+        # with this settings.json:
+        #   - `proceed`: the output reaches the model, and the audit log
+        #     records a `host_configuration` fail-open.
+        #   - `deny`: the hook exits 2. Claude Code does not treat that as a
+        #     block at PostToolUse (#375), so the output still reaches the
+        #     model, and the audit log records it as unenforced.
+        # Governing these types needs a replacement in each type's own shape,
+        # and is #568, the follow-up to #330.
+        Read:
+          from: $.tool_response.file.content
+          within: $.tool_response
     # Claude Code fires a SEPARATE PostToolUseFailure event for the failing
     # case (present in 2.1.227's hook schema, not wired in this slice), so
     # this event genuinely means success. A literal, not a field read: the
