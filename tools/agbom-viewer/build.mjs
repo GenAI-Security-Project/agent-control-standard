@@ -41,7 +41,7 @@ export async function buildPublicData(configOverrides = {}) {
 
   const snapshots = [];
   for (const item of index) {
-    if (!['primary', 'reference', 'ledger'].includes(item.role) || !item.id || !item.label || !item.acs) {
+    if (!['primary', 'reference', 'ledger', 'filings'].includes(item.role) || !item.id || !item.label || !item.acs) {
       throw new Error('Unrecognized public example index entry.');
     }
     const acs = await exampleAsset(item.acs);

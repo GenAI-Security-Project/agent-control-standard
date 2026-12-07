@@ -74,7 +74,7 @@ flowchart LR
 
 ## A2A and MCP
 
-Specification v0.1.0 defines MCP wrapping through `protocols/MCP/*`, for example `protocols/MCP/tools/call`, and plans the same for A2A. ACS also proposes security extensions for [MCP](../spec/instrument/extend_mcp.md) and [A2A](../spec/instrument/a2a/extend_a2a.md) for native observability support. The `protocols/A2A/*` namespace is reserved in v0.1.0, and the wrapping specification is planned for v0.2.0. The reference adapters in release 0.1.5 send MCP tool calls through the generic tool hooks and wrap no other MCP traffic, as the [adapters README](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/README.md#the-acs-v010-emission-conformance-check) explains.
+Specification v0.1.0 defines MCP wrapping through `protocols/MCP/*`, for example `protocols/MCP/tools/call`, and plans the same for A2A. ACS also proposes security extensions for [MCP](../spec/instrument/extend_mcp.md) and [A2A](../spec/instrument/a2a/extend_a2a.md) for native observability support. The `protocols/A2A/*` namespace is reserved in v0.1.0, and the wrapping specification is planned for v0.2.0. The reference adapters in release 0.1.6 send MCP tool calls through the generic tool hooks and wrap no other MCP traffic, as the [adapters README](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/README.md#the-acs-v010-emission-conformance-check) explains.
 
 ## Read Next
 

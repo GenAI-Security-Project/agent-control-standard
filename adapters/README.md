@@ -1,6 +1,6 @@
 # ACS Adapters
 
-Govern an agent you didn't write, without changing its code. This directory holds the Python side of ACS release 0.1.5: hook adapters that wire Claude Code, Codex, Cursor and NVIDIA NAT to a Guardian through **configuration only**, a teaching Guardian to run them against, a gateway that governs an unmodified OpenAI Responses API client, and the tools that check the result. Everything here speaks the ACS wire contract of specification v0.1.0.
+Govern an agent you didn't write, without changing its code. This directory holds the Python side of ACS release 0.1.6: hook adapters that wire Claude Code, Codex, Cursor and NVIDIA NAT to a Guardian through **configuration only**, a teaching Guardian to run them against, a gateway that governs an unmodified OpenAI Responses API client, and the tools that check the result. Everything here speaks the ACS wire contract of specification v0.1.0.
 
 ## What ships here
 
@@ -18,7 +18,7 @@ Pick the row that matches what you want to do. Each one links the page that owns
 | Signature benchmark | Measures signature size and signing and verification time for HMAC-SHA256, ML-DSA-65 and ECDSA-P256, through the same library calls an adapter makes. | `uv run --extra pqc python -m benchmarks.signatures` | [Signature benchmark](../docs/topics/signature-benchmark.md) |
 | Test and conformance suites | `run_conformance.py` runs the emission-conformance check, and separate suites cover the Guardian, the Go interop check and the gateway. | `uv run python run_conformance.py claude` | [Run the checks](#run-the-checks) |
 
-Two more Guardians live in [`reference-implementations/`](../reference-implementations/README.md): a TypeScript Guardian and a Go Guardian, both evaluating AGT policy. The adapters here also work with the Go Guardian, as its [adapter guide](../reference-implementations/agt-go/docs/adapters.md) shows. They don't work with the TypeScript Guardian, which doesn't sign its answers, because the adapters deny every unsigned answer.
+Two more Guardians live in [`reference-implementations/`](../reference-implementations/README.md): a TypeScript Guardian and a Go Guardian, both evaluating AGT policy. The adapters here also work with the Go Guardian, as its [adapter guide](../reference-implementations/agt-go/docs/adapters.md) shows. The TypeScript Guardian signs with HMAC-SHA256 too, but no guide or test connects these adapters to it. It works with its own Claude Code and OpenCode shims.
 
 ## What is a Guardian?
 

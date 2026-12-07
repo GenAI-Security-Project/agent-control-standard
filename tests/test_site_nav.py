@@ -23,7 +23,7 @@ import _docs_build  # noqa: E402
 from _docs_build import DOCS_BASE  # noqa: E402
 from conftest import _NOISE, _strip_css_comments  # noqa: E402
 from site_nav import (  # noqa: E402
-    ANCHOR, DOC_PATH, EXTERNAL, EXTERNAL_URL, REPO_URL, TITLE, ancestor_labels, aria_current_links,
+    ANCHOR, DOC_PATH, EXTERNAL, EXTERNAL_URL, REPO_URL, STATIC_PAGES, TITLE, ancestor_labels, aria_current_links,
     docs_expanded_mismatch, docs_open_labels, landing_open_labels, walk_docs, walk_landing,
 )
 
@@ -125,8 +125,10 @@ BUILD_SIDE = frozenset({"page_not_in_nav", "section_rules", "not_found_base", "n
 
 # Row ceilings for the landing pane, enforced in tests/test_landing_page.py. They live
 # here because the repair message sends the author here to raise them.
-CEILING_WITH_PAGE_OPEN_SET = 20
-CEILING_WITH_EVERY_GROUP_CLOSED = 12
+# 21 and 14 since the AgBOM Viewer became a top-level entry (2026-12-04). At 1366x768 with the landing page's
+# default open set, the last pane row (Slack) ends at 724 px, inside the fold.
+CEILING_WITH_PAGE_OPEN_SET = 21
+CEILING_WITH_EVERY_GROUP_CLOSED = 14
 
 
 def load_mkdocs() -> dict:
@@ -168,7 +170,7 @@ def test_titles_anchors_paths_and_urls_match_their_patterns():
         if EXTERNAL.match(value):
             assert EXTERNAL_URL.match(value), value
         else:
-            assert DOC_PATH.match(value), value
+            assert DOC_PATH.match(value) or value in STATIC_PAGES, value
     nav = cfg["extra"]["acs_nav"]
     for section in nav["landing_sections"]:
         assert TITLE.match(section["title"]), section["title"]
@@ -176,6 +178,12 @@ def test_titles_anchors_paths_and_urls_match_their_patterns():
     for resource in nav["external_resources"]:
         assert TITLE.match(resource["title"]), resource["title"]
         assert EXTERNAL_URL.match(resource["url"]), resource["url"]
+
+
+def test_the_agbom_viewer_is_a_top_level_menu_entry():
+    # Top level, so the entry shows with every group closed instead of two levels down.
+    assert {"AgBOM Viewer": "spec/inspect/agbom-viewer/index.html"} in load_mkdocs()["nav"]
+    assert "spec/inspect/agbom-viewer/" not in acs_nav()["out_of_nav_prefixes"]
 
 
 def test_repo_url_and_the_three_resources_are_the_literals():
@@ -274,13 +282,14 @@ def test_landing_sections_anchors_match_the_landing_sections_in_order():
 
 def test_out_of_nav_prefixes_are_declared_and_end_with_a_slash():
     prefixes = acs_nav()["out_of_nav_prefixes"]
-    assert prefixes == ["spec/instrument/a2a/hooks/", "spec/inspect/agbom-viewer/"]
+    assert prefixes == ["spec/instrument/a2a/hooks/"]
     assert all(p.endswith("/") for p in prefixes)
 
 
 def test_nav_order_puts_faq_at_the_top_level_and_drops_acs_home():
     titles = [next(iter(entry)) for entry in load_mkdocs()["nav"]]
-    assert titles == ["Trustworthy Agents", "ACS", "FAQ", "Topics", "Concepts", "Specification", "About"]
+    assert titles == ["Trustworthy Agents", "ACS", "FAQ", "Topics", "Labs", "AgBOM Viewer", "Concepts",
+                      "Specification", "About"]
 
 
 def test_mkdocs_build_surface_is_pinned():
@@ -351,8 +360,6 @@ def samples(built_docs, landing_rows) -> dict[str, Path]:
     chosen["not_found"] = rows["not_found"] = built_docs / "404.html"
     mkdocs_pages = _built_mkdocs_pages(built_docs)
     for index, prefix in enumerate(acs_nav()["out_of_nav_prefixes"]):
-        if prefix == "spec/inspect/agbom-viewer/":
-            continue  # The standalone viewer uses its own header.
         found = [path for path in mkdocs_pages if path.name == "index.html"
                  and path.is_relative_to(built_docs / prefix)]
         assert found, REPAIR["prefix_matches_nothing"].format(prefix=prefix)
@@ -904,6 +911,21 @@ def test_built_pages_carry_no_handler_or_script_scheme(built_docs, page):
     for built in sorted(built_docs.rglob("*.html")):
         found = _handlers_and_schemes(built.read_text(encoding="utf-8"))
         assert not found, REPAIR["handler"].format(page=built.relative_to(built_docs).as_posix(), found=found)
+
+
+def test_built_viewer_links_to_inspect_and_the_published_guides(built_docs):
+    viewer_dir = "spec/inspect/agbom-viewer/"
+    markup = (built_docs / viewer_dir / "index.html").read_text(encoding="utf-8")
+    links = [attrs for tag, attrs in _Tags(markup).tags if tag == "a" and "href" in attrs]
+    viewer_url = urljoin(DOCS_BASE, viewer_dir)
+    index_url = urljoin(DOCS_BASE, "spec/inspect/")
+    assert [urljoin(viewer_url, link["href"]) for link in links if link.get("id") == "inspect-link"] == [index_url]
+    assert _built_path(built_docs, index_url).is_file()
+    hrefs = {link["href"] for link in links}
+    for name in ("agbom_viewer_local", "agbom_viewer_museum"):
+        guide_path = f"spec/inspect/{name}/"
+        assert urljoin("https://owaspacs.org/docs/", guide_path) in hrefs
+        assert _built_path(built_docs, urljoin(DOCS_BASE, guide_path)).is_file()
 
 
 def test_built_site_carries_no_override_bookkeeping(built_docs):

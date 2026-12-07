@@ -1,0 +1,155 @@
+{
+  "specFormat": "CycloneDX",
+  "specVersion": "2.0-dev",
+  "inventories": [
+    {
+      "subject": {
+        "refId": "financial-filings-review-assistant",
+        "type": "application",
+        "name": "Financial Filings Review Assistant",
+        "version": "1.0",
+        "description": "Reads filing excerpts and classifies the tone of financial text.",
+        "properties": [
+          {
+            "name": "acs:vendor",
+            "value": "Example Filings Lab"
+          }
+        ]
+      },
+      "components": [
+        {
+          "refId": "finbert",
+          "type": "machine-learning-model",
+          "name": "ProsusAI/finbert",
+          "version": "2f829913",
+          "properties": [
+            {
+              "name": "acs:provider",
+              "value": "ProsusAI"
+            },
+            {
+              "name": "acs:endpoint",
+              "value": "https://models.example.com/finbert"
+            },
+            {
+              "name": "acs:provenance:provenance_id",
+              "value": "p-model"
+            },
+            {
+              "name": "acs:provenance:origin",
+              "value": "system"
+            },
+            {
+              "name": "acs:provenance:source_id",
+              "value": "config.yml"
+            },
+            {
+              "name": "acs:model:context_window",
+              "value": "512"
+            }
+          ],
+          "externalReferences": [
+            {
+              "type": "bom",
+              "url": "urn:cdx:cbffaabe-7e96-4f10-b55b-c203a87371b9/1#pkg:huggingface/ProsusAI/finbert@2f829913"
+            }
+          ]
+        },
+        {
+          "refId": "filings-mcp-server",
+          "type": "service",
+          "name": "Filings",
+          "version": "3",
+          "properties": [
+            {
+              "name": "acs:kind",
+              "value": "mcp_server"
+            },
+            {
+              "name": "acs:provenance:provenance_id",
+              "value": "p-server"
+            },
+            {
+              "name": "acs:provenance:origin",
+              "value": "system"
+            },
+            {
+              "name": "acs:provenance:source_id",
+              "value": "config.yml"
+            }
+          ],
+          "endpoints": [
+            "https://example.org/filings/mcp"
+          ]
+        },
+        {
+          "refId": "read-filing-tool",
+          "type": "application",
+          "name": "Read filing",
+          "version": "1",
+          "properties": [
+            {
+              "name": "acs:kind",
+              "value": "tool"
+            },
+            {
+              "name": "acs:provider",
+              "value": "Example Filings Lab"
+            },
+            {
+              "name": "acs:provenance:provenance_id",
+              "value": "p-tool"
+            },
+            {
+              "name": "acs:provenance:origin",
+              "value": "system"
+            },
+            {
+              "name": "acs:provenance:source_id",
+              "value": "config.yml"
+            },
+            {
+              "name": "acs:tool:capability",
+              "value": "filings.read"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "properties": [
+    {
+      "name": "acs:agbom_version",
+      "value": "0.1.0"
+    },
+    {
+      "name": "acs:agbom_hash",
+      "value": "00ab024ce13578802ca66028b9a64f395ac2fae75acb4358bd3a1cdfa2ac1e8c"
+    },
+    {
+      "name": "acs:generated_at",
+      "value": "2026-11-24T14:15:00Z"
+    }
+  ],
+  "blueprints": [
+    {
+      "name": "Observed composition",
+      "modelTypes": [
+        "operational"
+      ],
+      "relationships": [
+        {
+          "ref": "filings-mcp-server",
+          "custom": [
+            {
+              "type": "acs:exposes-tool",
+              "targets": [
+                "read-filing-tool"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
