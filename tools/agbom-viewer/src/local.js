@@ -1,5 +1,5 @@
 import { aibomDocumentLink, compareSnapshots, corroborateDiff, inspectModelIdentity, modelEntries,
-  parseBomLink, reportedEvent, resolveReference, sameBomReference, sameValue } from './local-evidence.mjs';
+  referenceTargetsAibom, reportedEvent, resolveReference, sameBomReference, sameValue } from './local-evidence.mjs';
 
 const relationshipRules = rules.filter(({edge}) => edge);
 const personal = new Map();
@@ -141,39 +141,26 @@ function eventEvidence(event, captures) {
   return card;
 }
 
-function modelAssociationCard(current, component, association, cdxRefs, copyConflict) {
+function modelAssociationCard(current, component, association, cdxRefs) {
   const {record, location, aibom} = association;
   // Pair the row with one CycloneDX model, trying three tiers in order: a
-  // model whose link names the association's AIBOM entry, then a model whose
-  // link points into this AIBOM's document, then the only CycloneDX model
-  // with this ID. rowCdxModel pairs nothing when a tier leaves more than one
-  // model, even identical copies, since a guess would credit the wrong file.
-  // An ACS row keeps its verdict when other CycloneDX models share its ID:
-  // the ACS component is the identity, and the CycloneDX model only fills
-  // the fields it lacks.
+  // model whose link names the association's entry, then a model whose link
+  // names this AIBOM, then the only CycloneDX model with this ID.
   const entries = aibom ? modelEntries(aibom) : [];
   const aibomDocument = aibom ? aibomDocumentLink(aibom) : undefined;
   const resolve = (reference) => resolveReference(entries, reference, aibomDocument);
   const selected = typeof record.aibomComponentRef === 'string' && record.aibomComponentRef
     ? resolve(record.aibomComponentRef) : [];
-  const refLinks = cdxRefs.map((ref) => ({ref, link: parseBomLink(ref.value)}));
-  // Only a link into this AIBOM's document can pair, the same rule the verdict applies.
-  const sameDocument = refLinks.filter(({link}) => aibomDocument && link && sameBomReference(link.document, aibomDocument));
-  const sameEntry = sameDocument.filter(({link}) => resolve(link).some((entry) => selected.includes(entry)));
-  // The same CycloneDX models renderAibomReference reads links from, so an
-  // ACS row never borrows from a model whose links the verdict cannot see.
-  const models = current.cdxComponents.filter(({value}) =>
-    value.refId === component.value.id && value.type === 'machine-learning-model')
-    .map(({value, path}) => ({cdxModel: value, modelPath: path}));
-  const hit = rowCdxModel(component, sameEntry.length ? sameEntry.map(({ref}) => ref)
-    : sameDocument.length ? sameDocument.map(({ref}) => ref) : models);
-  // The verdict reads the paired model's links only, so another model's link
-  // to a different entry cannot make the match ambiguous.
-  const links = refLinks.flatMap(({ref, link}) => link ? [{...link, path: ref.path, cdxModel: ref.cdxModel}] : []);
-  const pairedLinks = hit && links.some(({cdxModel}) => cdxModel === hit.cdxModel)
-    ? links.filter(({cdxModel}) => cdxModel === hit.cdxModel) : links;
+  const targetsAibom = (link) => referenceTargetsAibom(entries, link, aibomDocument);
+  const documentRefs = cdxRefs.filter(({bomLink}) => bomLink && targetsAibom(bomLink));
+  const sameEntry = documentRefs.filter(({bomLink}) => resolve(bomLink).some((entry) => selected.includes(entry)));
+  const models = cdxModelsForRow(current, component).map(({value, path}) => ({cdxModel: value, modelPath: path}));
+  const hit = rowCdxModel(component, sameEntry.length ? sameEntry : documentRefs.length ? documentRefs : models);
+  const paired = hit ? cdxRefs.filter(({cdxModel}) => cdxModel === hit.cdxModel) : cdxRefs;
+  const links = paired.flatMap(({bomLink, path}) => bomLink ? [{...bomLink, path}] : []);
+  const copyConflict = paired.some(({conflicts}) => conflicts?.some(({file}) => file === association.aibomFile));
   const outcome = copyConflict ? { status: 'Insufficient evidence', detail: 'Resolve the AIBOM copy conflict before verifying model identity.' } :
-    inspectModelIdentity(pairedModel(component, hit), association, pairedLinks.filter(({fragment}) => fragment !== undefined));
+    inspectModelIdentity(pairedModel(component, hit), association, links.filter(({fragment}) => fragment !== undefined));
   const sources = {
     acs: {label: 'ACS AgBOM source', file: current.acsFile, prefix: component.path},
     association: {label: 'Association source', file: association.file, prefix: location},
@@ -199,9 +186,10 @@ function modelAssociationCard(current, component, association, cdxRefs, copyConf
       (links.length && aibomLink ? '' : ' · BOM revision ' + (aibom.version ?? 'Not supplied'))));
     if (links.length && aibomLink && !copyConflict) {
       const matches = links.some(({document}) => sameBomReference(document, aibomLink));
-      card.append(element('p', '', matches ?
-        'The CycloneDX BOM-Link matches this document UUID and BOM revision.' : 'CycloneDX BOM-Link differs from this document UUID or BOM revision.'));
-      if (!matches) {
+      if (matches) card.append(element('p', '', 'The CycloneDX BOM-Link matches this document UUID and BOM revision.'));
+      else if (links.some(targetsAibom)) card.append(element('p', '', 'The AIBOM model records the whole CycloneDX BOM-Link.'));
+      else {
+        card.append(element('p', '', 'CycloneDX BOM-Link differs from this document UUID or BOM revision.'));
         const failures = [
           ...links.map(({reference, path}) => ({source: 'cdx', label: 'BOM-Link', value: reference, path})),
           {source: 'aibom', label: 'Document serial number', value: aibom.serialNumber, path: ['serialNumber']},
@@ -218,7 +206,7 @@ function modelAssociationCard(current, component, association, cdxRefs, copyConf
   return card;
 }
 
-localModelEvidence = (current, component, cdxRefs, copyConflict) => {
+localModelEvidence = (current, component, cdxRefs) => {
   const matches = items(current.associations).filter(({record}) => record.modelId === component.value.id);
   if (!matches.length) return [];
   // Two model entries with this ID, in the ACS AgBOM or as standalone
@@ -226,7 +214,7 @@ localModelEvidence = (current, component, cdxRefs, copyConflict) => {
   if (ambiguousModelId(current, component)) {
     return [element('p', 'diagnostics', 'Insufficient evidence · The association points to an ambiguous AgBOM model ID.')];
   }
-  return matches.map((association) => modelAssociationCard(current, component, association, cdxRefs, copyConflict));
+  return matches.map((association) => modelAssociationCard(current, component, association, cdxRefs));
 };
 
 function selectPersonal() {
@@ -313,7 +301,7 @@ function populate(result) {
   if (result.notices.length) {
     const details = element('details', '', element('summary', '', 'Local data notices (' + result.notices.length + ')'),
       element('ul', '', ...result.notices.map((note) => element('li', '', note))));
-    details.open = result.limitReached || !groups.size;
+    details.open = result.filesSkipped || !groups.size;
     notices.append(details);
   }
   if (result.scenarioIssue) notices.append(element('p', 'muted', 'Developer-support evidence unavailable · ' + result.scenarioIssue));

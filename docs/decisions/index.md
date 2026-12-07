@@ -14,6 +14,24 @@ This log leaves out private vulnerability reports and anything about an unfixed 
 
 ## Decisions
 
+### D-056: Version the specification by spec tag
+
+**Date:** 2026-12-03 · **Decided by:** project leads · **Status:** decided, change pending. Supersedes part of D-014.
+
+Each branch holds one `specification/` folder, with no version in its path. Each schema's `$id` keeps the specification version, under the base [D-014](#d-014-base-schema-identifiers-on-the-repository) set. A specification version is published when its locked `spec-vX.Y.Z` tag lands on a reviewed commit on `main`, and a tag ruleset stops anyone from moving or deleting a published tag. Published schema files never change, so a fix ships as a new patch version, such as 0.2.1, which still negotiates with 0.2.0. A Guardian or SDK that speaks two versions carries both sets of schemas, taken from their tags.
+
+This replaces D-014's rule that every schema lives at the path its `$id` declares. D-014's base and its versioned `$id` stay. The 0.1 schema files changed in place through release 0.1.5, as [D-049](#d-049-promote-integration-as-015-then-branch-02) recorded, so the rule that published files never change applies from 0.2 on, and the published v0.1.0 URIs keep resolving.
+
+**Source:** the project leads' Slack thread on specification versioning, settled on 2026-12-03. [Issue #784](https://github.com/GenAI-Security-Project/agent-control-standard/issues/784) carries the work.
+
+### D-055: Support only CycloneDX 2.0 in ACS 0.2
+
+**Date:** 2026-11-27 · **Decided by:** project leads and the AgBOM workstream lead · **Status:** decided, spec change pending
+
+ACS 0.2 drops CycloneDX 1.6 and supports CycloneDX 2.0 as the AgBOM's CycloneDX serialization. Nothing in the project had serialized, emitted or deployed CycloneDX 1.6. Until CycloneDX 2.0 is final, the mapping targets the pinned 2.0 draft, and the handshake's `agbom_serializations_supported` names it `cyclonedx-2.0-dev`. Once the mapping is validated against the final CycloneDX 2.0 schema, the value becomes `cyclonedx-2.0`.
+
+**Source:** [Discussion #694](https://github.com/GenAI-Security-Project/agent-control-standard/discussions/694) and [issue #670](https://github.com/GenAI-Security-Project/agent-control-standard/issues/670).
+
 ### D-054: Ship the FinBot lab with the repository
 
 **Date:** 2026-11-26 · **Decided by:** a project lead · **Status:** decided
@@ -335,7 +353,7 @@ Every pull request targets `integration`. `main` publishes the site and the sche
 
 ### D-014: Base schema identifiers on the repository
 
-**Date:** 2026-09-09 · **Decided by:** project lead · **Status:** decided
+**Date:** 2026-09-09 · **Decided by:** project lead · **Status:** decided. Partly superseded by D-056.
 
 Schema `$id` values sit under the GitHub organization and repository path, not a project domain, so schema identity survives a domain or hosting change. Every schema lives at the path its `$id` declares, and `$id` carries the specification version, not the release version.
 

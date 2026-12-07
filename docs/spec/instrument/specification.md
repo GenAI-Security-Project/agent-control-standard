@@ -15,7 +15,7 @@ A deployment that implements **ACS-Core** (this section's mandatory baseline) is
     - An ASK that gets no answer in time means deny ([D-043](../../decisions/index.md#d-043-treat-ask-as-a-soft-deny)).
     - Shared-secret signing serves one trust domain, and public-key signing serves agents that cross trust domains ([D-047](../../decisions/index.md#d-047-use-symmetric-keys-inside-a-trust-domain-and-asymmetric-keys-across-trust-domains)).
 
-    Notes headed "In release 0.1.5" say what the reference implementations do today. [What runs in release 0.1.5](./README.md#what-runs-in-release-015) lists them.
+    Notes headed "In release 0.1.6" say what the reference implementations do today. [What runs in release 0.1.6](./README.md#what-runs-in-release-016) lists them.
 
 ## 1. Design Principles
 
@@ -48,7 +48,7 @@ flowchart LR
 ```
 
 !!! note "Non-normative: policy engines"
-    The diagram's Cedar/Rego label names the engines the interface allows. Rego is the reference language in specification v0.1.0, and a Cedar binding is planned for specification v0.2.0 (§12.1, [D-006](../../decisions/index.md#d-006-use-rego-as-the-reference-policy-language)). In release 0.1.5, every reference Guardian runs the deterministic layer only, and none ships an agent layer.
+    The diagram's Cedar/Rego label names the engines the interface allows. Rego is the reference language in specification v0.1.0, and a Cedar binding is planned for specification v0.2.0 (§12.1, [D-006](../../decisions/index.md#d-006-use-rego-as-the-reference-policy-language)). In release 0.1.6, every reference Guardian runs the deterministic layer only, and none ships an agent layer.
 
 ### 2.1 End-to-end flow
 
@@ -116,7 +116,7 @@ sequenceDiagram
 
 `on_decision_failure` is negotiated in the handshake, so it cannot govern a handshake that never completes. When `handshake/hello` fails — the Guardian is unreachable, silent past the deployment's connection timeout, or errors without producing a ServerHello — the Observed Agent applies its **startup posture**, configured out of band: `proceed` starts the session unguarded, `refuse` does not start it. The default is `proceed`, matching `on_decision_failure`, so a Guardian outage does not block new sessions.
 
-!!! note "In release 0.1.5"
+!!! note "In release 0.1.6"
     The leads decided that deny is the default and that the startup posture follows it ([D-036](../../decisions/index.md#d-036-default-the-failure-posture-to-deny)), and the text above has not changed yet. The reference adapters already default to `refuse`: a session whose handshake gets no answer denies every step unless the hook's own environment sets `ACS_STARTUP_POSTURE=proceed`. In enforce mode, the gateway denies every step of a session whose handshake failed.
 
 A Guardian that answers with a refusal (`SESSION_REFUSED`, `UNSUPPORTED_VERSION`, `PROVENANCE_REQUIRED`) has decided; the startup posture applies only when no answer arrives. A session started unguarded MUST be recorded in the deployment's own audit log — there is no Guardian to receive the event — and SHOULD be surfaced on Trace as an `acs.decision.failure` event with class `handshake_failure` and posture `fail_open` on the session span when the deployment claims ACS-Trace. The Observed Agent SHOULD retry the handshake for subsequent sessions. Whether a Guardian can attach mid-flight to a session that started unguarded is undefined in v0.1; renegotiation is deferred to v0.2 alongside `system/handshake_renegotiate` (§13).
@@ -224,7 +224,7 @@ A step suffers a **decision failure** when no usable decision arrives within the
 
 Every decision failure MUST be recorded as an audit event, under either posture. Under `proceed` the record makes the bypass visible rather than silent, and under `deny` it shows why the step was blocked. The Observed Agent records it in the deployment's own audit log, the rule §4.1 sets for a session started unguarded, and SHOULD also emit it as an `acs.decision.failure` event when the deployment claims ACS-Trace ([Trace Events](../trace/events.md)). At `sessionEnd`, the Observed Agent SHOULD report how many failures it recorded in each failure class, in `summary.decision_failures`. A reader treats a session that ends without that count as unmeasurable. When a decision does arrive within the timeout, the agent MUST honor it regardless of the posture. Fail-open trades enforcement for availability under disruption: an adversary who can disrupt the channel converts control into audit. Deployments for which that trade is unacceptable set `on_decision_failure: deny`.
 
-!!! note "In release 0.1.5"
+!!! note "In release 0.1.6"
     The leads decided to change these rules, and the text above has not changed yet. Deny becomes the default ([D-036](../../decisions/index.md#d-036-default-the-failure-posture-to-deny)), only the Observed Agent's own configuration can opt into `proceed` ([D-045](../../decisions/index.md#d-045-only-the-observed-agents-own-configuration-can-opt-into-proceed)), and a refusal, an integrity failure or an HTTP 429 blocks the step whatever the posture says ([D-040](../../decisions/index.md#d-040-split-decision-failures-from-refusals), [D-046](../../decisions/index.md#d-046-treat-http-429-as-a-refusal)).
 
     The reference implementations differ in what they ship today:
@@ -233,9 +233,9 @@ Every decision failure MUST be recorded as an audit event, under either posture.
     - The adapters treat an HTTP 429 with no JSON-RPC body as a decision failure, so it follows the posture. The gateway denies it.
     - The gateway in enforce mode always denies, and no ServerHello can loosen it.
     - The example Guardian and the Go Guardian declare `on_decision_failure: deny` by default.
-    - The TypeScript Guardian (AGT) declares `proceed`, the default this text sets.
+    - The TypeScript Guardian (AGT) declares `proceed`, the default this text sets. Its shims block the step on an answer whose signature fails, and on an HTTP 4xx other than 408, a 429 included, whatever the posture.
 
-    [What runs in release 0.1.5](./README.md#what-runs-in-release-015) links each implementation's README.
+    [What runs in release 0.1.6](./README.md#what-runs-in-release-016) links each implementation's README.
 
 ### 6.5 MODIFY-incapable clients (normative)
 
@@ -411,8 +411,8 @@ The registry is crypto-agile: the `{ algorithm, value, key_id }` envelope suppor
 | `ML-DSA-65+ECDSA-P256` | Hybrid | OPTIONAL. Transitional composite for PQC forward-resistance with classical co-signature. |
 | `ML-DSA-65+RSA-PSS-SHA256` | Hybrid | OPTIONAL. Transitional composite. |
 
-!!! note "In release 0.1.5: experimental ML-DSA-65 decision signing"
-    Release 0.1.5 ships ML-DSA-65 decision signing as an experiment, off by default. HMAC-SHA256 stays the default. With `ACS_RESPONSE_SIGNING=ML-DSA-65`, the example Guardian signs each decision, publishes its public key document at `GET /keys`, and binds each signed answer to the request it answers by hash. The adapters and the gateway verify those answers, and [acs-verify](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/docs/acs-verify.md) checks a recorded transcript offline.
+!!! note "In release 0.1.6: experimental ML-DSA-65 decision signing"
+    Release 0.1.6 ships ML-DSA-65 decision signing as an experiment, off by default. HMAC-SHA256 stays the default. With `ACS_RESPONSE_SIGNING=ML-DSA-65`, the example Guardian signs each decision, publishes its public key document at `GET /keys`, and binds each signed answer to the request it answers by hash. The adapters and the gateway verify those answers, and [acs-verify](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/docs/acs-verify.md) checks a recorded transcript offline.
 
     The key document, the request hash field and the handshake fields are lab conventions, not part of this specification, and the release makes no ACS-Crypto claim. [Signing in the adapters](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/docs/signing.md) explains the setup and its limits, and the [signature benchmark](../../topics/signature-benchmark.md) measures the cost.
 
@@ -448,7 +448,7 @@ Spec defines the **interface** to the deterministic-layer engine, not the engine
 | OPA / Rego | v0.1 starting reference |
 | Cedar | v0.2 fast-follow |
 
-!!! note "In release 0.1.5"
+!!! note "In release 0.1.6"
     The TypeScript and Go Guardians evaluate AGT Rego policies through the AGT runtime. The example Guardian has an opt-in OPA backend, `ACS_POLICY_BACKEND=opa`, that denies on every OPA failure. The backend's binding is a lab convention, not part of this specification.
 
 Custom engines plug in by respecting the interface. ACS layers conventions on top: modification format, reasoning format, no external HTTP calls in canonical policies, bundle layout, baseline policy bundle.

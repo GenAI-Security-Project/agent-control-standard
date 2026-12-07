@@ -1,10 +1,10 @@
 # ACS reference implementations
 
-This directory holds the reference Guardians of the OWASP GenAI Security Project Agent Control Standard. A reference implementation is working code that shows the ACS wire contract in use. Release 0.1.5 ships three Guardians, two here and one in [`adapters/`](../adapters/README.md):
+This directory holds the reference Guardians of the OWASP GenAI Security Project Agent Control Standard. A reference implementation is working code that shows the ACS wire contract in use. Release 0.1.6 ships three Guardians, two here and one in [`adapters/`](../adapters/README.md):
 
 | Guardian | Where | Policy | Signs and verifies | Hosts it serves | Start with |
 |---|---|---|---|---|---|
-| TypeScript Guardian | [`agt/`](agt/) | AGT policy through AGT's runtime | No, the wire is unauthenticated | Claude Code and OpenCode, through its own shims | [`agt/README.md`](agt/README.md) |
+| TypeScript Guardian | [`agt/`](agt/) | AGT policy through AGT's runtime | Yes, HMAC-SHA256, with replay protection | Claude Code and OpenCode, through its own shims | [`agt/README.md`](agt/README.md) |
 | Go Guardian | [`agt-go/`](agt-go/) | AGT policy through AGT's runtime, the same checked-in policies | Yes, HMAC-SHA256, with replay protection | Codex and OpenCode examples, and Claude Code, Cursor and NAT through the reference adapters | [`agt-go/README.md`](agt-go/README.md) |
 | Python example Guardian | [`adapters/src/acs/guardian/`](../adapters/src/acs/guardian/) | A small built-in rule set, or OPA as an opt-in lab convention | Yes, HMAC-SHA256, and opt-in ML-DSA-65 decision signing | Claude Code, Cursor and NAT through the reference adapters, and the gateway | [`adapters/docs/guardian/README.md`](../adapters/docs/guardian/README.md) |
 
@@ -38,7 +38,7 @@ A language-independent contract test suite that exercises Guardians through thei
 
 The implementation is expected to follow the ACS wire contract, including every ACS-Core requirement in [conformance.md](../docs/spec/conformance.md#acs-core-mandatory-baseline). It is expected to declare its capabilities accurately in the handshake, and to list any ACS-Core requirement it does not meet in its README.
 
-**Not met yet** by the TypeScript Guardian: its ServerHello is constants, and it does not read the ClientHello.
+**Not met yet** by the TypeScript Guardian: its handshake reads the ClientHello and narrows the methods it evaluates to the client's list, but it leaves two ACS-Core gaps. `steps/subagentStart` and `steps/agentTrigger` return `-32011`, and its replay store lives in memory, so a restart forgets it. Its [status table](agt/README.md#what-this-project-is-and-is-not) lists both.
 
 The Go Guardian negotiates the handshake from the ClientHello and records each ACS-Core requirement it meets, and the tests behind it, in [conformance.md](agt-go/docs/conformance.md).
 
@@ -76,7 +76,7 @@ These repository conventions sit on top of §10.
 - It is read from a file, an environment variable, or a secret store, and is never hard-coded.
 - Neither the secret nor any key derived from it appears in ACS messages, error data, logs, or trace exports.
 
-**Not met yet** by the TypeScript Guardian: it does not sign or verify messages.
+**Not met yet** by the TypeScript Guardian: it signs and verifies HMAC-SHA256 under a configured `key_id`, but it holds one secret at a time, so replacing the secret means restarting the Guardian and every shim with the new value.
 
 The Go Guardian signs and verifies HMAC-SHA256 under a configured `key_id`, reads its secret as base64, and accepts previous keys during a rotation ([configuration.md](agt-go/docs/configuration.md)).
 
@@ -92,7 +92,7 @@ The Go Guardian's `storage.provider` setting selects the store, and `memory` is 
 
 The Guardian is expected to handle concurrent requests safely, whatever threading model its transport uses. Concurrent requests in one session are expected to keep §10.3's replay protection, the audit chain, and policy state consistent. No request is evaluated twice, and no state update is lost.
 
-**Not met yet** by the TypeScript Guardian: it rejects no replay. Two concurrent steps in one session can overwrite each other's information-flow labels.
+**Not met yet** by the TypeScript Guardian: two concurrent steps in one session can overwrite each other's information-flow labels.
 
 The Go Guardian rejects replay and reserves each request and its chain entry atomically, as the replay protection and SessionContext rows of [conformance.md](agt-go/docs/conformance.md) record.
 

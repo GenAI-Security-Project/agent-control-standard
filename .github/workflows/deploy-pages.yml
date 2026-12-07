@@ -35,7 +35,7 @@ jobs:
     # $/ is GitHub's self-repository form: this repository at the commit that is running.
     uses: $/.github/workflows/agbom-viewer.yml
     with:
-      full-suite: ${{ github.event_name == 'pull_request' && github.base_ref == 'integration' }}
+      full-suite: ${{ github.event_name == 'pull_request' && (github.base_ref == 'integration' || github.base_ref == 'release/0.2' || github.base_ref == 'main') }}
 
   test:
     needs: viewer
@@ -44,11 +44,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      # Keep the required status red when the isolated Viewer checks fail.
-      - name: Require Viewer checks
-        if: needs.viewer.result != 'success'
-        run: exit 1
-
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,6 +61,11 @@ jobs:
 
       - name: Run the guards
         run: uv run pytest -v
+
+      # Report the guards even when the isolated Viewer checks fail.
+      - name: Require Viewer checks
+        if: ${{ !cancelled() && needs.viewer.result != 'success' }}
+        run: exit 1
 
   build:
     needs: test

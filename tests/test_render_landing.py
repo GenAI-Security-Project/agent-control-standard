@@ -441,7 +441,7 @@ def test_render_nav_emits_the_pane_in_order():
     expected += [(2, r["title"], r["url"]) for r in NAV.external_resources]
     assert [(depth, label, url) for depth, label, url, _group, _section in rows] == expected
     # The design's count, so a walker and a renderer that drop the same row still fail.
-    assert len(rows) == 70
+    assert len(rows) == 71
     by_label = {row[1]: row for row in rows}
     assert by_label["Trustworthy Agents"][2] == LANDING_ROOT + "docs/"
     assert by_label["FAQ"][2] == LANDING_ROOT + "docs/topics/faq/"
@@ -555,6 +555,25 @@ def test_a_doc_path_outside_the_pattern_raises():
     for path in ("../secrets.md", "a/../../b.md", "page.html", 'x".md'):
         with raises_naming(repr(path), site_nav.DOC_PATH.pattern):
             render_nav(with_nav({"Bad": path}))
+
+
+def test_the_agbom_viewer_entry_links_to_the_viewer_directory():
+    out = render_nav(with_nav({"AgBOM Viewer": "spec/inspect/agbom-viewer/index.html"}))
+    assert '<li><a href="docs/spec/inspect/agbom-viewer/">AgBOM Viewer</a></li>' in out
+
+
+@pytest.mark.parametrize("path", [
+    "spec/inspect/agbom-viewer/viewer.js",
+    "spec/inspect/agbom-viewer/../agbom-viewer/index.html",
+    "spec/inspect/other/index.html",
+    "spec/inspect/agbom-viewer/index.html\n",
+    "spec/inspect/agbom-viewer/",
+])
+def test_only_a_listed_static_page_passes_as_a_non_markdown_entry(path):
+    """A nav value that is not Markdown must equal a STATIC_PAGES entry exactly, so a
+    lookalike path cannot ride on the viewer's exception."""
+    with raises_naming(repr(path), site_nav.DOC_PATH.pattern):
+        render_nav(with_nav({"Bad": path}))
 
 
 def test_bare_string_entry_raises():
