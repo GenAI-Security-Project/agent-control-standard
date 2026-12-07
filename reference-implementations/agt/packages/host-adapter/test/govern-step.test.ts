@@ -1,9 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import type { AuditEvent, AuditSink } from "../src/audit-sink.ts";
+import { createMemoryAppliedRequestStore, type AppliedRequestStore } from "../src/applied-request-store.ts";
+import type { AcsRequestEnvelope } from "../src/build-envelope.ts";
 import type { Hookmap, HookmapRequestHookEntry, HookmapResultHookEntry } from "../src/build-envelope.ts";
 import { governStep, governsTool, type GovernedStep } from "../src/govern-step.ts";
 import { GuardianTimeoutError, type DecisionOrFailure, type GuardianClient } from "../src/guardian-client.ts";
-import type { ResolvedSessionConfig } from "../src/handshake.ts";
+import { SessionConfigStoreFailedError, type ResolvedSessionConfig } from "../src/handshake.ts";
 import type { SessionConfig } from "../src/session-config.ts";
 
 /**
@@ -98,7 +100,7 @@ function recordingSink(): { sink: AuditSink; events: AuditEvent[] } {
  */
 function postureEventAt(events: AuditEvent[], index: number): Extract<AuditEvent, { outcome: "proceeded" | "blocked" }> {
   const event = events[index];
-  if (event === undefined || event.outcome === "ungoverned") {
+  if (event === undefined || (event.outcome !== "proceeded" && event.outcome !== "blocked")) {
     throw new Error(`expected a posture-resolved audit entry at [${index}], got ${JSON.stringify(event)}`);
   }
   return event;
@@ -129,6 +131,7 @@ type Overrides = {
   hookEventName?: string;
   payload?: Record<string, unknown>;
   scopedTool?: string;
+  appliedRequests?: AppliedRequestStore;
 };
 
 /** `governStep`, with this suite's fixtures as the defaults. */
@@ -147,6 +150,7 @@ function governRaw(
     sessionId: "sess-1",
     audit,
     scopedTool: overrides.scopedTool,
+    appliedRequests: overrides.appliedRequests,
   });
 }
 
@@ -752,8 +756,8 @@ describe("governStep — a gate governs only the tools its hookmap entry names",
    * Claude Code's own case, and the reason this is a separate test rather
    * than an assumption: hosts/claude-code/claude-code.hookmap.yaml declares
    * no `tools` key at either of its gates, because each has its own
-   * settings.json matcher already scoping it -- `^(Bash|WebFetch)$` at the
-   * request gate, `^Bash$` at the result gate. What this row measures is
+   * settings.json matcher already scoping it -- `^(Bash|WebFetch|Read)$` at the
+   * request gate, `^(Bash|Read)$` at the result gate. What this row measures is
    * that pair
    * reaching `governStep` and coming back governed -- not that `governsTool`
    * reads an absent list correctly, which it never gets asked here (see the
@@ -1186,5 +1190,413 @@ describe("governsTool — the rule both hosts and governStep share", () => {
    */
   it("answers true for a prototype-named hook rather than reading Object.prototype", () => {
     expect(governsTool(scopedHookmap, "toString", "bash")).toBe(true);
+  });
+});
+
+describe("governStep — re-handshakes once when the Guardian has no handshake on record (-32003)", () => {
+  /** Refuses with -32003 until `renegotiate` runs, then allows. Records each request_id it was asked about. */
+  function forgetfulGuardian(): { guardian: GuardianClient; renegotiate: () => Promise<SessionConfig>; requestIds: string[] } {
+    let negotiated = false;
+    const requestIds: string[] = [];
+    return {
+      guardian: {
+        requestDecision: (envelope) => {
+          requestIds.push(envelope.params.request_id);
+          return Promise.resolve(
+            negotiated
+              ? ({ decisionArrived: true, decision: { decision: "allow" } } satisfies DecisionOrFailure)
+              : ({ decisionArrived: false, failure: { code: -32003, message: "CAPABILITY_NOT_NEGOTIATED" } } satisfies DecisionOrFailure),
+          );
+        },
+        post: () => Promise.reject(new Error("governStep must not use the wire primitive")),
+      },
+      renegotiate: () => {
+        negotiated = true;
+        return Promise.resolve(NEGOTIATED("proceed"));
+      },
+      requestIds,
+    };
+  }
+
+  const governWith = (
+    guardian: GuardianClient,
+    audit: AuditSink,
+    renegotiate?: () => Promise<SessionConfig>,
+    withHookmap: Hookmap = hookmap,
+  ) =>
+    governStep({
+      hookEventName: "OnStep",
+      payload,
+      hookmap: withHookmap,
+      guardian,
+      session: { config: NEGOTIATED("proceed"), failure: undefined },
+      sessionId: "sess-1",
+      audit,
+      renegotiate,
+    });
+
+  it("retries the step with a fresh request after re-handshaking, and honours the decision", async () => {
+    const { sink } = recordingSink();
+    const { guardian, renegotiate, requestIds } = forgetfulGuardian();
+
+    const governed = await governWith(guardian, sink, renegotiate);
+
+    expect(governed.stage).toBe("honoured");
+    expect(governed.decision?.decision).toBe("allow");
+    expect(requestIds).toHaveLength(2);
+    expect(requestIds[1]).not.toBe(requestIds[0]);
+  });
+
+  it("keeps the refusal when the re-handshake fails, so a proceed posture cannot fail open", async () => {
+    const { sink, events } = recordingSink();
+    const { guardian, requestIds } = forgetfulGuardian();
+
+    const governed = await governWith(guardian, sink, () => Promise.reject(new Error("guardian unreachable")));
+
+    expect(governed.stage).not.toBe("honoured");
+    expect(requestIds).toHaveLength(1);
+    expect(postureEventAt(events, 0).outcome).toBe("blocked");
+  });
+
+  it("keeps the refusal when the retry gets no decision, so a proceed posture cannot fail open", async () => {
+    const { sink, events } = recordingSink();
+    let asks = 0;
+    const guardian: GuardianClient = {
+      requestDecision: () => {
+        asks += 1;
+        return Promise.resolve(
+          asks === 1
+            ? ({ decisionArrived: false, failure: { code: -32003, message: "CAPABILITY_NOT_NEGOTIATED" } } satisfies DecisionOrFailure)
+            : ({ decisionArrived: false, failure: new TypeError("fetch failed") } satisfies DecisionOrFailure),
+        );
+      },
+      post: () => Promise.reject(new Error("governStep must not use the wire primitive")),
+    };
+
+    await governWith(guardian, sink, () => Promise.resolve(NEGOTIATED("proceed")));
+
+    expect(asks).toBe(2);
+    expect(postureEventAt(events, 0).outcome).toBe("blocked");
+  });
+
+  it("sends the retry under the timeout the re-handshake negotiated", async () => {
+    const { sink } = recordingSink();
+    const timeouts: (number | undefined)[] = [];
+    const guardian: GuardianClient = {
+      requestDecision: (_envelope, options) => {
+        timeouts.push(options?.timeoutMs);
+        return Promise.resolve(
+          timeouts.length === 1
+            ? ({ decisionArrived: false, failure: { code: -32003, message: "CAPABILITY_NOT_NEGOTIATED" } } satisfies DecisionOrFailure)
+            : ({ decisionArrived: true, decision: { decision: "allow" } } satisfies DecisionOrFailure),
+        );
+      },
+      post: () => Promise.reject(new Error("governStep must not use the wire primitive")),
+    };
+
+    await governWith(guardian, sink, () =>
+      Promise.resolve({ timeout_config: { default_ms: 1234 }, on_decision_failure: "deny" } satisfies SessionConfig),
+    );
+
+    expect(timeouts).toEqual([5000, 1234]);
+  });
+
+  it("measures an ask's expiry from the retry, not from the refused request", async () => {
+    const { sink } = recordingSink();
+    const { guardian: refusing } = forgetfulGuardian();
+    let asks = 0;
+    const guardian: GuardianClient = {
+      ...refusing,
+      requestDecision: (envelope, options) =>
+        ++asks === 1
+          ? refusing.requestDecision(envelope, options)
+          : Promise.resolve({
+              decisionArrived: true,
+              decision: {
+                decision: "ask",
+                reasoning: "approval required",
+                ask_details: { approver: { type: "user" }, question: "ok?", timeout_seconds: 1, timeout_disposition: "allow" },
+              },
+            } satisfies DecisionOrFailure),
+    };
+
+    const askingHookmap: Hookmap = {
+      host: "test-host",
+      hooks: { OnStep: { ...ON_STEP, decisions: { ...ON_STEP.decisions, ask: { output: { outcome: { value: "ask" } } } } } },
+    };
+
+    // A re-handshake slower than the ask's whole one-second window.
+    const governed = await governWith(
+      guardian,
+      sink,
+      async () => {
+        await Bun.sleep(1_100);
+        return NEGOTIATED("proceed");
+      },
+      askingHookmap,
+    );
+
+    expect(governed.decision?.decision).toBe("ask");
+  });
+
+  it("retries under a config the re-handshake negotiated but could not store", async () => {
+    const { sink } = recordingSink();
+    const { guardian, renegotiate, requestIds } = forgetfulGuardian();
+
+    const governed = await governWith(guardian, sink, async () => {
+      await renegotiate();
+      throw new SessionConfigStoreFailedError("disk full", { config: NEGOTIATED("proceed") });
+    });
+
+    expect(governed.stage).toBe("honoured");
+    expect(governed.decision?.decision).toBe("allow");
+    expect(requestIds).toHaveLength(2);
+  });
+
+  it("treats -32003 as a refusal when the caller gave no way to re-handshake", async () => {
+    const { sink, events } = recordingSink();
+    const { guardian, requestIds } = forgetfulGuardian();
+
+    await governWith(guardian, sink);
+
+    expect(requestIds).toHaveLength(1);
+    expect(postureEventAt(events, 0).outcome).toBe("blocked");
+  });
+});
+
+describe("governStep: a request id derived from the host's call id", () => {
+  // buildEnvelope derives a request's id from the host's call id, so a host
+  // that asks twice about one call sends the same id twice. A Guardian
+  // enforcing Specification §10.3 answers the repeat with REPLAY_DETECTED,
+  // which carries no decision and would otherwise go to the posture.
+  const paired: Hookmap = { host: "test-host", hooks: { OnStep: { ...ON_STEP, call_id: "$.call" } } };
+  const pairedPayload = { ...payload, call: "call-1" };
+  const REPLAY = { decisionArrived: false, failure: { code: -32005, message: "duplicate request_id" } } as const;
+  const ALLOW = { decisionArrived: true, decision: { type: "decision", decision: "allow" } } as unknown as DecisionOrFailure;
+
+  function scripted(answers: DecisionOrFailure[]): { guardian: GuardianClient; sent: string[] } {
+    const sent: string[] = [];
+    return {
+      sent,
+      guardian: {
+        requestDecision: (envelope) => {
+          sent.push(envelope.params.request_id);
+          return Promise.resolve(answers.shift() ?? REPLAY);
+        },
+        post: () => Promise.reject(new Error("governStep must not use the wire primitive")),
+      },
+    };
+  }
+
+  it("retries once with a fresh random id, and honours the decision that arrives", async () => {
+    const { sink, events } = recordingSink();
+    const { guardian, sent } = scripted([REPLAY, ALLOW]);
+
+    const governed = await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload });
+
+    expect(governed.stage).toBe("honoured");
+    expect(governed.decision?.decision).toBe("allow");
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).not.toBe(sent[0]);
+    expect(events).toHaveLength(0);
+  });
+
+  it("retries only once, and a second REPLAY_DETECTED leaves the first refusal standing (issue #32)", async () => {
+    const { sink, events } = recordingSink();
+    const { guardian, sent } = scripted([REPLAY, REPLAY]);
+
+    const governed = await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload });
+
+    expect(sent).toHaveLength(2);
+    expect(governed.stage).toBe("delivery");
+    expect(governed.decision?.decision).toBe("deny");
+    // Only a decision replaces the refusal, so the entry names the first request.
+    expect(events).toHaveLength(1);
+    expect(events[0]?.request_id).toBe(sent[0]);
+    expect(events[0]).toMatchObject({ failure: { kind: "refused" } });
+  });
+
+  it("keeps the refusal when the retry times out, so a stalled retry cannot become an allow", async () => {
+    const { sink, events } = recordingSink();
+    const { guardian, sent } = scripted([REPLAY, { decisionArrived: false, failure: new GuardianTimeoutError(120) }]);
+
+    const governed = await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload });
+
+    expect(sent).toHaveLength(2);
+    expect(governed.decision?.decision).toBe("deny");
+    expect(events[0]).toMatchObject({ posture: "proceed", outcome: "blocked", failure: { kind: "refused" } });
+  });
+
+  it("audits the derived request_id apart from the random JSON-RPC id when no decision arrives", async () => {
+    const { sink, events } = recordingSink();
+    const { guardian, sent } = scripted([{ decisionArrived: false, failure: new GuardianTimeoutError(120) }]);
+
+    await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload });
+
+    expect(events).toHaveLength(1);
+    expect(events[0]?.request_id).toBe(sent[0]);
+    expect(events[0]?.rpc_id).not.toBe(sent[0]);
+  });
+
+  it("does not retry at the result gate, whose own id is always random", async () => {
+    const { sink } = recordingSink();
+    const { guardian, sent } = scripted([REPLAY, ALLOW]);
+    const resultHookmap: Hookmap = { host: "test-host", hooks: { OnResult: { ...ON_RESULT, call_id: "$.call" } } };
+
+    await governRaw(guardian, sink, undefined, {
+      hookmap: resultHookmap,
+      hookEventName: "OnResult",
+      payload: { ...resultPayload, call: "call-1" },
+    });
+
+    expect(sent).toHaveLength(1);
+  });
+
+  // Issue #351. The result hook runs on its own, on one host in a process
+  // that never saw the retry, so which request it names is a property of
+  // the record the request gate leaves, not of anything the result gate
+  // can work out. These pin that record and what the result does with it.
+  const resultHookmap: Hookmap = { host: "test-host", hooks: { OnResult: { ...ON_RESULT, call_id: "$.call" } } };
+
+  /** Every envelope that went out, whole -- `scripted` keeps only the request id. */
+  function capturing(answers: DecisionOrFailure[]): { guardian: GuardianClient; sent: AcsRequestEnvelope[] } {
+    const sent: AcsRequestEnvelope[] = [];
+    return {
+      sent,
+      guardian: {
+        requestDecision: (envelope) => {
+          sent.push(envelope);
+          return Promise.resolve(answers.shift() ?? REPLAY);
+        },
+        post: () => Promise.reject(new Error("governStep must not use the wire primitive")),
+      },
+    };
+  }
+
+  async function governResult(store: AppliedRequestStore | undefined): Promise<AcsRequestEnvelope> {
+    const { sink } = recordingSink();
+    const { guardian, sent } = capturing([ALLOW]);
+    await governRaw(guardian, sink, undefined, {
+      hookmap: resultHookmap,
+      hookEventName: "OnResult",
+      payload: { ...resultPayload, call: "call-1" },
+      appliedRequests: store,
+    });
+    return sent[0]!;
+  }
+
+  it("records the retry's id as the request the host acted on, so the result names it", async () => {
+    const { sink } = recordingSink();
+    const store = createMemoryAppliedRequestStore();
+    const { guardian, sent } = scripted([REPLAY, ALLOW]);
+
+    await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+    expect(store.get(sent[0]!)).toBe(sent[1]!);
+    const result = await governResult(store);
+
+    expect(result.params.payload.request_id_ref).toBe(sent[1]!);
+    expect(result.params.payload.request_id_ref).not.toBe(sent[0]!);
+  });
+
+  it("records nothing when the retry brings back no decision, since the host acts on the first request's refusal", async () => {
+    // Only a decision replaces the REPLAY_DETECTED refusal, so the request the
+    // host acted on is still the derived one, and a record would misname it.
+    const { sink } = recordingSink();
+    const store = createMemoryAppliedRequestStore();
+    const { guardian, sent } = scripted([REPLAY, REPLAY]);
+
+    const governed = await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+
+    expect(sent).toHaveLength(2);
+    expect(governed.decision?.decision).toBe("deny");
+    expect(store.get(sent[0]!)).toBeUndefined();
+  });
+
+  it("clears an earlier retry's record when a later ask about the call is decided without one", async () => {
+    // Helen Oakley's case on PR #355: the stale record would send the result to the earlier retry's decision.
+    const { sink } = recordingSink();
+    const store = createMemoryAppliedRequestStore();
+    const first = scripted([REPLAY, ALLOW]);
+    await govern(first.guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+    expect(store.get(first.sent[0]!)).toBe(first.sent[1]!);
+
+    const second = scripted([ALLOW]);
+    await govern(second.guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+    const result = await governResult(store);
+
+    expect(second.sent).toEqual([first.sent[0]!]);
+    expect(store.get(first.sent[0]!)).toBeUndefined();
+    expect(result.params.payload.request_id_ref).toBe(first.sent[0]!);
+  });
+
+  it("leaves no stale record when a later retry fails to write its own", async () => {
+    // A record that survived would send the result to the first retry's decision.
+    const { sink } = recordingSink();
+    const inner = createMemoryAppliedRequestStore();
+    let writes = 0;
+    const store: AppliedRequestStore = {
+      get: (id) => inner.get(id),
+      clear: (id) => inner.clear(id),
+      set: (id, applied) => {
+        writes += 1;
+        if (writes === 1) inner.set(id, applied);
+      },
+    };
+    const first = scripted([REPLAY, ALLOW]);
+    await govern(first.guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+    const second = scripted([REPLAY, ALLOW]);
+    await govern(second.guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+
+    expect(writes).toBe(2);
+    expect(store.get(first.sent[0]!)).toBeUndefined();
+  });
+
+  it("consumes the record at the result gate, so nothing is left behind", async () => {
+    const { sink } = recordingSink();
+    const store = createMemoryAppliedRequestStore();
+    const { guardian, sent } = scripted([REPLAY, ALLOW]);
+    await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+
+    const result = await governResult(store);
+
+    expect(result.params.payload.request_id_ref).toBe(sent[1]!);
+    expect(store.get(sent[0]!)).toBeUndefined();
+  });
+
+  it("never touches the store for a request with a random id", async () => {
+    const { sink } = recordingSink();
+    const touched: string[] = [];
+    const store: AppliedRequestStore = {
+      get: (id) => (touched.push(`get ${id}`), undefined),
+      set: (id) => void touched.push(`set ${id}`),
+      clear: (id) => void touched.push(`clear ${id}`),
+    };
+    await govern(scripted([ALLOW]).guardian, sink, undefined, { appliedRequests: store });
+
+    expect(touched).toEqual([]);
+  });
+
+  it("records nothing when the first ask is decided, so the result names the derived id", async () => {
+    const { sink } = recordingSink();
+    const store = createMemoryAppliedRequestStore();
+    const { guardian, sent } = scripted([ALLOW]);
+
+    await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload, appliedRequests: store });
+    const result = await governResult(store);
+
+    expect(store.get(sent[0]!)).toBeUndefined();
+    expect(result.params.payload.request_id_ref).toBe(sent[0]!);
+  });
+
+  it("names the derived id at a result gate with no store wired, as before", async () => {
+    const result = await governResult(undefined);
+    const request = (await (async () => {
+      const { sink } = recordingSink();
+      const { guardian, sent } = scripted([ALLOW]);
+      await govern(guardian, sink, undefined, { hookmap: paired, payload: pairedPayload });
+      return sent[0]!;
+    })());
+
+    expect(result.params.payload.request_id_ref).toBe(request);
   });
 });

@@ -295,13 +295,17 @@ def desired_labels() -> list[Label]:
             description="Owning workstream. Maintainers only",
         ),
         Label(
+            name="workstream:agbom", color="c5def5",
+            description="Owning workstream. Maintainers only",
+        ),
+        Label(
             name="workstream:testing", color="c5def5",
             description="Owning workstream. Maintainers only",
         ),
         # Stock GitHub defaults. Not created by Step 2, but relied on by Step 12.
         Label(
             name="help wanted", color="008672",
-            description="Already accepted work. Safe to start without waiting on triage.",
+            description="Already accepted work. Ask a lead to assign it to you.",
         ),
         Label(name="good first issue", color="7057ff", description="Good for newcomers"),
     ]
@@ -526,12 +530,14 @@ def desired_rulesets() -> list[Ruleset]:
     protect-integration also requires `closing-choice`, from the Order's step 3, once a
     project lead has set CLOSING_CHOICE_SINCE. Before that date the check passes every pull
     request with a notice, so requiring it blocks nothing that was open.
+    protect-integration also requires `dco`, which checks every commit for a sign-off.
+    protect-main takes `dco` at the next promotion.
     """
     return [
         Ruleset(
             name="protect-integration",
             target_ref="refs/heads/integration",
-            required_status_checks=("test", "build", "closing-choice"),
+            required_status_checks=("test", "build", "closing-choice", "dco"),
             allowed_merge_methods=("squash",),
         ),
         Ruleset(name="protect-release", target_ref="refs/heads/release/*"),
@@ -1090,7 +1096,13 @@ def _normalize_ruleset(detail: dict) -> dict:
     }
 
 
-FETCH_LIMIT = 500
+# The most rows one `gh ... list` call may return. gh pages through the API itself up
+# to this number, so it is a ceiling, not a page size. It was 500 until the board
+# passed 500 items in November 2026: from then on every nightly run stopped at
+# _reject_truncated and the board went unreconciled for 17 days. The repository held
+# 326 issues and 392 pull requests on 2026-12-03. 5000 leaves years of headroom, and
+# _reject_truncated still stops the run if the board ever reaches it.
+FETCH_LIMIT = 5000
 
 
 def _reject_truncated(rows: list, what: str) -> list:

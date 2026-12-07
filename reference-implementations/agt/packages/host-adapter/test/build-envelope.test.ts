@@ -1,12 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateEnvelope } from "guardian";
+import { createMemoryAppliedRequestStore } from "../src/applied-request-store.ts";
 import {
   buildEnvelope,
   loadHookmap,
   toSessionUuid,
+  toInvocationRequestId,
   modificationDocumentOf,
   type Hookmap,
   type HookmapHookEntry,
@@ -342,24 +344,50 @@ describe("buildEnvelope", () => {
   // through. `unwrapArguments` is module-private and takes a request payload
   // only, so answering an empty bag for an envelope with no arguments is
   // unrepresentable rather than merely discouraged.
-  describe("loadHookmap — outputs.mirrors is validated at load time too", () => {
-    function withHookmapFile(content: string, fn: (path: string) => void): void {
-      const dir = mkdtempSync(join(tmpdir(), "acs-hookmap-mirrors-"));
-      const path = join(dir, "hookmap.yaml");
-      writeFileSync(path, content);
-      try {
-        fn(path);
-      } finally {
-        unlinkSync(path);
-        rmdirSync(dir);
-      }
+  function withHookmapFile(content: string, fn: (path: string) => void): void {
+    const dir = mkdtempSync(join(tmpdir(), "acs-hookmap-"));
+    const path = join(dir, "hookmap.yaml");
+    writeFileSync(path, content);
+    try {
+      fn(path);
+    } finally {
+      unlinkSync(path);
+      rmdirSync(dir);
     }
-    const POST_TOOL_USE =
-      "host: claude-code\nhooks:\n  PostToolUse:\n    acs_method: steps/toolCallResult\n" +
-      "    tool_name: $.tool_name\n    exit_status: { literal: success }\n" +
-      "    decisions:\n" +
-      "      allow: { output: { x: { value: y } } }\n" +
-      "      deny: { output: { x: { value: y } } }\n";
+  }
+  const POST_TOOL_USE =
+    "host: claude-code\nhooks:\n  PostToolUse:\n    acs_method: steps/toolCallResult\n" +
+    "    tool_name: $.tool_name\n    exit_status: { literal: success }\n" +
+    "    decisions:\n" +
+    "      allow: { output: { x: { value: y } } }\n" +
+    "      deny: { output: { x: { value: y } } }\n";
+  describe("loadHookmap — outputs.by_tool is validated at load time", () => {
+    const READ = "from: $.tool_response.file.content, within: $.tool_response";
+    function outputsWith(byTool: string): string {
+      return `${POST_TOOL_USE}    outputs: { from: $.tool_response.stdout, within: $.tool_response, by_tool: ${byTool} }\n`;
+    }
+    it("throws, at load time, when a `by_tool` entry is not a map of paths", () => {
+      withHookmapFile(outputsWith("{ Read: 42 }"), (path) => {
+        expect(() => loadHookmap(path)).toThrow(/"hooks\.PostToolUse\.outputs\.by_tool\.Read" is 42/);
+      });
+    });
+    it("throws, at load time, when a `by_tool` entry carries anything beside `from` and `within`", () => {
+      for (const extra of ["mirrors: [$.tool_response.file.filePath]", "extra: $.tool_response.type", "by_tool: {}"]) {
+        withHookmapFile(outputsWith(`{ Read: { ${READ}, ${extra} } }`), (path) => {
+          expect(() => loadHookmap(path)).toThrow(/"hooks\.PostToolUse\.outputs\.by_tool\.Read" .*only "from" and "within"/);
+        });
+      }
+    });
+    it("throws, at load time, when a `by_tool` entry's `from` is not a field inside its own `within`", () => {
+      withHookmapFile(outputsWith("{ Read: { from: $.tool_input.file_path, within: $.tool_response } }"), (path) => {
+        expect(() => loadHookmap(path)).toThrow(
+          /"hooks\.PostToolUse\.outputs\.by_tool\.Read\.from" .* is not a field inside .*"\$\.tool_response"/,
+        );
+      });
+    });
+  });
+
+  describe("loadHookmap — outputs.mirrors is validated at load time too", () => {
     it("throws, at load time, when `outputs.mirrors` is not a list of strings", () => {
       const broken =
         `${POST_TOOL_USE}    outputs: { from: $.tool_response.stdout, within: $.tool_response, mirrors: 42 }\n`;
@@ -860,6 +888,142 @@ describe("buildEnvelope", () => {
   });
 
   /**
+   * `exit_status.timeout_when` (#466): a host that cuts a step off at its own
+   * timeout says so its own way, so the signal is declared per host in the
+   * hookmap. It can only narrow a failure to `timeout`; a step that exited 0
+   * stays `success`.
+   */
+  describe("exit_status: timeout_when (#466)", () => {
+    // The notice OpenCode 1.18.30 appended when bash cut a command off at its
+    // 2000 ms timeout, captured verbatim in the #434 item 4 run.
+    const OPENCODE_TIMEOUT_OUTPUT =
+      "(no output)\n\n<shell_metadata>\nshell tool terminated command after exceeding timeout 2000 ms. " +
+      "If this command is expected to take longer and is not waiting for interactive input, retry with a " +
+      "larger timeout value in milliseconds.\n</shell_metadata>";
+    const SIGNAL = { path: "$.result.metadata.output", contains: "shell tool terminated command after exceeding timeout" };
+
+    function timeoutHookmap(exitStatus: unknown): Hookmap {
+      return {
+        host: "opencode",
+        hooks: {
+          "tool.execute.after": {
+            acs_method: "steps/toolCallResult",
+            tool_name: "$.tool",
+            outputs: { from: "$.result.output", within: "$.result" },
+            exit_status: exitStatus,
+            decisions: POST_TOOL_USE_DECISIONS,
+          } as unknown as HookmapHookEntry,
+        },
+      };
+    }
+
+    function payloadWith(exit: unknown, output: unknown): Record<string, unknown> {
+      return {
+        session_id: "6c616a11-495a-4f05-878a-c1bfaa29f0e5",
+        tool: "bash",
+        result: { output, metadata: { output, exit, truncated: false } },
+      };
+    }
+
+    function exitStatusFor(exit: unknown, output: unknown, exitStatus: unknown = { from: "$.result.metadata.exit", timeout_when: SIGNAL }): unknown {
+      return buildEnvelope("tool.execute.after", payloadWith(exit, output), timeoutHookmap(exitStatus)).params.payload.exit_status;
+    }
+
+    it("maps a null exit carrying the host's timeout notice to timeout", () => {
+      expect(exitStatusFor(null, OPENCODE_TIMEOUT_OUTPUT)).toBe("timeout");
+    });
+
+    it("keeps a null exit with no such notice as failure", () => {
+      expect(exitStatusFor(null, "(no output)")).toBe("failure");
+    });
+
+    it("maps a non-zero exit carrying the notice to timeout", () => {
+      expect(exitStatusFor(137, OPENCODE_TIMEOUT_OUTPUT)).toBe("timeout");
+    });
+
+    it("never overturns a success: exit 0 stays success even when the output quotes the notice", () => {
+      expect(exitStatusFor(0, OPENCODE_TIMEOUT_OUTPUT)).toBe("success");
+    });
+
+    it("treats an unresolved or non-string signal path as no signal -- failure, not a throw", () => {
+      const noOutput = { session_id: "6c616a11-495a-4f05-878a-c1bfaa29f0e5", tool: "bash", result: { output: "x", metadata: { exit: null } } };
+      expect(buildEnvelope("tool.execute.after", noOutput, timeoutHookmap({ from: "$.result.metadata.exit", timeout_when: SIGNAL })).params.payload.exit_status).toBe("failure");
+      expect(exitStatusFor(null, { text: OPENCODE_TIMEOUT_OUTPUT })).toBe("failure");
+    });
+
+    it("leaves the plain field read unchanged: without timeout_when the same timeout is still failure", () => {
+      expect(exitStatusFor(null, OPENCODE_TIMEOUT_OUTPUT, { from: "$.result.metadata.exit" })).toBe("failure");
+    });
+
+    it("the result envelope carrying timeout validates against the ACS schema", () => {
+      const envelope = buildEnvelope("tool.execute.after", payloadWith(null, OPENCODE_TIMEOUT_OUTPUT), timeoutHookmap({ from: "$.result.metadata.exit", timeout_when: SIGNAL }));
+      expect(() => validateEnvelope(envelope)).not.toThrow();
+    });
+
+    it("the shipped opencode.hookmap.yaml maps the captured timed-out bash result to timeout", () => {
+      const shipped = loadHookmap("hosts/opencode/opencode.hookmap.yaml");
+      const captured = {
+        session_id: "6c616a11-495a-4f05-878a-c1bfaa29f0e5",
+        tool: "bash",
+        callID: "call_de_0",
+        result: { title: "printf ...", output: OPENCODE_TIMEOUT_OUTPUT, metadata: { output: OPENCODE_TIMEOUT_OUTPUT, exit: null, truncated: false } },
+      };
+      expect(buildEnvelope("tool.execute.after", captured, shipped).params.payload.exit_status).toBe("timeout");
+    });
+
+    describe("loadHookmap -- timeout_when is validated at load time", () => {
+      function withHookmapFile(content: string, fn: (path: string) => void): void {
+        const dir = mkdtempSync(join(tmpdir(), "acs-hookmap-timeout-"));
+        const path = join(dir, "hookmap.yaml");
+        writeFileSync(path, content);
+        try {
+          fn(path);
+        } finally {
+          unlinkSync(path);
+          rmdirSync(dir);
+        }
+      }
+
+      const RESULT_GATE =
+        "host: opencode\nhooks:\n  tool.execute.after:\n    acs_method: steps/toolCallResult\n" +
+        "    tool_name: $.tool\n    outputs: { from: $.result.output, within: $.result }\n" +
+        "    decisions:\n" +
+        "      allow: { output: { x: { value: y } } }\n" +
+        "      deny: { output: { x: { value: y } } }\n";
+      const withExitStatus = (yaml: string) => `${RESULT_GATE}    exit_status:\n${yaml}`;
+
+      it("accepts a well-formed timeout_when beside from", () => {
+        const ok = withExitStatus(
+          "      from: $.result.metadata.exit\n      timeout_when: { path: $.result.metadata.output, contains: terminated }\n",
+        );
+        withHookmapFile(ok, (path) => expect(() => loadHookmap(path)).not.toThrow());
+      });
+
+      it("refuses timeout_when beside a literal", () => {
+        const broken = withExitStatus("      literal: success\n      timeout_when: { path: $.result.metadata.output, contains: x }\n");
+        withHookmapFile(broken, (path) =>
+          expect(() => loadHookmap(path)).toThrow(/"hooks\.tool\.execute\.after\.exit_status\.timeout_when" is declared without "exit_status\.from"/),
+        );
+      });
+
+      it("refuses an unknown key, so a typo cannot switch detection off", () => {
+        const broken = withExitStatus("      from: $.result.metadata.exit\n      timeout_when: { path: $.result.metadata.output, contain: x }\n");
+        withHookmapFile(broken, (path) => expect(() => loadHookmap(path)).toThrow(/unknown key\(s\) "contain"/));
+      });
+
+      it("refuses a path that is not JSONPath-lite", () => {
+        const broken = withExitStatus("      from: $.result.metadata.exit\n      timeout_when: { path: result.metadata.output, contains: x }\n");
+        withHookmapFile(broken, (path) => expect(() => loadHookmap(path)).toThrow(/timeout_when"\.path is "result\.metadata\.output"/));
+      });
+
+      it("refuses an empty contains", () => {
+        const broken = withExitStatus("      from: $.result.metadata.exit\n      timeout_when: { path: $.result.metadata.output, contains: \"\" }\n");
+        withHookmapFile(broken, (path) => expect(() => loadHookmap(path)).toThrow(/timeout_when"\.contains must be a non-empty string/));
+      });
+    });
+  });
+
+  /**
    * The request gate cannot be given an `outputs` declaration -- it builds
    * no result payload for one to describe -- but it can declare `tools`. See
    * `HookmapHookEntryCommon.tools`'s own doc comment (build-envelope.ts): a
@@ -1155,5 +1319,148 @@ describe("buildEnvelope", () => {
         ),
       ).toThrow(/PostToolUse.*raw_command/s);
     });
+  });
+});
+
+describe("call_id: pairing a result with its request", () => {
+  const withCallId: Hookmap = {
+    ...hookmap,
+    hooks: {
+      PreToolUse: { ...hookmap.hooks.PreToolUse!, call_id: "$.tool_use_id" } as HookmapHookEntry,
+      PostToolUse: { ...hookmap.hooks.PostToolUse!, call_id: "$.tool_use_id" } as HookmapHookEntry,
+    },
+  };
+  const before = { ...preToolUsePayload, tool_use_id: "toolu_01" };
+  const after = { ...before, hook_event_name: "PostToolUse", tool_response: { stdout: "done" } };
+
+  it("gives the result the request's request_id as request_id_ref, and both validate", () => {
+    const request = buildEnvelope("PreToolUse", before, withCallId);
+    const result = buildEnvelope("PostToolUse", after, withCallId);
+
+    expect(() => validateEnvelope(request)).not.toThrow();
+    expect(() => validateEnvelope(result)).not.toThrow();
+    expect(result.params.payload.request_id_ref).toBe(request.params.request_id);
+    // The JSON-RPC id stays random, so two asks about one call never share it.
+    expect(request.id).not.toBe(request.params.request_id);
+    expect(buildEnvelope("PreToolUse", before, withCallId).id).not.toBe(request.id);
+    expect(result.params.request_id).not.toBe(request.params.request_id);
+  });
+
+  it("derives the id from the session and the call id, so another session's call does not collide", () => {
+    const here = buildEnvelope("PreToolUse", before, withCallId);
+    const elsewhere = buildEnvelope("PreToolUse", { ...before, session_id: "another-session" }, withCallId);
+
+    expect(here.params.request_id).toBe(toInvocationRequestId(toSessionUuid("abc123"), "toolu_01"));
+    expect(here.params.request_id).toMatch(UUID_RE);
+    expect(elsewhere.params.request_id).not.toBe(here.params.request_id);
+  });
+
+  it("falls back to a random request_id and no reference when the host sends no call id", () => {
+    const request = buildEnvelope("PreToolUse", preToolUsePayload, withCallId);
+    const result = buildEnvelope("PostToolUse", { ...preToolUsePayload, tool_response: { stdout: "done" } }, withCallId);
+
+    expect(request.params.request_id).toMatch(UUID_RE);
+    expect(result.params.payload.request_id_ref).toBeUndefined();
+    expect(() => validateEnvelope(result)).not.toThrow();
+  });
+
+  it("sends no reference when the hookmap declares no call_id", () => {
+    const result = buildEnvelope("PostToolUse", after, hookmap);
+
+    expect(result.params.payload.request_id_ref).toBeUndefined();
+  });
+
+  it("names the request the host acted on when the store holds one for the call, and the derived id otherwise", () => {
+    const store = createMemoryAppliedRequestStore();
+    const request = buildEnvelope("PreToolUse", before, withCallId);
+    const retry = "9d2a4c1e-3b7f-4e8a-a1c2-5f6e7d8c9b0a";
+
+    const before_retry = buildEnvelope("PostToolUse", after, withCallId, { appliedRequests: store });
+    expect(before_retry.params.payload.request_id_ref).toBe(request.params.request_id);
+
+    store.set(request.params.request_id, retry);
+    const result = buildEnvelope("PostToolUse", after, withCallId, { appliedRequests: store });
+    expect(result.params.payload.request_id_ref).toBe(retry);
+    expect(() => validateEnvelope(result)).not.toThrow();
+    // The request gate never reads the store: a third ask still sends the derived id.
+    expect(buildEnvelope("PreToolUse", before, withCallId, { appliedRequests: store }).params.request_id).toBe(
+      request.params.request_id,
+    );
+  });
+
+  it("refuses a call_id that is not a path string, as a hookmap fault", () => {
+    const broken: Hookmap = {
+      ...hookmap,
+      hooks: { ...hookmap.hooks, PreToolUse: { ...hookmap.hooks.PreToolUse!, call_id: 7 } as unknown as HookmapHookEntry },
+    };
+
+    expect(() => buildEnvelope("PreToolUse", before, broken)).toThrow(/"call_id"/);
+  });
+});
+
+
+describe("call_id: the real hookmaps, and the derivation pinned", () => {
+  const CLAUDE_CODE = new URL("../../../hosts/claude-code/claude-code.hookmap.yaml", import.meta.url);
+  const LINE = "    call_id: $.tool_use_id\n";
+
+  function loadEdited(edit: (yaml: string) => string): Hookmap {
+    const dir = mkdtempSync(join(tmpdir(), "acs-hookmap-"));
+    const path = join(dir, "hookmap.yaml");
+    writeFileSync(path, edit(readFileSync(CLAUDE_CODE, "utf8")));
+    try {
+      return loadHookmap(path);
+    } finally {
+      unlinkSync(path);
+      rmdirSync(dir);
+    }
+  }
+
+  it("pairs a Claude Code request and result through the shipped hookmap, for a session id that is not a uuid", () => {
+    const shipped = loadHookmap(CLAUDE_CODE.pathname);
+    const before = { ...preToolUsePayload, session_id: "sess-raw-not-a-uuid", tool_use_id: "toolu_01" };
+    const after = { ...before, hook_event_name: "PostToolUse", tool_response: { stdout: "done" } };
+
+    const request = buildEnvelope("PreToolUse", before, shipped);
+    const result = buildEnvelope("PostToolUse", after, shipped);
+
+    expect(result.params.payload.request_id_ref).toBe(request.params.request_id);
+  });
+
+  it("keeps the derivation stable, because a changed one unpairs every call that straddles an upgrade", () => {
+    expect(toSessionUuid("abc123")).toBe("4c0c070f-241c-57eb-b406-ca28fe9f1229");
+    expect(toInvocationRequestId("4c0c070f-241c-57eb-b406-ca28fe9f1229", "toolu_01")).toBe(
+      "044e7d73-4d3f-8dc7-abdc-6200ff5a7734",
+    );
+  });
+
+  it("refuses at load a call_id that is not a path string", () => {
+    expect(() => loadEdited((yaml) => yaml.replace(LINE, "    call_id: 7\n"))).toThrow(/"call_id" must be one JSONPath-lite string/);
+  });
+
+  it("refuses at load a call_id declared on the request gate but not the result gate", () => {
+    const lastAt = (yaml: string) => yaml.lastIndexOf(LINE);
+    expect(() =>
+      loadEdited((yaml) => yaml.slice(0, lastAt(yaml)) + yaml.slice(lastAt(yaml) + LINE.length)),
+    ).toThrow(/declares "call_id" on some tool gates but not on \["PostToolUse"\]/);
+  });
+
+  it("refuses at load a call_id naming a reserved segment, which resolvePath would refuse on every step", () => {
+    expect(() => loadEdited((yaml) => yaml.split(LINE).join("    call_id: $.constructor\n"))).toThrow(
+      /call_id" is not a usable path: .*reserved segment "constructor"/,
+    );
+  });
+
+  it("refuses at load a call_id on result gates when the hookmap maps no request gate", () => {
+    // Drop the PreToolUse entry whole: everything from its key to the next hook.
+    const withoutRequestGate = (yaml: string) => {
+      const start = yaml.indexOf("  PreToolUse:\n");
+      const end = yaml.indexOf("  PostToolUse:\n");
+      return yaml.slice(0, start) + yaml.slice(end);
+    };
+    expect(() => loadEdited(withoutRequestGate)).toThrow(/declares "call_id" only on result gates/);
+  });
+
+  it("loads a hookmap that declares call_id on neither gate", () => {
+    expect(() => loadEdited((yaml) => yaml.split(LINE).join(""))).not.toThrow();
   });
 });

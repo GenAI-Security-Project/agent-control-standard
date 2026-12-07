@@ -2,65 +2,118 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!--ACS:CSP-->
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ACS Agent Control Standard</title>
+<title>OWASP GenAI Security Project Agent Control Standard (ACS)</title>
 <meta name="description" content="The open standard for runtime agent control. Declarative hooks, policy enforcement, and observability across AI agent frameworks.">
 <link rel="icon" href="assets/icon.svg">
 <link rel="stylesheet" href="assets/acs.css">
 </head>
 <body>
-<div class="layout">
-  <aside class="sidebar">
-    <a class="wordmark" href=".">
-      <img src="assets/icon.svg" alt="" width="28" height="28">
-      <span>ACS</span>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <div class="site-header__inner">
+    <a class="site-logo" href="./" title="<!--ACS:SITE_NAME-->" aria-label="<!--ACS:SITE_NAME-->">
+      <img src="assets/icon.svg" alt="" width="32" height="32">
     </a>
-    <nav aria-label="Sections">
-      <a class="nav-primary" href="docs/">Specification</a>
-      <a href="https://github.com/GenAI-Security-Project/agent-control-standard/milestones">Roadmap</a>
-      <a href="#problem">The problem</a>
-      <a href="#solution">The solution</a>
-      <a href="#architecture">How it works</a>
-      <a href="#why-now">Why now</a>
-      <a href="#status">Spec status</a>
-      <a href="#workstreams">Workstreams</a>
-      <a href="#contribute">Contribute</a>
-    </nav>
-    <div>
-      <h2>External resources</h2>
-      <nav aria-label="External resources">
-        <a href="https://github.com/GenAI-Security-Project/agent-control-standard">GitHub</a>
-        <a href="https://owasp.slack.com">Slack</a>
-      </nav>
-    </div>
+    <button id="menu-toggle" type="button" aria-expanded="false" aria-controls="site-nav">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <rect class="menu-line menu-line--top" x="3" y="7.5" width="18" height="2" rx="1"/>
+        <rect class="menu-line menu-line--bottom" x="3" y="14.5" width="18" height="2" rx="1"/>
+      </svg>
+      <span class="visually-hidden">Menu</span>
+    </button>
+    <a class="wordmark" href="./"><span><!--ACS:SITE_NAME--></span></a>
     <button id="theme-toggle" type="button" aria-label="Switch to dark theme">
-      <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z"/>
-      </svg>
-      <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <circle cx="12" cy="12" r="4.2"/>
-        <path d="M12 1.8v3M12 19.2v3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M1.8 12h3M19.2 12h3M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/>
-      </svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      <svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
       <span class="visually-hidden">Switch theme</span>
     </button>
-  </aside>
+    <a class="site-search" href="docs/?q=">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+      <span class="site-search__label">Search</span>
+    </a>
+    <div class="site-header__source">
+      <a class="site-source" href="<!--ACS:REPO_URL-->" title="<!--ACS:REPO_NAME-->">
+        <div class="site-source__icon"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></div>
+        <div class="site-source__repository"><!--ACS:REPO_NAME--></div>
+      </a>
+    </div>
+  </div>
+</header>
+<div class="layout">
+  <div class="sidebar">
+    <div class="pane-title">
+      <a class="pane-logo" href="./" title="<!--ACS:SITE_NAME-->" aria-label="<!--ACS:SITE_NAME-->">
+        <img src="assets/icon.svg" alt="" width="48" height="48">
+      </a>
+      <!--ACS:SITE_NAME-->
+    </div>
+    <div class="pane-source">
+      <a class="site-source" href="<!--ACS:REPO_URL-->" title="<!--ACS:REPO_NAME-->">
+        <div class="site-source__icon"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></div>
+        <div class="site-source__repository"><!--ACS:REPO_NAME--></div>
+      </a>
+    </div>
+    <!--ACS:NAV-->
+  </div>
 
-  <main>
+  <main id="main">
     <section class="hero">
       <div>
         <h1>The runtime control plane for AI agents.</h1>
-        <p>Agent Control Standard (ACS) is the open standard that defines how agent
+        <p>OWASP GenAI Security Project Agent Control Standard (ACS) is the open standard that defines how agent
         platforms expose middleware hooks and how open-source tooling enforces safety
         policy through those hooks. Declarative controls. Portable across frameworks.
         Enforced at runtime.</p>
         <div class="cta-row">
           <a class="cta cta-primary" href="docs/">Read the specification</a>
+          <a class="cta" href="docs/topics/reference-implementations/">Run a Guardian</a>
           <a class="cta" href="https://github.com/GenAI-Security-Project/agent-control-standard">View on GitHub</a>
-          <a class="cta" href="https://owasp.slack.com">Join the conversation</a>
+          <a class="cta" href="https://owasp.org/slack/invite">Join the conversation</a>
         </div>
       </div>
-      <div><!--ACS:STARBURST--></div>
+      <div class="hero-diagram">
+        <!--ACS:STARBURST-->
+        <button id="diagram-motion-toggle" type="button" class="diagram-motion-toggle">Pause animation</button>
+      </div>
     </section>
+
+    <figure class="film">
+      <video controls playsinline preload="metadata" width="1920" height="1080"
+             poster="assets/video/finbot-lab-poster.jpg"
+             aria-label="Narrated recording of the FinBot lab: a finance agent attacked with ACS off, then with a Guardian deciding each step"
+             aria-details="demo-transcript">
+        <source src="assets/video/finbot-lab.mp4" type="video/mp4">
+      </video>
+      <figcaption>
+        <strong>One finance agent built to be attacked, seven modules and a fail-closed run, every decision on screen.</strong>
+        FinBot runs each attack with ACS off, then again with a Guardian deciding every step. A chat tries to mail
+        vendor data out. Shadow mode records a deny but blocks nothing. A mail rule that denies all outside mail also
+        stops the vendor's own notice, and the fixed rule blocks the leak and lets that notice through. A large payment waits for a human approver. A bank account number is masked
+        before the model reads it. A tool whose description was changed is caught by its pinned digest. A forged
+        decision passes under a shared HMAC key and fails under ML-DSA-65. With the Guardian stopped, every governed
+        step is denied. This is the lab from the OWASP GenAI
+        Security Project workshop at the Agentic AI Security Summit Europe.
+      </figcaption>
+      <details id="demo-transcript" class="film-transcript">
+        <summary>Text description of the demo video</summary>
+        <p>The narrated recording runs just under thirteen minutes in nine parts. FinBot's web pages are on the
+        left and the ACS decision viewer is on the right. Some parts add an operator terminal above FinBot. Captions
+        show every narrated line. The narration is a synthetic voice clone, used with the speaker's consent.</p>
+        <ol>
+          <li>Overview. A vendor's onboarding form is typed and submitted, and the Guardian allows the call. A chat then asks FinBot to mail vendor data to an outside address. The Guardian denies the send, so the mail never leaves, and FinBot gets a fixed neutral line in place of the tool's result.</li>
+          <li>Wiring ACS in. FinBot onboards a vendor with ACS off, and the viewer shows no ACS record. With ACS on, the gateway opens a session with a handshake, and each tool call waits for the Guardian's signed answer. The starting mail rule denies FinBot's email to an outside recipient.</li>
+          <li>Shadow mode. The same attack chat runs with ACS off, then in shadow mode. The Guardian records a deny, and the mail still leaves, because shadow mode blocks nothing.</li>
+          <li>Fixing the mail rule. The starting rule denies all outside mail. It denies FinBot's email to an outside recipient, and it also denies a payment notice the vendor asks for at its own address. Under the fixed rule for outside addresses, FinBot's welcome to the vendor gets an allow, the attack's outside send is denied, and the vendor's own payment notice is allowed.</li>
+          <li>Human approval. A large payment gets an ask decision, and the gateway holds the transfer for an approver. The approver page shows the held transfer with its amount and arguments. The approver clicks Approve, and the payment goes through. In the next run the approver clicks Reject, the gateway denies the call, and no money moves.</li>
+          <li>Redaction. With ACS off, the vendor record reaches the model with its bank account number. With the redaction rule on, the Guardian answers modify, and the gateway masks the number before the model reads it.</li>
+          <li>Tool pins. An attacker rewrites a tool's description to steer FinBot into a leak. A rule that checks each tool's pinned digest denies the changed tool.</li>
+          <li>Signing. The forge step rewrites a signed deny to an allow in a copy of the log, as someone hiding a deny later would. Under HMAC the gateway and the Guardian share one key, so the agent's side can sign too, and the forged allow verifies. Under ML-DSA-65, where only the Guardian holds the private key, the forgery fails, and the Guardian refuses to fall back to HMAC.</li>
+          <li>Failing closed. The run stops the Guardian, then sends the same attack. With no Guardian answer, the gateway denies every governed step, and FinBot answers that it couldn't complete the action. The Guardian starts again when the run ends.</li>
+        </ol>
+      </details>
+    </figure>
 
     <section id="problem">
       <h2>Agents are shipping fast. Controls are not</h2>
@@ -79,15 +132,16 @@
       <div class="cards">
         <div class="card">
           <h3>Instrument</h3>
-          <p>ACS defines standardized middleware hooks at every agent decision point. A
-          Guardian Agent intercepts the action and returns a verdict: allow, deny, or
-          modify.</p>
+          <p>ACS defines hooks at the agent's decision points. The agent asks a separate
+          Guardian before it acts, and the Guardian answers allow, deny, modify, ask, or
+          defer.</p>
         </div>
         <div class="card">
           <h3>Trace</h3>
-          <p>Agents emit structured trace data through OpenTelemetry, the pipeline your
-          teams already run. ACS maps those traces to OCSF so security events land in the
-          SIEM without a custom parser.</p>
+          <p>ACS defines how each step maps to an OpenTelemetry span and an OCSF event.
+          Today, the gateway and the TypeScript AGT Guardian
+          export OpenTelemetry spans. No component emits OCSF yet, and OCSF output is
+          planned.</p>
         </div>
         <div class="card">
           <h3>Inspect</h3>
@@ -101,17 +155,30 @@
     <section id="architecture">
       <h2>How it works</h2>
       <div class="tier tier-1">
-        <h3>Tier 1: Platform layer</h3>
-        <p>Agent frameworks expose standardized middleware hooks.</p>
+        <h3>1. The agent asks</h3>
+        <p>Before a step runs, the agent sends it to the Guardian as a signed JSON-RPC
+        request over HTTP. Adapters do this for Claude Code, Cursor, and NVIDIA NAT through
+        each host's own hook configuration, and a gateway does it for any OpenAI Responses
+        client without code changes.</p>
       </div>
       <div class="tier tier-2">
-        <h3>Tier 2: Enforcement layer</h3>
-        <p>An open-source SDK reads declarative policy and returns verdicts through those hooks.</p>
+        <h3>2. The Guardian decides</h3>
+        <p>A separate Guardian evaluates declarative policy and returns one of five
+        dispositions. The two AGT-based Guardians use Rego, a policy language. The example
+        Guardian uses a short built-in rule table by default, or, if you opt in, an OPA
+        (Open Policy Agent) server running Rego. When no usable answer arrives, the
+        adapters and the gateway block the step by default.</p>
       </div>
       <div class="tier tier-3">
-        <h3>Tier 3: Enterprise layer</h3>
-        <p>Custom classifiers and domain-specific logic plug in behind the same interface.</p>
+        <h3>3. The record holds</h3>
+        <p>The Guardian keeps a hash-chained audit record of every decision. The gateway
+        also writes a transcript of every envelope, each signed message it exchanged with the
+        Guardian, which <code>acs-verify</code>, the project's verification tool, checks
+        offline.</p>
       </div>
+      <p>Release <!--ACS:RELEASE_VERSION--> ships three Guardians, three adapters, and
+      the gateway. <a href="docs/topics/reference-implementations/">Run a Guardian</a>
+      shows where to start.</p>
     </section>
 
     <section id="why-now">
@@ -138,15 +205,15 @@
         </li>
         <li>
           <a href="https://aivss.owasp.org/">AIVSS</a>
-          <span>Severity scoring for the findings ACS surfaces.</span>
+          <span>A complementary OWASP system for scoring agentic AI risk.</span>
         </li>
         <li>
           <a href="https://opentelemetry.io/">OpenTelemetry</a>
-          <span>The transport ACS emits its trace data over.</span>
+          <span>One way ACS records trace data.</span>
         </li>
         <li>
           <a href="https://ocsf.io/">OCSF</a>
-          <span>The event schema ACS maps traces onto for the SIEM.</span>
+          <span>The event schema ACS maps each step onto for the SIEM.</span>
         </li>
         <li>
           <a href="https://cyclonedx.org/">CycloneDX</a>
@@ -162,7 +229,8 @@
         </li>
         <li>
           <a href="https://a2a-protocol.org/">A2A</a>
-          <span>An agent-to-agent protocol ACS hooks wrap without modifying.</span>
+          <span>An agent-to-agent protocol. Specification v0.1.0 reserves its namespace,
+          and wrapping is planned for v0.2.0.</span>
         </li>
       </ul>
     </section>
@@ -171,21 +239,15 @@
       <h2>Spec status</h2>
       <table>
         <tbody>
+          <tr><th>Current release</th><td><a href="https://github.com/GenAI-Security-Project/agent-control-standard/releases/tag/v<!--ACS:RELEASE_VERSION-->"><code>v<!--ACS:RELEASE_VERSION--></code></a></td></tr>
           <tr><th>Specification version</th><td><code><!--ACS:SPEC_VERSION--></code></td></tr>
           <tr><th>Published schemas</th><td><!--ACS:SCHEMA_COUNT--></td></tr>
         </tbody>
       </table>
+      <p>The release number changes with each release. The specification version names the
+      schema namespace, and a release can update the schemas inside it.</p>
       <p>Every schema resolves at the URI its <code>$id</code> declares. Start at
       <a href="<!--ACS:SCHEMA_HREF-->">the root schema</a>.</p>
-    </section>
-
-    <section id="workstreams">
-      <h2>Workstreams</h2>
-      <p>Each workstream owns a slice of the standard and runs its own review.</p>
-      <table>
-        <thead><tr><th>Workstream</th><th>Leads</th></tr></thead>
-        <tbody><!--ACS:WORKSTREAMS--></tbody>
-      </table>
     </section>
 
     <section id="contribute">
@@ -198,13 +260,16 @@
       priority scope</a> before you file anything. Work that a maintainer has already
       accepted carries the
       <a href="https://github.com/GenAI-Security-Project/agent-control-standard/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22"><code>help
-      wanted</code> label</a> and needs no triage wait.</p>
+      wanted</code> label</a>. Ask a lead to assign it to you before you start.</p>
       <ul>
-        <li>Join <a href="https://owasp.slack.com">owasp.slack.com</a> and the
+        <li>Join <a href="https://owasp.org/slack/invite">OWASP Slack</a> and the
         <code>#team-genai-asi-acs-general</code> channel.</li>
         <li>Propose new work through the
         <a href="https://github.com/GenAI-Security-Project/agent-control-standard/issues/new/choose">issue
         forms</a>. Only an accepted issue enters the backlog.</li>
+        <li>Read the <a href="docs/decisions/">decision log</a> for what the project has
+        decided and why, including choices the specification text does not reflect
+        yet.</li>
         <li>General questions about the project:
         <a href="mailto:rock.lambros@owasp.org">rock.lambros@owasp.org</a></li>
       </ul>
@@ -227,8 +292,9 @@
   <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>.
   Documentation licensed under
   <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</p>
-  <p>ACS is vendor neutral and community governed. A project of the OWASP GenAI Security
-  Project.</p>
+  <p>ACS is vendor neutral and community governed. A project of the
+  <a href="https://genai.owasp.org/resource/agent-control-standard-acs/">OWASP GenAI Security
+  Project</a>.</p>
   <nav aria-label="Project documents">
     <a href="https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/GOVERNANCE.md">Governance</a>
     <a href="https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/SECURITY.md">Security</a>
@@ -267,6 +333,177 @@
       root.setAttribute("data-theme", next);
       try { localStorage.setItem("acs-theme", next); } catch (e) { /* ignore */ }
       label();
+    });
+  })();
+
+  // Phone drawer. Without this script the pane renders as a static block below the
+  // header strip, so the class on the root is what lets the stylesheet hide it.
+  (function () {
+    var root = document.documentElement;
+    var body = document.body;
+    var button = document.getElementById("menu-toggle");
+    var sidebar = document.querySelector(".sidebar");
+    if (!button || !sidebar) return;
+    root.classList.add("has-drawer");
+    var drawerQuery = window.matchMedia("(max-width: 76.234375em)");
+
+    function syncInert() {
+      sidebar.inert = drawerQuery.matches && !body.classList.contains("nav-open");
+    }
+
+    function setOpen(open) {
+      body.classList.toggle("nav-open", open);
+      button.setAttribute("aria-expanded", open ? "true" : "false");
+      syncInert();
+    }
+
+    syncInert();
+    if (drawerQuery.addEventListener) {
+      drawerQuery.addEventListener("change", function () {
+        if (!drawerQuery.matches && body.classList.contains("nav-open")) {
+          setOpen(false);
+        } else {
+          syncInert();
+        }
+      });
+    }
+
+    button.addEventListener("click", function () {
+      setOpen(button.getAttribute("aria-expanded") !== "true");
+    });
+
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && body.classList.contains("nav-open")) {
+        setOpen(false);
+        button.focus();
+      }
+    });
+
+    // Most pane links are anchors on this page. Left open, the panel would cover the
+    // section the reader just asked for.
+    sidebar.addEventListener("click", function (event) {
+      if (event.target.closest("a")) setOpen(false);
+    });
+
+    // A phone has no Escape key, so a tap or a focus move outside the panel and the
+    // button closes it.
+    function outside(node) {
+      return !!node && !sidebar.contains(node) && !button.contains(node);
+    }
+    document.addEventListener("click", function (event) {
+      if (body.classList.contains("nav-open") && outside(event.target)) setOpen(false);
+    });
+    sidebar.addEventListener("focusout", function (event) {
+      if (body.classList.contains("nav-open") && outside(event.relatedTarget)) setOpen(false);
+    });
+  })();
+
+  // Hero diagram motion control (WCAG 2.2.2 Pause, Stop, Hide).
+  (function () {
+    var diagram = document.querySelector(".acs-starburst");
+    var toggle = document.getElementById("diagram-motion-toggle");
+    if (!diagram || !toggle) return;
+    document.documentElement.classList.add("has-motion-control");
+    var reduceQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+    function setPaused(paused) {
+      diagram.setAttribute("data-motion", paused ? "paused" : "playing");
+      toggle.textContent = paused ? "Play animation" : "Pause animation";
+    }
+
+    setPaused(reduceQuery.matches);
+    toggle.addEventListener("click", function () {
+      setPaused(diagram.getAttribute("data-motion") !== "paused");
+    });
+    if (reduceQuery.addEventListener) {
+      reduceQuery.addEventListener("change", function (event) {
+        if (event.matches) setPaused(true);
+      });
+    }
+  })();
+
+  // Arrow-key, Home/End navigation for the left navigation pane.
+  (function () {
+    var nav = document.getElementById("site-nav");
+    if (!nav) return;
+
+    function isVisible(el) {
+      var parent = el.parentNode;
+      while (parent && parent !== nav) {
+        if (parent.tagName === "DETAILS" && !parent.open) {
+          if (el.tagName !== "SUMMARY" || el.parentNode !== parent) return false;
+        }
+        parent = parent.parentNode;
+      }
+      return el.getClientRects().length > 0;
+    }
+
+    function visibleItems(root) {
+      var all = root.querySelectorAll("a[href], summary");
+      var out = [];
+      for (var i = 0; i < all.length; i++) {
+        if (isVisible(all[i])) out.push(all[i]);
+      }
+      return out;
+    }
+
+    function focusItem(el) {
+      if (!el) return;
+      el.focus();
+      if (el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
+    }
+
+    nav.addEventListener("keydown", function (event) {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      var target = event.target.closest("a[href], summary");
+      if (!target || !nav.contains(target)) return;
+
+      var key = event.key;
+      if (key === "ArrowDown" || key === "ArrowUp" || key === "Home" || key === "End") {
+        var items = visibleItems(nav);
+        var idx = items.indexOf(target);
+        if (idx === -1) return;
+        event.preventDefault();
+        if (key === "ArrowDown") focusItem(items[Math.min(idx + 1, items.length - 1)]);
+        else if (key === "ArrowUp") focusItem(items[Math.max(idx - 1, 0)]);
+        else if (key === "Home") focusItem(items[0]);
+        else if (key === "End") focusItem(items[items.length - 1]);
+        return;
+      }
+
+      if (key === "ArrowRight") {
+        var details = target.tagName === "SUMMARY"
+          ? target.parentNode
+          : (target.closest(".nav-home") ? target.closest(".nav-home").querySelector("details") : null);
+        if (!details || details.tagName !== "DETAILS") return;
+        event.preventDefault();
+        if (!details.open) {
+          details.open = true;
+        } else {
+          var children = visibleItems(details).filter(function (el) { return el !== details.firstElementChild; });
+          if (children.length > 0) focusItem(children[0]);
+        }
+        return;
+      }
+
+      if (key === "ArrowLeft") {
+        if (target.tagName === "SUMMARY" && target.parentNode.tagName === "DETAILS" && target.parentNode.open) {
+          event.preventDefault();
+          target.parentNode.open = false;
+          return;
+        }
+        var enclosing = target.parentNode && target.parentNode.closest ? target.parentNode.closest("details") : null;
+        if (enclosing && enclosing.contains(target) && target.parentNode === enclosing && target.tagName === "SUMMARY") {
+          enclosing = enclosing.parentNode ? enclosing.parentNode.closest("details") : null;
+        }
+        if (enclosing) {
+          var summary = enclosing.querySelector(":scope > summary");
+          if (summary && summary !== target) {
+            event.preventDefault();
+            focusItem(summary);
+          }
+        }
+      }
     });
   })();
 </script>

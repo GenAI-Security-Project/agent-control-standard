@@ -6,6 +6,17 @@ The Instrument pillar covers real-time interception, evaluation, and enforcement
 
 A deployment that implements **ACS-Core** (this section's mandatory baseline) is v0.1.0-conformant. Additional capabilities (Trace event emission, AgBOM serialization, field-level provenance, cryptographic signatures, strengthened audit chains) are organized as **conformance profiles** (see [Conformance](../conformance.md)).
 
+!!! note "Decided, not yet in this text"
+    This page is the normative text of specification v0.1.0. The project has settled some changes that this text does not carry yet. The rules below are the published ones. The [decision log](../../decisions/index.md) records each decision:
+
+    - Deny becomes the default failure posture, and the startup posture follows ([D-036](../../decisions/index.md#d-036-default-the-failure-posture-to-deny)). Only the Observed Agent's own configuration can opt into proceed, and a Guardian can make the posture stricter but never looser ([D-045](../../decisions/index.md#d-045-only-the-observed-agents-own-configuration-can-opt-into-proceed)).
+    - A refusal or an integrity failure blocks the step whatever the posture says. Only a step with no usable answer follows the posture ([D-040](../../decisions/index.md#d-040-split-decision-failures-from-refusals)), and an HTTP 429 from the Guardian counts as a refusal ([D-046](../../decisions/index.md#d-046-treat-http-429-as-a-refusal)).
+    - Every request and every response is signed, errors and the ServerHello included ([D-039](../../decisions/index.md#d-039-sign-every-request-and-response)).
+    - An ASK that gets no answer in time means deny ([D-043](../../decisions/index.md#d-043-treat-ask-as-a-soft-deny)).
+    - Shared-secret signing serves one trust domain, and public-key signing serves agents that cross trust domains ([D-047](../../decisions/index.md#d-047-use-symmetric-keys-inside-a-trust-domain-and-asymmetric-keys-across-trust-domains)).
+
+    Notes headed "In release 0.1.6" say what the reference implementations do today. [What runs in release 0.1.6](./README.md#what-runs-in-release-016) lists them.
+
 ## 1. Design Principles
 
 1. **Opinionated on contract, permissive on implementation.** The wire format and semantics are locked. Engines, crypto suites, OS, and transport are deployment-owned.
@@ -36,6 +47,9 @@ flowchart LR
     DET -->|"allow / deny / modify / ask / defer"| OA
 ```
 
+!!! note "Non-normative: policy engines"
+    The diagram's Cedar/Rego label names the engines the interface allows. Rego is the reference language in specification v0.1.0, and a Cedar binding is planned for specification v0.2.0 (§12.1, [D-006](../../decisions/index.md#d-006-use-rego-as-the-reference-policy-language)). In release 0.1.6, every reference Guardian runs the deterministic layer only, and none ships an agent layer.
+
 ### 2.1 End-to-end flow
 
 ```
@@ -56,13 +70,16 @@ Observed Agent                                Guardian Agent
      │ 10. Audit entry written to SessionContext
 ```
 
+!!! note "Non-normative: two steps the flow compresses"
+    Before step 9, the Observed Agent verifies the response signature with the key of the request it sent and checks that the response answers that request. A reply that fails either check blocks the step whatever the posture says ([D-029](../../decisions/index.md#d-029-verify-a-response-against-the-request-it-answers)). The audit entry in step 10 belongs to the Guardian: SessionContext is Guardian state (§8), and the Guardian writes the ContextEntry when it evaluates the step. The Observed Agent records decision failures in its own audit log (§6.4).
+
 A worked example appears in [ACS in Action](../../topics/ACS_in_action_example.md).
 
 ## 3. Wire Format
 
 | Element | Choice |
 |---|---|
-| Envelope | JSON-RPC 2.0, with top-level `acs_version` |
+| Envelope | JSON-RPC 2.0, with `acs_version` in `params` (requests) and `result` (responses) |
 | Transports | HTTP(S) and stdio (Content-Length framing, UTF-8) |
 | Method namespaces | `steps/*`, `protocols/A2A/*`, `protocols/MCP/*`, `agbom/*`, `system/*`, `handshake/*`, `trace/*` (reserved) |
 | Wrapped methods | `protocols/MCP/*` is the canonical v0.1 namespace for MCP wrapping (e.g. `protocols/MCP/tools/call`). The `wrapped:` prefix is an alternative explicit-version form for deployments that pin a specific protocol version on the wire (e.g. `wrapped:mcp-2025-06-18/tools/call`). Both are valid; `protocols/*` is preferred. A2A wrapping deferred to v0.2. |
@@ -99,7 +116,10 @@ sequenceDiagram
 
 `on_decision_failure` is negotiated in the handshake, so it cannot govern a handshake that never completes. When `handshake/hello` fails — the Guardian is unreachable, silent past the deployment's connection timeout, or errors without producing a ServerHello — the Observed Agent applies its **startup posture**, configured out of band: `proceed` starts the session unguarded, `refuse` does not start it. The default is `proceed`, matching `on_decision_failure`, so a Guardian outage does not block new sessions.
 
-A Guardian that answers with a refusal (`SESSION_REFUSED`, `UNSUPPORTED_VERSION`, `PROVENANCE_REQUIRED`) has decided; the startup posture applies only when no answer arrives. A session started unguarded MUST be recorded in the deployment's own audit log — there is no Guardian to receive the event — and SHOULD be surfaced on Trace events when the deployment claims ACS-Trace. The Observed Agent SHOULD retry the handshake for subsequent sessions. Whether a Guardian can attach mid-flight to a session that started unguarded is undefined in v0.1; renegotiation is deferred to v0.2 alongside `system/handshake_renegotiate` (§13).
+!!! note "In release 0.1.6"
+    The leads decided that deny is the default and that the startup posture follows it ([D-036](../../decisions/index.md#d-036-default-the-failure-posture-to-deny)), and the text above has not changed yet. The reference adapters already default to `refuse`: a session whose handshake gets no answer denies every step unless the hook's own environment sets `ACS_STARTUP_POSTURE=proceed`. In enforce mode, the gateway denies every step of a session whose handshake failed.
+
+A Guardian that answers with a refusal (`SESSION_REFUSED`, `UNSUPPORTED_VERSION`, `PROVENANCE_REQUIRED`) has decided; the startup posture applies only when no answer arrives. A session started unguarded MUST be recorded in the deployment's own audit log — there is no Guardian to receive the event — and SHOULD be surfaced on Trace as an `acs.decision.failure` event with class `handshake_failure` and posture `fail_open` on the session span when the deployment claims ACS-Trace. The Observed Agent SHOULD retry the handshake for subsequent sessions. Whether a Guardian can attach mid-flight to a session that started unguarded is undefined in v0.1; renegotiation is deferred to v0.2 alongside `system/handshake_renegotiate` (§13).
 
 ## 5. Hook Taxonomy
 
@@ -144,6 +164,9 @@ Inspect-pillar methods (`agbom/*`): `agbom/snapshot` and `agbom/changed` (see [I
 DEFER reasons: `insufficient_context`, `conflicting_policies`, `low_confidence`, `pending_dependency`. DEFER MUST include `resolution_method`, `resolution_timeout_ms`, and `timeout_decision` (default `deny`). Cascading deferrals MUST be bounded per session.
 
 `timeout_decision` defaulting to `deny` is deliberately the opposite of `on_decision_failure` defaulting to `proceed` (§6.4). An expired DEFER is a Guardian that flagged a concern and failed to resolve it, not one that never answered: a degraded Guardian that can still emit DEFER fails closed where a silent one fails open.
+
+!!! note "Decided, not yet in this text"
+    The leads decided to make `on_decision_failure` default to deny ([D-036](../../decisions/index.md#d-036-default-the-failure-posture-to-deny)). This text does not carry that decision yet.
 
 The diagram below shows the five dispositions. ALLOW, DENY, and MODIFY resolve immediately. ASK and DEFER pause the step until it resolves.
 
@@ -199,7 +222,20 @@ A hook is a control point only if the Observed Agent waits for the verdict and a
 
 A step suffers a **decision failure** when no usable decision arrives within the negotiated timeout: the Guardian stays silent, the transport fails (connection refused, TLS failure, malformed response), or the Guardian returns an error instead of a decision. All three resolve the same way: the Observed Agent applies the deployment's failure posture, declared as `on_decision_failure` in the handshake (§4) and defaulting to `proceed` (fail-open) so that a slow, erroring, or unreachable Guardian does not halt production. A deployment MAY set `on_decision_failure: deny` (fail-closed). The negotiated timeout bounds every failure mode: an error from the §17.1 registry carries a recovery action the agent MAY attempt within the remaining budget, and an unambiguous failure (a refused connection) MAY resolve immediately rather than waiting out the clock.
 
-Every step that proceeds without a decision MUST be recorded as an audit event, so the bypass is visible rather than silent. When a decision does arrive within the timeout, the agent MUST honor it regardless of the posture. Fail-open trades enforcement for availability under disruption: an adversary who can disrupt the channel converts control into audit. Deployments for which that trade is unacceptable set `on_decision_failure: deny`.
+Every decision failure MUST be recorded as an audit event, under either posture. Under `proceed` the record makes the bypass visible rather than silent, and under `deny` it shows why the step was blocked. The Observed Agent records it in the deployment's own audit log, the rule §4.1 sets for a session started unguarded, and SHOULD also emit it as an `acs.decision.failure` event when the deployment claims ACS-Trace ([Trace Events](../trace/events.md)). At `sessionEnd`, the Observed Agent SHOULD report how many failures it recorded in each failure class, in `summary.decision_failures`. A reader treats a session that ends without that count as unmeasurable. When a decision does arrive within the timeout, the agent MUST honor it regardless of the posture. Fail-open trades enforcement for availability under disruption: an adversary who can disrupt the channel converts control into audit. Deployments for which that trade is unacceptable set `on_decision_failure: deny`.
+
+!!! note "In release 0.1.6"
+    The leads decided to change these rules, and the text above has not changed yet. Deny becomes the default ([D-036](../../decisions/index.md#d-036-default-the-failure-posture-to-deny)), only the Observed Agent's own configuration can opt into `proceed` ([D-045](../../decisions/index.md#d-045-only-the-observed-agents-own-configuration-can-opt-into-proceed)), and a refusal, an integrity failure or an HTTP 429 blocks the step whatever the posture says ([D-040](../../decisions/index.md#d-040-split-decision-failures-from-refusals), [D-046](../../decisions/index.md#d-046-treat-http-429-as-a-refusal)).
+
+    The reference implementations differ in what they ship today:
+
+    - The adapters deny a step that gets no usable decision unless the adapter's own configuration opts into `proceed`: `ACS_DEFAULT_DENY=0` in the hook environment for Claude Code and Cursor, or `default_deny: false` in NAT's `workflow.yml`. A ServerHello that declares `deny` overrides that opt-in, so the Guardian can only tighten the posture.
+    - The adapters treat an HTTP 429 with no JSON-RPC body as a decision failure, so it follows the posture. The gateway denies it.
+    - The gateway in enforce mode always denies, and no ServerHello can loosen it.
+    - The example Guardian and the Go Guardian declare `on_decision_failure: deny` by default.
+    - The TypeScript Guardian (AGT) declares `proceed`, the default this text sets. Its shims block the step on an answer whose signature fails, and on an HTTP 4xx other than 408, a 429 included, whatever the posture.
+
+    [What runs in release 0.1.6](./README.md#what-runs-in-release-016) links each implementation's README.
 
 ### 6.5 MODIFY-incapable clients (normative)
 
@@ -310,7 +346,7 @@ For every step where the Guardian writes a ContextEntry (the content-bearing ste
 
 A `subagentStop` payload MAY omit `final_chain_hash`: a framework that maintains no session-chain omits the field rather than fabricate a value, since fabrication corrupts the artifact the field exists to produce. A Guardian MUST treat the omission as "chain not maintained by this framework," not as an integrity failure; integrity claims about that subagent's chain are simply unavailable.
 
-Tamper-evidence here is bounded by the signature in use. Under the HMAC baseline the published, signed head gives integrity against a network tamperer and lets a key-holder verify the chain, but it does not bind the Guardian itself: the Guardian holds the symmetric key and can re-sign a rewritten head. Non-repudiation, proving to a third party that a specific Guardian issued a specific head, requires the asymmetric ACS-Crypto profile. The baseline detects accidental divergence and cross-Guardian disagreement; defeating a determined, compromised Guardian is a profile-level guarantee, not a Core one.
+Tamper-evidence here is bounded by the signature in use. Under the HMAC baseline the published, signed head gives integrity against a network tamperer and lets a key-holder verify the chain, but it binds neither party. The Guardian and the Observed Agent derive the same per-session key (§10), so the Guardian can re-sign a rewritten head, and the Observed Agent can produce a validly signed response the Guardian never sent, an `allow` or a `chain_hash` included. A valid HMAC shows that a holder of the session key produced the message, not which holder, so under HMAC a Guardian decision is not attributable to the Guardian against the Observed Agent. Non-repudiation, proving to a third party that a specific Guardian issued a specific head or decision, requires the asymmetric ACS-Crypto profile. The baseline detects accidental divergence and cross-Guardian disagreement; defeating a determined, compromised Guardian is a profile-level guarantee, not a Core one.
 
 ## 9. Approver Model
 
@@ -349,15 +385,22 @@ This rule preserves the security guarantee (actions that would have been `ASK`'d
 
 A signature over the §10 canonical input is REQUIRED in ACS-Core. The signature envelope is `{ algorithm, value, key_id }`, the algorithm drawn from the registry below and the per-direction supported set declared in the handshake. `HMAC-SHA256` is the baseline that satisfies the requirement; ACS-Core does not require asymmetric or post-quantum signatures, which are the ACS-Crypto profile (§10.1). The per-session HMAC key is `HKDF`-derived from deployment-provided input keying material (a pre-shared secret, or a transport channel binding such as a TLS exporter) together with the `session_id`. ACS v0.1 defines no in-band key-exchange: a deployment with neither a shared secret nor a secure transport cannot use the HMAC baseline and satisfies the requirement with an ACS-Crypto algorithm whose key distribution it manages out of band.
 
+**HMAC key derivation.** For `HMAC-SHA256`, the per-session key is HKDF ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869)) with SHA-256, no salt (RFC 5869's default, a string of 32 zero bytes, which gives the same key as an empty salt), `info` set to the UTF-8 bytes of `metadata.session_id`, and a 32-byte output, applied to the secret that `key_id` names. Both parties MUST derive the key with exactly these parameters, so independent implementations holding the same secret derive the same key. `info` is the `session_id` string exactly as the request carries it, not parsed or normalized first: an uppercase or `urn:uuid:` spelling of the same UUID derives a different key. A response carries no `session_id`, so it is signed and verified with the key of the request it answers. The secret MUST be at least 32 bytes from a cryptographically secure random source. HKDF does no key stretching, so a passphrase used as the secret can be recovered offline from one captured signature. This derivation is defined for a pre-shared secret. v0.1 defines no exporter label or context for a channel-binding input, so that input is not yet interoperable between implementations. For example, the 32-byte secret `000102…1e1f` (the bytes 0 through 31) and the `session_id` `6b1f2c9e-4d7a-4e3b-8a51-9c0d2e7f1a36` give the key `80f0dc8c611279bfc2af2d5f374c5cb685888192ce1af5c3e0673d8fa748e8a4`.
+
+**`key_id` for HMAC.** For `HMAC-SHA256`, `key_id` is an opaque label, chosen by the deployment, that names one configured secret. This specification reserves no values, and an implementation takes the label from its configuration. It does not hardcode one. A verifier MUST reject an unknown `key_id` (`SIGNATURE_INVALID`, §17.1) and MUST NOT fall back to another secret. `key_id` MUST NOT be derived from the secret. A Guardian that signs its response with `HMAC-SHA256` uses the secret, and the `key_id`, that the request named. The `SIGNATURE_INVALID` error for an unknown `key_id` is unsigned, because no configured secret matches it. A deployment rotating its secret configures the new secret under a new label, such as `"2026-10"`, so a verifier can hold both secrets while the rotation is in progress. That is what the §17.1 recovery for `SIGNATURE_INVALID`, re-resolving `key_id`, relies on. For the asymmetric algorithms of ACS-Crypto, `key_id` identifies the public key or hybrid key descriptor (§10.2).
+
 **Signed input.** The signed input for every algorithm is the RFC 8785 (JCS) canonicalization of the request or response envelope with the `signature` field removed, encoded as UTF-8. This binds the signature to the whole envelope, including `method`, `metadata.session_id`, `request_id`, and `timestamp`, so a captured signature cannot be lifted into a different envelope (for example, re-wrapping a signed `toolCallResult` under a different `session_id`). A verifier MUST recompute this canonical form and MUST reject a signature that does not cover it (`SIGNATURE_INVALID`, §17.1). The input is fixed by this rule, not declared per message: a discoverable `signed_fields` would let a producer advertise partial coverage that omits `session_id`, reopening the gap this closes. Alternative canonicalization is not permitted in v0.1, matching the chain-hash rule in §8.
 
 ### 10.1 Algorithm registry
 
 The registry is crypto-agile: the `{ algorithm, value, key_id }` envelope supports any registered algorithm, and the handshake declares which algorithms each side supports. v0.1 prioritizes adoption breadth over cryptographic maximalism: signatures are already field-optional, and a spec that ships without PQC mandates protects more deployments than a spec that mandates PQC and doesn't ship. PQC algorithms from NIST FIPS 203–205 (2024) are registered and available; a future version is expected to promote PQC to RECOMMENDED once ecosystem support matures.
 
+!!! note "Non-normative: signatures are required in ACS-Core"
+    "Field-optional" describes the schemas. The envelope schemas don't list `signature` as required, and §10 adds the requirement for ACS-Core. The leads also decided that every request and every response is signed, errors and the ServerHello included ([D-039](../../decisions/index.md#d-039-sign-every-request-and-response)).
+
 | Algorithm | Class | v0.1.0 status |
 |---|---|---|
-| `HMAC-SHA256` | Symmetric MAC | RECOMMENDED. Shared-secret integrity; simplest deployment path. Sufficient for same-host and trusted-network topologies where the threat is accidental tampering or replay. |
+| `HMAC-SHA256` | Symmetric MAC | RECOMMENDED. Shared-secret integrity; simplest deployment path. Sufficient for same-host and trusted-network topologies where the threat is accidental tampering or replay. Both parties hold the key, so it attributes a message to neither (§8.6). |
 | `ECDSA-P256` | Classical asymmetric | OPTIONAL. Strongest current ecosystem support across Java, Node, .NET, HSMs, and major cloud KMS providers. |
 | `RSA-PSS-SHA256` | Classical asymmetric | OPTIONAL. Legacy interop; deployments with existing RSA PKI. |
 | `ML-DSA-65` | PQC, lattice (FIPS 204) | OPTIONAL. ~128-bit post-quantum security; ~3.3 KB signatures. Recommended for deployments shipping PQC libraries today. |
@@ -367,6 +410,11 @@ The registry is crypto-agile: the `{ algorithm, value, key_id }` envelope suppor
 | `SLH-DSA-128f` | PQC, hash | OPTIONAL. Faster signing; larger signatures. |
 | `ML-DSA-65+ECDSA-P256` | Hybrid | OPTIONAL. Transitional composite for PQC forward-resistance with classical co-signature. |
 | `ML-DSA-65+RSA-PSS-SHA256` | Hybrid | OPTIONAL. Transitional composite. |
+
+!!! note "In release 0.1.6: experimental ML-DSA-65 decision signing"
+    Release 0.1.6 ships ML-DSA-65 decision signing as an experiment, off by default. HMAC-SHA256 stays the default. With `ACS_RESPONSE_SIGNING=ML-DSA-65`, the example Guardian signs each decision, publishes its public key document at `GET /keys`, and binds each signed answer to the request it answers by hash. The adapters and the gateway verify those answers, and [acs-verify](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/docs/acs-verify.md) checks a recorded transcript offline.
+
+    The key document, the request hash field and the handshake fields are lab conventions, not part of this specification, and the release makes no ACS-Crypto claim. [Signing in the adapters](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/docs/signing.md) explains the setup and its limits, and the [signature benchmark](../../topics/signature-benchmark.md) measures the cost.
 
 **PQC migration intent.** The long-term direction is PQC-primary. A future ACS version is expected to promote `ML-DSA-65` to RECOMMENDED and eventually deprecate classical-only algorithms, but the timeline depends on ecosystem readiness: library maturity across Java/Node/.NET, HSM/KMS support breadth, and operational experience at scale. The crypto-agile envelope ensures that migration requires no wire-format changes; only the handshake-negotiated algorithm set shifts.
 
@@ -399,6 +447,9 @@ Spec defines the **interface** to the deterministic-layer engine, not the engine
 |---|---|
 | OPA / Rego | v0.1 starting reference |
 | Cedar | v0.2 fast-follow |
+
+!!! note "In release 0.1.6"
+    The TypeScript and Go Guardians evaluate AGT Rego policies through the AGT runtime. The example Guardian has an opt-in OPA backend, `ACS_POLICY_BACKEND=opa`, that denies on every OPA failure. The backend's binding is a lab convention, not part of this specification.
 
 Custom engines plug in by respecting the interface. ACS layers conventions on top: modification format, reasoning format, no external HTTP calls in canonical policies, bundle layout, baseline policy bundle.
 
@@ -488,3 +539,15 @@ Every mandated refusal maps to a fixed code, so an SDK can branch on the code wi
 | `-32007` | `CHAIN_MISMATCH` | The client's `chain_hash` does not match the Guardian's computed head (§8.6). Also exposable as a deny `reason_code: "chain_mismatch"` when the Guardian can still return a decision. | Re-fetch session state; a persistent mismatch is an integrity event, not a transient error. |
 
 `system/ping` MUST NOT return an ACS-specific error, so liveness probing survives signature-rotation and key-resolution failures (§13).
+
+### 17.2 Registered reason codes
+
+`reason_codes` stays free vocabulary (§6). Where this specification names the reason code a `DENY` carries, the code is registered here, so a conformance vector can assert it and an SDK can branch on it without reading prose. A Guardian returning one of these denials MUST include the registered code in `reason_codes`, spelled as registered, and MAY add codes of its own beside it. The third column says whether the section requires the denial or only permits it; registering a code does not make an optional denial required.
+
+| Code | Named in | Denial | Raised when |
+|---|---|---|---|
+| `modify_unsupported` | §6.5 | required | A `MODIFY` was substituted with `DENY` because the client cannot apply it, or a client treated an unappliable `MODIFY` as `DENY`. |
+| `approver_unavailable` | §9.2 | required when no recovery path exists | An `ASK` was substituted with `DENY` because the client cannot route it and no recovery path exists. |
+| `chain_mismatch` | §8.6 | optional (`MAY`) | The client's `chain_hash` disagrees with the Guardian's computed head and the Guardian chooses to return a decision rather than the `CHAIN_MISMATCH` error (§17.1). |
+
+A refusal whose code the specification does not name, such as a policy finding that evidence is stale or names the wrong principal, carries whatever reason code the deployment chooses. A code joins this table when a revision names the code for the refusal it describes.

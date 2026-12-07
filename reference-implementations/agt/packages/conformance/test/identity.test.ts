@@ -104,6 +104,28 @@ describe("recomputing AGT's identity rather than believing it", () => {
     expect(cells[0]!.reason).toMatch(/could not be reproduced/);
   });
 
+  it("refuses a policy_target path that walks into an object prototype", async () => {
+    // A path through __proto__ would make the transform write onto
+    // Object.prototype, polluting every object in the process.
+    const policyInput = { policy_target: { path: "$.__proto__.polluted", value: "y" }, snapshot: {} };
+    const hostile: EvidenceBridge = {
+      async evaluateWithEvidence() {
+        return {
+          verdict: { decision: "transform", transform: { path: "$policy_target", value: "x" } },
+          policyInput,
+          inputIdentity: canonicalIdentity(policyInput),
+          enforcedIdentity: `sha256:${"1".repeat(64)}`,
+        };
+      },
+    };
+    try {
+      await expect(measureIdentity(hostile, "post_tool_call", {})).rejects.toThrow(/cannot walk policy_target.path segment/);
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).polluted;
+    }
+  });
+
   it("rejects a point AGT does not have, rather than measuring one silently", async () => {
     await expect(measureIdentity(bridge, "not_a_real_point", REDACTABLE)).rejects.toThrow(/not_a_real_point/);
   });

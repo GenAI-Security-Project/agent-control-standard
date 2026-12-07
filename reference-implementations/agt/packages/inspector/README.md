@@ -16,7 +16,7 @@ bun run inspector
 Envelope Inspector — tailing .acs/envelopes.jsonl, .acs/audit.jsonl, and .acs/session-context.jsonl
 Ctrl-C to stop.
 
-last_observed_posture=(none observed)  fail-open proceeds=0
+last_observed_posture=(none observed)  fail-open proceeds=0  unenforced=0
 ```
 
 To replay a session that is already recorded:
@@ -35,7 +35,7 @@ A flag wins over its variable. The Inspector honours `NO_COLOR` and prints no co
 
 ## What each line means
 
-An envelope prints as a header line and the envelope body. The header carries the sequence number from the log, the time it was recorded, the direction, the method and the JSON-RPC id. A response carries a decision badge above the body, with the reason codes and policy references on the same line:
+An envelope prints as a header line and the envelope body. The header carries the sequence number from the log, the time it was recorded, the direction, the method and the JSON-RPC id. A `finding` line, which the Guardian writes for a `request_id_ref` it cannot resolve, prints with `! FINDING` in place of the direction. A response carries a decision badge above the body, with the reason codes and policy references on the same line:
 
 ```
 ● DENY  reason_codes=[destructive_shell_command_blocked]  policy_references=[agt_stock#destructive_shell_command_blocked]
@@ -43,7 +43,7 @@ An envelope prints as a header line and the envelope body. The header carries th
 
 A session chain entry prints as one line: the step number within the session, the tool, the chain hash and the session id. A step whose hash does not continue the previous one is flagged as a broken chain. An evicted session that comes back reads as one.
 
-An audit entry prints with its outcome and the failure that caused it. The banner is reprinted whenever an audit entry changes it. It shows the last posture an audit entry carried, which is the observed posture and not the negotiated one, and the running count of fail-open proceeds.
+An audit entry prints with its outcome and the failure that caused it. The banner is reprinted whenever an audit entry changes it. It shows the last posture an audit entry carried, which is the observed posture and not the negotiated one, the running count of fail-open proceeds, and the count of denies the host could not carry out (`unenforced`, #568), kept apart because none of them is a fail-open.
 
 The three logs are tailed independently. The audit log's raw session id is never matched against the envelope log's derived one; the [host adapter README](../host-adapter/README.md#the-audit-log) says why they differ.
 

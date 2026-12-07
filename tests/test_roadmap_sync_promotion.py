@@ -78,12 +78,15 @@ def test_integration_work_is_pending_from_its_oldest_commit(repo):
     assert promotion_pending(repo.runner()) == ("2026-09-28", 2)
 
 
-def test_squashed_sync_from_main_is_not_pending(repo):
-    repo.commit("docs.md", "fixed\n", "Fix a typo (#40)")
+def test_content_already_on_main_is_still_pending_until_its_commits_land(repo):
+    """A single pull request promotion copies content to main without the commit, and
+    delivery is counted by ancestry, so the full promotion is still owed."""
     repo.git("checkout", "-q", "integration")
-    repo.commit("docs.md", "fixed\n", "Sync integration from main (#41)")
+    repo.commit("docs.md", "fixed\n", "Fix a typo (#40)", when="2026-10-01T00:00:00Z")
+    repo.git("checkout", "-q", "main")
+    repo.commit("docs.md", "fixed\n", "Promote PR #40: Fix a typo")
     repo.publish()
-    assert promotion_pending(repo.runner()) is None
+    assert promotion_pending(repo.runner()) == ("2026-10-01", 1)
 
 
 def test_conflicting_integration_work_is_pending(repo):
@@ -132,7 +135,7 @@ def test_open_promotion_runs_on_dispatch_only():
 
 from datetime import date  # noqa: E402
 
-from roadmap_sync import bypasses  # noqa: E402
+from roadmap_sync import SyncError, bypasses  # noqa: E402
 
 
 class FakeGitHub:
@@ -140,11 +143,22 @@ class FakeGitHub:
 
     def __init__(self, pulls: list[dict], commit_pulls: dict[str, list], authors: dict[str, str | None]):
         self.pulls, self.commit_pulls, self.authors = pulls, commit_pulls, authors
+        self.access = {"lead": "write", "owner": "admin", "outsider": "read"}
+        self.access_reads: list[str] = []
+
+    def closed(self, path: str) -> list[dict]:
+        base = re.search(r"base=(\w+)", path).group(1)
+        return [p for p in self.pulls if p["base"] == base]
 
     def get(self, path: str):
         if "/pulls?state=closed" in path:
-            base = re.search(r"base=(\w+)", path).group(1)
-            return [p for p in self.pulls if p["base"] == base]
+            return self.closed(path)[:100]  # one page, as the REST call returns
+        if path.endswith("/permission"):
+            login = path.split("/")[-2]
+            self.access_reads.append(login)
+            if login not in self.access:
+                raise SyncError(f"{path} failed")
+            return {"permission": self.access[login]}
         if path.endswith("/pulls"):
             return self.commit_pulls.get(path.split("/")[-2], [])
         oid = path.rsplit("/", 1)[1]
@@ -152,10 +166,14 @@ class FakeGitHub:
         return {"author": {"login": login} if login else None}
 
     def paginate(self, path: str):
+        if "/pulls?state=closed" in path:
+            return self.closed(path)
         number = int(re.search(r"/pulls/(\d+)/", path).group(1))
         pull = next(p for p in self.pulls if p["number"] == number)
         if "/reviews" in path:
-            return [{"state": state} for state in pull["reviews"]]
+            # A bare state is a review by the lead, and a pair names the reviewer.
+            pairs = [(entry, "lead") if isinstance(entry, str) else entry for entry in pull["reviews"]]
+            return [{"state": state, "user": {"login": login}} for state, login in pairs]
         return [{"filename": name} for name in pull["files"]]
 
 
@@ -180,6 +198,68 @@ def test_bypasses_count_unapproved_merges_and_flag_roster_changes(repo):
     assert found == [["count", 3], ["pull", 4, "integration"], ["pull", 3, "main"]]
 
 
+def test_an_approval_without_write_access_does_not_hide_an_admin_merge(repo):
+    repo.publish()
+    gh = FakeGitHub(
+        pulls=[
+            pull(1, "integration", "2026-10-03T00:00:00Z", reviews=[("APPROVED", "outsider")], files=["GOVERNANCE.md"]),
+            pull(2, "integration", "2026-10-03T00:00:00Z", reviews=[("APPROVED", "owner")], files=["GOVERNANCE.md"]),
+        ],
+        commit_pulls={}, authors={},
+    )
+    assert bypasses(gh, lambda args: (0, ""), date(2026, 10, 4)) == [["count", 1], ["pull", 1, "integration"]]
+
+
+def test_only_a_reviewers_standing_review_counts(repo):
+    repo.publish()
+    gh = FakeGitHub(
+        pulls=[
+            pull(1, "integration", "2026-10-03T00:00:00Z", reviews=["APPROVED", "CHANGES_REQUESTED"]),
+            pull(2, "integration", "2026-10-03T00:00:00Z", reviews=["APPROVED", "COMMENTED"]),
+            pull(3, "integration", "2026-10-03T00:00:00Z", reviews=["APPROVED", "DISMISSED"]),
+        ],
+        commit_pulls={}, authors={},
+    )
+    assert bypasses(gh, lambda args: (0, ""), date(2026, 10, 4)) == [["count", 2]]
+
+
+def test_a_bot_or_ghost_approval_is_not_looked_up_and_does_not_count(repo):
+    repo.publish()
+    gh = FakeGitHub(
+        pulls=[pull(1, "integration", "2026-10-03T00:00:00Z", reviews=[("APPROVED", "app[bot]"), ("APPROVED", None)])],
+        commit_pulls={}, authors={},
+    )
+    assert bypasses(gh, lambda args: (0, ""), date(2026, 10, 4)) == [["count", 1]]
+    assert gh.access_reads == []
+
+
+def test_each_reviewers_access_is_read_once(repo):
+    repo.publish()
+    gh = FakeGitHub(
+        pulls=[pull(n, "integration", "2026-10-03T00:00:00Z", reviews=[("APPROVED", "outsider")]) for n in (1, 2)],
+        commit_pulls={}, authors={},
+    )
+    bypasses(gh, lambda args: (0, ""), date(2026, 10, 4))
+    assert gh.access_reads == ["outsider"]
+
+
+def test_an_unreadable_access_level_fails_the_section_rather_than_passing_the_merge(repo):
+    repo.publish()
+    gh = FakeGitHub(
+        pulls=[pull(1, "integration", "2026-10-03T00:00:00Z", reviews=[("APPROVED", "gone")])],
+        commit_pulls={}, authors={},
+    )
+    with pytest.raises(SyncError):
+        bypasses(gh, lambda args: (0, ""), date(2026, 10, 4))
+
+
+def test_bypasses_read_past_the_first_page(repo):
+    repo.publish()
+    newer = [pull(n, "integration", "2026-09-01T00:00:00Z") for n in range(1, 101)]
+    gh = FakeGitHub(pulls=[*newer, pull(101, "integration", "2026-10-03T00:00:00Z")], commit_pulls={}, authors={})
+    assert bypasses(gh, lambda args: (0, ""), date(2026, 10, 4)) == [["count", 1]]
+
+
 def test_direct_pushes_are_listed_with_a_checked_login(repo):
     pushed = repo.commit("x.md", "x\n", "Pushed straight to main", when="2026-10-03T00:00:00Z")
     merged = repo.commit("y.md", "y\n", "Merge pull request #9", when="2026-10-03T01:00:00Z")
@@ -201,3 +281,111 @@ def test_a_quiet_week_reports_none(repo):
     gh = FakeGitHub(pulls=[], commit_pulls={}, authors={})
     assert bypasses(gh, repo.runner(), date(2030, 1, 1)) == []
     assert "## Bypasses\n\nMerges into" in health({"bypasses": []})
+
+
+def test_an_open_full_branch_does_not_repeat_the_full_advice():
+    """promote/full-* is what --full builds, so the advice would send the lead to build a second."""
+    assert "promote_pr.py --full" not in health({"promotion": ["2026-09-28", 2, 210, True]})
+    assert "promote_pr.py --full" in health({"promotion": ["2026-09-28", 2, 210, False]})
+    # A snapshot written before the fourth field existed still renders, with the advice.
+    assert "promote_pr.py --full" in health({"promotion": ["2026-09-28", 2, 210]})
+
+
+def test_a_deleted_fork_does_not_break_the_promotion_read(monkeypatch):
+    """GitHub returns `"repo": null` for a pull request whose fork was deleted."""
+    import roadmap_sync
+
+    class Pulls:
+        call_list = None
+
+        def get(self, path):
+            assert "pulls?state=open&base=main" in path
+            return [
+                {"number": 7, "head": {"repo": None, "ref": "integration"}},
+                {"number": 9, "head": {"repo": {"full_name": "GenAI-Security-Project/agent-control-standard"},
+                                       "ref": "promote/full-abc"}},
+            ]
+
+        def paginate(self, path):
+            return []
+
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "fetch", lambda *a: {"status": "ok", "milestones": []})
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "attach_facts", lambda fetched, *a: fetched)
+    monkeypatch.setattr(roadmap_sync, "promotion_pending", lambda git: ["2026-09-28", 2])
+    monkeypatch.setattr(roadmap_sync, "full_branch_for_tip", lambda git: "promote/full-abc")
+    monkeypatch.setattr(roadmap_sync, "bypasses", lambda gh, git, today: [])
+    monkeypatch.setattr(roadmap_sync, "site_monitor_failure", lambda gh: [])
+    failed = []
+    snapshot = roadmap_sync._snapshot(Pulls(), None, roadmap_sync.date(2026, 11, 1), failed)
+    assert "promotion" not in failed
+    assert snapshot["promotion"] == ["2026-09-28", 2, 9, True]
+
+
+def test_an_open_replacement_outranks_the_original_promotion(monkeypatch):
+    """While the --full replacement is reviewed, the original integration pull request may stay
+    open with a lower number. The report names the replacement and drops the --full advice."""
+    import roadmap_sync
+
+    repo = {"full_name": "GenAI-Security-Project/agent-control-standard"}
+
+    class Pulls:
+        call_list = None
+
+        def get(self, path):
+            return [
+                {"number": 9, "head": {"repo": repo, "ref": "integration"}},
+                {"number": 12, "head": {"repo": repo, "ref": "promote/full-abc"}},
+            ]
+
+        def paginate(self, path):
+            return []
+
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "fetch", lambda *a: {"status": "ok", "milestones": []})
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "attach_facts", lambda fetched, *a: fetched)
+    monkeypatch.setattr(roadmap_sync, "promotion_pending", lambda git: ["2026-09-28", 2])
+    monkeypatch.setattr(roadmap_sync, "full_branch_for_tip", lambda git: "promote/full-abc")
+    monkeypatch.setattr(roadmap_sync, "bypasses", lambda gh, git, today: [])
+    monkeypatch.setattr(roadmap_sync, "site_monitor_failure", lambda gh: [])
+    snapshot = roadmap_sync._snapshot(Pulls(), None, roadmap_sync.date(2026, 11, 1), [])
+    assert snapshot["promotion"] == ["2026-09-28", 2, 12, True]
+    body = health({"promotion": snapshot["promotion"]})
+    assert "Promotion pull request #12 is open." in body and "promote_pr.py --full" not in body
+
+
+def _promotion_snapshot(monkeypatch, heads):
+    import roadmap_sync
+
+    repo = {"full_name": "GenAI-Security-Project/agent-control-standard"}
+
+    class Pulls:
+        call_list = None
+
+        def get(self, path):
+            return [{"number": number, "head": {"repo": repo, "ref": ref}} for number, ref in heads]
+
+        def paginate(self, path):
+            return []
+
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "fetch", lambda *a: {"status": "ok", "milestones": []})
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "attach_facts", lambda fetched, *a: fetched)
+    monkeypatch.setattr(roadmap_sync, "promotion_pending", lambda git: ["2026-09-28", 2])
+    monkeypatch.setattr(roadmap_sync, "full_branch_for_tip", lambda git: "promote/full-0123456789ab")
+    monkeypatch.setattr(roadmap_sync, "bypasses", lambda gh, git, today: [])
+    monkeypatch.setattr(roadmap_sync, "site_monitor_failure", lambda gh: [])
+    return roadmap_sync._snapshot(Pulls(), None, roadmap_sync.date(2026, 11, 1), [])["promotion"]
+
+
+def test_a_replacement_built_from_an_older_tip_does_not_count(monkeypatch):
+    """integration moved after the lead ran --full, so the replacement no longer promotes what is
+    pending. The report names the integration pull request and keeps the --full advice."""
+    snapshot = _promotion_snapshot(monkeypatch, [(9, "integration"), (12, "promote/full-ffffffffffff")])
+    assert snapshot == ["2026-09-28", 2, 9, False]
+    assert "promote_pr.py --full" in health({"promotion": snapshot})
+
+
+def test_the_current_replacement_outranks_a_stale_one(monkeypatch):
+    """Two replacements can be open at once, because each tip gets its own branch name."""
+    snapshot = _promotion_snapshot(
+        monkeypatch, [(12, "promote/full-ffffffffffff"), (14, "promote/full-0123456789ab"), (9, "integration")]
+    )
+    assert snapshot == ["2026-09-28", 2, 14, True]

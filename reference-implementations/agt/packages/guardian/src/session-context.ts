@@ -33,6 +33,7 @@
  * chain's integrity.
  */
 import { createHash } from "node:crypto";
+import { jcsCanonicalise } from "./verify-signature.ts";
 
 /**
  * AGT's IFC tags: the type of the `ifc_labels` field below, and nothing wider.
@@ -89,18 +90,36 @@ export type SessionProvenance = {
 export type Intent = { readonly text: string; readonly recorded_at: string };
 
 /** What a step contributes to the chain. Deliberately not the whole envelope. */
-export type SessionStep = { method: string; request_id: string; tool_name: string };
+/**
+ * What the Guardian established about a step when it arrived, carried on the
+ * step's own chain entry so the published chain commits to it. `hooks.md`
+ * requires a Guardian to record a `request_id_ref` it cannot resolve, and the
+ * chain is this Guardian's audit record. `request_id_ref` is the unresolved
+ * reference, present only with `request_id_ref_unresolved`.
+ */
+export type StepFindings = {
+  findings: Array<"request_id_ref_unresolved" | "request_id_duplicate">;
+  request_id_ref?: string;
+};
+
+export type SessionStep = { method: string; request_id: string; tool_name: string; request_hash: string } & Partial<StepFindings>;
+
+/** context-entry.json `request_hash`: lowercase-hex SHA-256 of the JCS-canonicalized request params. */
+export function requestHash(params: unknown): string {
+  return createHash("sha256").update(jcsCanonicalise(params), "utf8").digest("hex");
+}
 
 export type SessionContextEntry = {
   session_id: string;
   seq: number;
-  prev_hash: string;
+  prev_hash: string | null;
   hash: string;
   recorded_at: string;
   method: string;
   request_id: string;
   tool_name: string;
-};
+  request_hash: string;
+} & Partial<StepFindings>;
 
 /** One session's hash chain, and nothing else the session happens to own. */
 export type SessionContext = {
@@ -122,36 +141,54 @@ export type SessionContext = {
  */
 export type SessionState = {
   entries: SessionContextEntry[];
+  /**
+   * The `request_id` of every `toolCallRequest` in `entries`, kept beside the
+   * chain so resolving a result's `request_id_ref` is a lookup, not a scan of
+   * the whole history on every result.
+   */
+  toolCallRequestIds: Set<string>;
+  /** Every `request_id` the session has carried, on any method, for the
+   * Specification §10.3 duplicate check. */
+  requestIds: Set<string>;
   intent: Intent | undefined;
   provenance: SessionProvenance;
 };
 
-/** The `prev_hash` of a session's first entry. */
-export const GENESIS_HASH = "0".repeat(64);
+/** The `prev_hash` of a session's first entry, as context-entry.json requires. */
+export const GENESIS_HASH: null = null;
 
 /**
- * The hash covering one entry: its predecessor, its position, and its own
- * facts. Key order is fixed by the literal below rather than by
- * `JSON.stringify` of a caller's object, so the digest cannot change because
- * a field was declared somewhere else.
+ * The portable ACS v0.1 ContextEntry commitment. The store keeps a richer
+ * implementation-specific record, so this function first projects it onto
+ * the schema's canonical export shape. `entry_hash` and `previous_hash` are
+ * excluded from the JCS content; the predecessor is appended as raw digest
+ * bytes (or no bytes for genesis), exactly as context-entry.json specifies.
  */
 export function hashEntry(input: Omit<SessionContextEntry, "hash">): string {
-  const canonical = JSON.stringify([
-    input.prev_hash,
-    input.session_id,
-    input.seq,
-    input.recorded_at,
-    input.method,
-    input.request_id,
-    input.tool_name,
-  ]);
-  return createHash("sha256").update(canonical).digest("hex");
+  // Findings join the content only when present, so an entry without any
+  // hashes exactly as it did before findings existed and every older chain
+  // still verifies. With them, they are part of the entry's content, which
+  // is what context-entry.json says the hash commits to.
+  const content = {
+    entry_id: `${input.session_id}:${input.seq}`,
+    step_id: input.request_id,
+    step_type: input.method,
+    timestamp: input.recorded_at,
+    request_hash: input.request_hash,
+    ...(input.findings === undefined
+      ? {}
+      : { findings: input.findings, ...(input.request_id_ref === undefined ? {} : { request_id_ref: input.request_id_ref }) }),
+  };
+  const previousBytes = input.prev_hash === null ? Buffer.alloc(0) : Buffer.from(input.prev_hash, "hex");
+  return createHash("sha256").update(jcsCanonicalise(content), "utf8").update(previousBytes).digest("hex");
 }
 
 /** A session with no history yet: no entries, no intent, and its labels at the lattice floor. */
 export function emptySessionState(sessionId: string): SessionState {
   return {
     entries: [],
+    toolCallRequestIds: new Set(),
+    requestIds: new Set(),
     intent: undefined,
     // `origin` names where data entered the system, and this record is one the
     // Guardian synthesizes to hold a session's labels -- so "system", with the

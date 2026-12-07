@@ -1,4 +1,4 @@
-# Agent Control Standard
+# OWASP GenAI Security Project Agent Control Standard
 
 [![Code: Apache 2.0](https://img.shields.io/badge/Code-Apache%202.0-blue.svg)](./LICENSE)
 [![Docs: CC BY-SA 4.0](https://img.shields.io/badge/Docs-CC%20BY--SA%204.0-lightgrey.svg)](./LICENSE-DOCS)
@@ -18,12 +18,18 @@ real coding agent.
 
 The reference implementation runs [Microsoft's Agent Governance Toolkit](https://github.com/microsoft/agent-governance-toolkit)
 (AGT) behind the ACS wire contract, with host shims for Claude Code and OpenCode. It
-needs [`bun`](https://bun.sh) and nothing else to start.
+needs [`bun`](https://bun.sh) to start, plus `openssl` to make the shared secret.
+
+The Guardian and its shims sign every message with a shared secret, so export the same
+secret and its label in every terminal you use below. The Guardian refuses to start
+without them.
 
 ```bash
 git clone https://github.com/GenAI-Security-Project/agent-control-standard
 cd agent-control-standard/reference-implementations/agt
 bun install
+export ACS_HMAC_SECRET="$(openssl rand -base64 32)"
+export ACS_HMAC_KEY_ID="2026-12"
 bun run guardian        # second terminal: bun run inspector
 ```
 
@@ -34,18 +40,23 @@ Guardian listening at http://localhost:8787/acs
 Envelope log: .acs/envelopes.jsonl
 Session context log: .acs/session-context.jsonl
 Failure posture: proceed   (override with ACS_ON_DECISION_FAILURE=deny)
+Signature verification: HMAC-SHA256 (required)
 ```
 
 The `Failure posture: proceed` line matters more than it looks. Read on. In a second
 terminal, the Inspector reports `last_observed_posture=(none observed)` and
 `fail-open proceeds=0` until an envelope crosses the wire.
 
-Connect a coding agent to the running Guardian:
+Connect a coding agent to the running Guardian, from a terminal that holds the same
+`ACS_HMAC_SECRET` and `ACS_HMAC_KEY_ID`:
 
 ```bash
 mkdir -p .claude && cp hosts/claude-code/settings.json .claude/settings.json
 claude
 ```
+
+Use Claude Code v2.1.295 or later. Older clients ignore the setting that makes a failed
+hook block the tool call, so a broken hook there lets the tool run with no decision.
 
 Ask Claude Code to run `echo rm -rf /`. AGT's stock destructive-pattern rule denies it,
 and the Inspector prints the denial as it crosses the wire, with the reason code
@@ -60,7 +71,7 @@ echo '{"session_id":"demo","hook_event_name":"PreToolUse","tool_name":"Bash","to
 ```
 
 ```json
-{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"This command was blocked because it matches a destructive-shell-command pattern. Policy: destructive_shell_command_blocked, from AGT's stock bundle (agt_stock). Matched at offset 0."}}
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"This command was blocked because it matches a destructive-shell-command pattern. Policy: destructive_shell_command_blocked, from AGT's stock bundle (agt_stock). Matched at offset 0.","additionalContext":"This command was blocked because it matches a destructive-shell-command pattern. Policy: destructive_shell_command_blocked, from AGT's stock bundle (agt_stock). Matched at offset 0."}}
 ```
 
 That JSON is a real deny from a real Guardian, not a transcript. A working Guardian and
@@ -69,28 +80,28 @@ today.
 
 ### Two ways this breaks on the first try
 
-`bun install` does not install `trash`, because `trash` is a system command the test and
-verification scripts call, not an npm package. Running `bun test` without it on `PATH`
-fails 26 tests, all in the conformance and upstream-watch scripts that clean up scratch
-directories. Install `trash-cli` first, or expect those 26
-failures and ignore them.
+`bun install` does not install `trash`, because `trash` is a system command, not an npm
+package. `bun test` passes without it. `bun run conformance`, `bun run watch:upstream`,
+and `bun run verify:pin` stop with an error until you install `trash-cli`.
 
-The Guardian's default failure posture is `proceed`. A Guardian that crashes, hangs, or
-is unreachable stops governing, silently, and the host proceeds as if nothing asked.
-Set `ACS_ON_DECISION_FAILURE=deny` on the Guardian before trusting it to fail closed.
+This Guardian's default failure posture is `proceed`. A Guardian that crashes, hangs, or
+is unreachable stops governing, and the host proceeds as if nothing asked. Only the
+shim's audit log records the bypass. Set `ACS_ON_DECISION_FAILURE=deny` on the Guardian
+before trusting it to fail closed. The project has decided that deny becomes the
+default ([D-036](https://owaspacs.org/docs/decisions/#d-036-default-the-failure-posture-to-deny)),
+and every other component release 0.1.6 ships already denies by default.
 
 ### Where this reference implementation stands
 
 Two gaps sit above the fold on purpose, because a project that hides its own gap list
 forfeits the right to be trusted on the rest of it.
 
-The wire is not authenticated. ACS-Core requires a baseline HMAC-SHA256 signature on
-every envelope. The reference Guardian implements none of it, so anything that can reach
-the port can read decisions and cause decisions. That gap is tracked as
-[issue #70](https://github.com/GenAI-Security-Project/agent-control-standard/issues/70).
-The default failure posture is fail-open, covered above and tracked as
-[issue #32](https://github.com/GenAI-Security-Project/agent-control-standard/issues/32)
-and [issue #37](https://github.com/GenAI-Security-Project/agent-control-standard/issues/37).
+The wire proves integrity, not identity. Since release 0.1.6 the TypeScript AGT Guardian
+and its shims sign and verify every envelope with HMAC-SHA256, the ACS-Core baseline,
+and refuse a replayed or stale request. Anyone who holds the shared secret can still
+sign as either side, and the replay store lives in memory, so a Guardian restart
+forgets it. The default failure posture
+of this tree is fail-open, as covered above.
 
 The defensible claim for this tree is narrow: one Guardian, two agent clients, one wire
 contract, plus a published matrix of what ACS v0.1.0 can and cannot express of AGT
@@ -107,6 +118,25 @@ When behavior does not match the specification, open an issue at
 [GenAI-Security-Project/agent-control-standard/issues](https://github.com/GenAI-Security-Project/agent-control-standard/issues)
 with four things: what was run, what was expected, the specification section that set
 that expectation, and what happened instead.
+
+## Try the rest of release 0.1.6
+
+Release 0.1.6 implements specification v0.1.0 and ships more than the AGT tree. Each
+part below has its own README with the commands, and the
+[Run a Guardian](https://owaspacs.org/docs/topics/reference-implementations/) page on
+the site maps how they fit together.
+
+| What | Where | What it gives you |
+|---|---|---|
+| Reference adapters | [`adapters/`](adapters/README.md) | Claude Code, Codex, Cursor, and NVIDIA NAT 1.7.0 connected to any Guardian through each host's own hook configuration, with no agent code changes. Fail closed by default |
+| Python example Guardian | [`adapters/docs/guardian/`](adapters/docs/guardian/README.md) | A small teaching Guardian, `acs-example-guardian`, with an opt-in OPA policy backend and opt-in ML-DSA-65 decision signing |
+| Go Guardian | [`reference-implementations/agt-go/`](reference-implementations/agt-go/README.md) | The same AGT policies through the AGT runtime, with signed traffic, usable as a Go library, with Codex and OpenCode examples |
+| Gateway | [`adapters/gateway/`](adapters/gateway/README.md) | Governs any OpenAI Responses API client you can't modify. Set `OPENAI_BASE_URL`, run the gateway in shadow or enforce mode (the default is off), and change nothing else |
+| `acs-verify` | [`adapters/docs/acs-verify.md`](adapters/docs/acs-verify.md) | Checks a session transcript offline: the audit chain, every decision signature, and request binding |
+
+ML-DSA-65 signing, the OPA backend, and parts of the gateway are lab conventions. They
+are off by default, make no conformance claim, and may change when the specification
+settles each question. Each README's "Lab conventions" section names them.
 
 ## A hook, on the wire
 
@@ -160,7 +190,7 @@ once, which is why a `$ref` inside one schema can resolve against the same base 
 other schema in the set uses.
 
 ```bash
-curl -s https://genai-security-project.github.io/agent-control-standard/schema/v0.1.0/hooks/tool-call-request.json
+curl -sL https://genai-security-project.github.io/agent-control-standard/schema/v0.1.0/hooks/tool-call-request.json
 ```
 
 That fetches the schema behind the `toolCallRequest` payload above, published from
@@ -255,7 +285,7 @@ and `modify`.
 
 ACS organizes its requirements into three pillars. **Instrument** is the hook and
 disposition machinery already shown. **Trace** records every hook and every decision as
-an OpenTelemetry span and an OCSF event, so a security team's existing tooling reads an
+an OpenTelemetry span, an OCSF event, or both, so a security team's existing tooling reads an
 ACS audit trail without new plumbing. **Inspect** produces the AgBOM, a live inventory of
 an agent's models, tools, and dependencies, serialized as CycloneDX, SPDX, or SWID on
 request.
@@ -279,23 +309,28 @@ A reader who only wants to know whether ACS fits their problem can stop here.
 Running the reference implementation is the ask that needs no maintainer decision
 first. These three do, in the order they matter most right now.
 
-### Port it: Python, Go, Rust, Codex
+### Port it to another language
 
-One Guardian exists, written in TypeScript against Bun. Python, Go, Rust, and a Codex
-host shim are open and unclaimed. "Done" for a port means it passes the same
-conformance harness the Bun tree does, `bun run conformance`, which prints the mapping
-table, the coverage matrix, and the trace rows against a live Guardian over HTTP. The
-harness measures the wire, not the language behind it.
+Three Guardians ship in release 0.1.6: the TypeScript AGT Guardian, the Go Guardian,
+which runs the same AGT policies, and the Python example Guardian, a teaching artifact.
+Ports to other languages, Rust among them, are welcome. The Go Guardian shows the bar:
+its answers match the TypeScript Guardian's on 49 recorded sessions, and
+[its conformance map](reference-implementations/agt-go/docs/conformance.md) ties each
+ACS-Core item to its tests. The TypeScript tree's harness, `bun run conformance`, prints
+the mapping table, the coverage matrix, and the trace rows against a live Guardian over
+HTTP. Both measure the wire, not the language behind it.
 
 ### Harden it for production
 
-Two gaps are named and open, not vague. The Guardian writes its envelope and
+Two gaps in the TypeScript tree are named and open, not vague. The Guardian writes its envelope and
 session-context logs, and the host adapter writes its audit log, as synchronous file
 appends on the decision path, with no batching. Trace export is
 partial: set `ACS_OTEL_FILE` or `ACS_OTEL_ENDPOINT` and the Guardian exports OTLP spans
 for the two live methods, `steps/toolCallRequest` and `steps/toolCallResult`, as the
 [Guardian README](reference-implementations/agt/packages/guardian/README.md#export-traces)
-describes. Failures only the host sees, such as an unreachable Guardian, stay in the host's
+describes. The exporter can also write the four session and message spans that
+`otel-mapping.json` defines, but a live run has none until the Guardian handles those
+steps. Failures only the host sees, such as an unreachable Guardian, stay in the host's
 audit log until a converter turns them into spans of the same format.
 [How the reference Guardian produces a trace](docs/spec/trace/extend_opentelemetry.md#how-the-reference-guardian-produces-a-trace)
 explains how the two streams join. A [sample trace](reference-implementations/agt/samples/trace/acs-trace-sample.jsonl)
@@ -316,9 +351,13 @@ specification references down into rather than restates. The rules a deployment'
 conformance claim has to satisfy are in
 [Conformance Profiles](docs/spec/conformance.md), which also says plainly that nobody
 verifies a self-declared claim in v0.1.0. The requirement-by-requirement ledger the
-reference implementation measures itself against is the table in
-[its own README](reference-implementations/agt/README.md#what-this-project-is-and-is-not).
-A second implementation would need the same kind of table.
+TypeScript reference implementation measures itself against is the table in
+[its own README](reference-implementations/agt/README.md#what-this-project-is-and-is-not),
+and the Go Guardian keeps the same kind of table in its
+[conformance map](reference-implementations/agt-go/docs/conformance.md). The
+[decision log](https://owaspacs.org/docs/decisions/) records what the project has decided
+and why. Read it before you treat a gap between the code and the specification as a bug,
+because many such gaps are decisions that the specification text does not reflect yet.
 
 ## Contributing right now
 
@@ -329,33 +368,37 @@ committed outcome for the current window, then sorts every possible contribution
 in focus, deferred to the next specification release, or out of scope by design. Read it
 before opening an issue. Everything below assumes you have.
 
-Pull requests fork from and target `integration`, the default branch. `main` takes only
-two kinds of change: a promotion pull request from `integration`, and an editorial fix
-to a file on a short allowlist, this one included. `release/*` branches stabilize a
-specification version between `integration` and a tag. Merging to `main` is what
-republishes the site and every schema `$id` under it, which is why specification and
-code changes go through `integration` first.
+Pull requests fork from and target `integration`, the default branch, documentation
+included. Specification work for 0.2 targets `release/0.2` instead, as
+[CONTRIBUTING.md](./CONTRIBUTING.md#development-process) describes, and reaches `main`
+through `integration`. `main` takes promotions only: all of `integration` at once, or one
+merged pull request ahead of the next full promotion. A release is a pull request into
+`integration` that bumps the version, then a full promotion, and the merge to `main` tags
+it. Merging to `main` is what republishes the site and every schema `$id` under it, which
+is why every change goes through `integration` first.
 
 ```mermaid
 flowchart LR
     FORK["Fork"] --> INT["integration<br/>default branch"]
-    INT --> REL["release/vX.Y.Z<br/>stabilization"]
-    INT -->|"promotion PR"| MAIN["main<br/>publishes site + schema URIs"]
+    R02["release/0.2<br/>0.2 specification work"] --> INT
+    REL["release PR<br/>version bump"] --> INT
+    INT -->|"promotion PR"| MAIN["main<br/>publishes site + schema URIs + tag"]
 ```
 
 Every issue starts from one of six forms. There are no blank issues. A form applies a
 `type:` label and `status:needs-triage` automatically, and nothing else.
 [Triage authority](./GOVERNANCE.md#triage-authority) in GOVERNANCE.md says who can move an
 issue to `status:accepted`, and only an accepted issue enters the backlog. A pull request that changes behavior, alters normative text, or adds code
-references an accepted issue. An editorial correction, a typo or a broken link, needs
-none.
+references an accepted issue that a lead assigned to its author before it opened. An
+editorial correction, a typo or a broken link, needs none.
 
 ```mermaid
 flowchart LR
     F["Issue form"] --> T["Maintainer triage"]
     T -->|"deferred"| D["scope:deferred<br/>tracked for the next spec release"]
     T -->|"accepted"| A["status:accepted<br/>enters the backlog"]
-    A --> P["Pull request<br/>references the issue"]
+    A --> AS["Lead assigns the issue<br/>to its author"]
+    AS --> P["Pull request<br/>references the issue"]
     E["Editorial fix<br/>typo, broken link"] --> P2["Pull request<br/>needs no issue"]
 ```
 
@@ -364,9 +407,11 @@ taxonomy, and the sign-off every commit needs. Start there, not here.
 
 ## What's next
 
-Specification v0.1.0 ships today. Every tagged release is listed on the
-[tags page](https://github.com/GenAI-Security-Project/agent-control-standard/tags). The
-next specification release, v0.2.0, targets March 2027. A v1.0 date has not been set.
+Release 0.1.6 is current, and it implements specification v0.1.0. The release number
+changes with each release, and the specification version names the schema namespace.
+[CHANGELOG.md](./CHANGELOG.md) says what each release changed, and every tagged release is
+listed on the [tags page](https://github.com/GenAI-Security-Project/agent-control-standard/tags).
+The next specification release, v0.2.0, targets March 2027. A v1.0 date has not been set.
 
 What is in focus right now lives in one place, the Current Priority Scope in
 [CONTRIBUTING.md](./CONTRIBUTING.md).
@@ -374,10 +419,15 @@ What is in focus right now lives in one place, the Current Priority Scope in
 ## Where to go next
 
 - [AGT reference implementation](reference-implementations/agt/README.md): the deep tutorial behind the walkthrough above, the Guardian, both host shims, and the full limits list.
-- [Documentation site](https://genai-security-project.github.io/agent-control-standard/docs/): the specification, concepts, and topic guides.
+- [Reference adapters](adapters/README.md): Claude Code, Cursor, and NVIDIA NAT wired to a Guardian by configuration, plus the Python example Guardian.
+- [Go Guardian](reference-implementations/agt-go/README.md): AGT policy with signed traffic, as a server or a Go library.
+- [Gateway](adapters/gateway/README.md): governs an OpenAI Responses API client without changing it.
+- [acs-verify](adapters/docs/acs-verify.md): checks a signed session transcript offline.
+- [Decision log](https://owaspacs.org/docs/decisions/): what the project has decided and why.
+- [Documentation site](https://owaspacs.org/docs/): the specification, concepts, and topic guides.
 - [Specification](https://github.com/GenAI-Security-Project/agent-control-standard/tree/main/specification): the JSON Schemas and normative prose in this repository.
 - [GitHub Discussions](https://github.com/GenAI-Security-Project/agent-control-standard/discussions): questions and design conversation.
-- Slack: [owasp.slack.com](https://owasp.slack.com), channel `#team-genai-asi-acs-general`.
+- Slack: [join OWASP Slack](https://owasp.org/slack/invite), channel `#team-genai-asi-acs-general`.
 - [CONTRIBUTING.md](./CONTRIBUTING.md): how work gets accepted.
 - [SECURITY.md](./SECURITY.md): how to report a vulnerability.
 - [GOVERNANCE.md](./GOVERNANCE.md): who leads which workstream.

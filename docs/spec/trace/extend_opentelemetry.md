@@ -18,18 +18,18 @@ This hierarchy is deterministic — implementations that follow the mapping prod
 
 ## Example: a denied tool call
 
-This is one span the reference Guardian exported, a `steps/toolCallRequest` the stock policy denied, copied from the committed [sample trace](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt/samples/trace/acs-trace-sample.jsonl). Every value in it is synthetic. It's the OTLP/JSON shape the exporter writes, so attribute values are typed (`stringValue`, `arrayValue`).
+This is one span the TypeScript reference Guardian (AGT) exported, a `steps/toolCallRequest` the stock policy denied, copied from the committed [sample trace](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt/samples/trace/acs-trace-sample.jsonl). Every value in it is synthetic. It's the OTLP/JSON shape the exporter writes, so attribute values are typed (`stringValue`, `arrayValue`).
 
-The span carries the join pair (`acs.session.id` and `acs.request_id`), the tool name, and the two Provenance columns. `acs.provenance.source_id` has `""` where the second object has no `source_id`. The decision rides on the span as the `acs.decision` event, with the verdict, the reasoning, the reason codes and the three policy arrays. `acs.policy.versions` is `[""]`, because this Guardian doesn't send a policy version.
+The span carries the join pair (`acs.session.id` and `acs.request_id`), the tool name, and the two Provenance columns. `acs.provenance.source_id` has `""` where the second object has no `source_id`. The decision rides on the span as the `acs.decision` event, with the verdict, the evaluator, the reasoning, the reason codes, the three policy arrays and the chain hash. `acs.policy.versions` is `[""]`, because this Guardian doesn't send a policy version.
 
 ```json
 {
-  "traceId": "85c4878c9bda9e5b4f2fc6aae242d31f",
-  "spanId": "dea6530ad1681c0e",
+  "traceId": "667339a876d6d9de3d7265afd85109cf",
+  "spanId": "c1511753cf6602c6",
   "name": "gen_ai.tool.call",
   "kind": 1,
-  "startTimeUnixNano": "1791928279698000000",
-  "endTimeUnixNano": "1791928279749301083",
+  "startTimeUnixNano": "1793214917878555408",
+  "endTimeUnixNano": "1793214917942000000",
   "attributes": [
     {
       "key": "acs.session.id",
@@ -91,6 +91,12 @@ The span carries the join pair (`acs.session.id` and `acs.request_id`), the tool
           }
         },
         {
+          "key": "acs.evaluator",
+          "value": {
+            "stringValue": "deterministic"
+          }
+        },
+        {
           "key": "acs.reasoning",
           "value": {
             "stringValue": "This command was blocked because it matches a destructive-shell-command pattern. Policy: destructive_shell_command_blocked, from AGT's stock bundle (agt_stock). Matched at offset 0."
@@ -143,10 +149,16 @@ The span carries the join pair (`acs.session.id` and `acs.request_id`), the tool
               ]
             }
           }
+        },
+        {
+          "key": "acs.chain_hash",
+          "value": {
+            "stringValue": "a166d8aef9c2fb8b9f2a764eabe773cac912aadb17626f83a2f50b6760c75906"
+          }
         }
       ],
       "name": "acs.decision",
-      "timeUnixNano": "1791928279749295500",
+      "timeUnixNano": "1793214917942000000",
       "droppedAttributesCount": 0
     }
   ],
@@ -164,15 +176,15 @@ To produce a trace like this yourself, follow [Produce a trace](https://github.c
 
 ## How the reference Guardian produces a trace
 
-The span above is real output from the reference Guardian. This section explains the pipeline behind it, so the span hierarchy and the decision events on this page map onto processes and files you can inspect. The [reference Guardian](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt/packages/guardian/README.md#export-traces) exports spans for the two hook methods it evaluates, `steps/toolCallRequest` and `steps/toolCallResult`. It makes no ACS-Trace conformance claim. The commands to run it live in [Produce a trace](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt/README.md#produce-a-trace), and this section doesn't repeat them.
+The span above is real output from the TypeScript reference Guardian (AGT) in `reference-implementations/agt/`, and this section covers that Guardian only. Release 0.1.6 also ships a Go Guardian and a Python example Guardian, which export no spans, and the gateway, which exports its own trace ([How the gateway produces a trace](#how-the-gateway-produces-a-trace)). This section explains the AGT pipeline, so the span hierarchy and the decision events on this page map onto processes and files you can inspect. The [reference Guardian](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt/packages/guardian/README.md#export-traces) exports spans for the two hook methods it evaluates, `steps/toolCallRequest` and `steps/toolCallResult`. Its exporter can also write the four session and message spans that `otel-mapping.json` defines, but a live run has none until the Guardian handles those steps. It makes no ACS-Trace conformance claim. The commands to run it live in [Produce a trace](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt/README.md#produce-a-trace), and this section doesn't repeat them.
 
 ### Two streams, joined by a reader
 
-No single process sees every outcome of a step. The Guardian sees each request it receives and the answer it gives. It exports one span per decided step, with the `acs.decision` event on it. It also reports the failures it can see itself: an error it returned instead of a decision, a decision it finished after the negotiated timeout, and a step still open when it shut down.
+No single process sees every outcome of a step. The Guardian sees each request it receives and the answer it gives. It exports one span per step it trusted, with the `acs.decision` event on it, and records a request it rejected before trusting it apart, under names other than `acs.session.id` and `acs.request_id`. It also reports the failures it can see itself: an error it returned instead of a decision because it could not handle the step, a decision it finished after the negotiated timeout, and a step still open when it shut down.
 
 The host sees what the Guardian can't. An unreachable Guardian has nothing to record. A Guardian whose answer arrives after the host stopped waiting can't see what the host did in the meantime. The host adapter records both cases in its own audit log. A converter, `audit-to-otlp.ts`, turns that log into spans of the same OTLP/JSON shape, each with an `acs.decision.failure` event whose `acs.failure.reported_by` is `observed_agent`.
 
-A reader joins the two streams on `acs.session.id` plus `acs.request_id`, the pair every step span carries. The reference exporter makes each step span a root span, with no `acs.session` or `acs.turn` parent, so the join runs on those attributes, not on `traceId`.
+A reader joins the two streams on `acs.session.id` plus `acs.request_id`, the pair every step span carries. The AGT exporter makes each step span a root span, with no `acs.session` or `acs.turn` parent, so the join runs on those attributes, not on `traceId`.
 
 In the diagram, look for the two separate paths out of the host shim. They meet only at the reader.
 
@@ -224,7 +236,7 @@ sequenceDiagram
 
 A late decision gets both events on one span: the `acs.decision` with the verdict, then an `acs.decision.failure` with class `timeout`. When either party's stream holds a failure event for a pair, a reader doesn't count that pair's `acs.decision` as enforced. [Trace Events](./events.md) states that rule.
 
-The Guardian never copies its error text into the trace. A failure event carries the error code, the timeout, the elapsed time and the request size when they're known, because error text can quote the request. A replay rejection gets no failure event, since its pair belongs to the earlier request.
+The Guardian never copies its error text into the trace. A failure event carries the error code, the timeout, the elapsed time and the request size when they're known, because error text can quote the request. A request the Guardian rejected before trusting it, by a failed validation, signature, replay or timestamp check, gets no event under the pair it carried, since that pair can be a genuine request's. The reference Guardian records it as a separate span under its own names instead.
 
 If you only need to read a trace, you can stop here. The rest of this section is for running the pipeline or building your own.
 
@@ -238,13 +250,23 @@ The collector path, set with `ACS_OTEL_ENDPOINT`, sends the same spans over OTLP
 
 The two Guardian outputs fail independently. The first failed write or send disables that output for the rest of the process and prints one line on stderr. The other output keeps running, and the decision goes out unchanged, as the [failure isolation](#failure-isolation) rule below requires. The [Guardian README](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt/packages/guardian/README.md#troubleshooting) lists the messages you may see.
 
-The committed [sample trace](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt/samples/trace/acs-trace-sample.jsonl) holds both streams in one file: five spans from the Guardian and one from the converter. Every value in it is synthetic.
+The committed [sample trace](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt/samples/trace/acs-trace-sample.jsonl) holds both streams in one file: nine spans from the Guardian, one of them a rejected request, and one from the converter. Every value in it is synthetic.
 
 ### What the labels don't prove
 
 `service.name` tells you which writer claims a span. It isn't authentication. Any process running as the same user, the observed agent included, can write the trace files, the audit log, or the collector's loopback port. In a container, other containers on the same network can reach that port too. A loopback address isn't authentication either.
 
 `acs.failure.reported_by` is the emitter's own claim too. The trace is a record of what each party says happened, not tamper-evident evidence. Treat every value in it as untrusted data, as [Trace Events](./events.md) requires.
+
+## How the gateway produces a trace
+
+The OpenAI Responses API gateway in `adapters/gateway/` exports its own trace when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. It sends spans over OTLP HTTP straight to Jaeger, with no collector between them. Unset, tracing is off. Three things differ from the AGT pipeline above:
+
+- **One trace per session.** An `acs.session` span covers the handshake and `steps/sessionStart`, and the session's step spans sit under it. The trace id is the `session_id` with its dashes removed, so a `session_id` from an audit line finds the trace.
+- **The Observed Agent's side.** The gateway is the Observed Agent, so its step spans carry the verdict it received as an `acs.decision` event. A step with no usable decision carries `acs.decision.failure` with `acs.failure.posture` set to `fail_closed` and `acs.failure.reported_by` set to `observed_agent`.
+- **Extra names.** Each model call gets a `chat <model>` span, and every span carries `gen_ai.operation.name`. Names under `acs.lab.*`, such as the `acs.lab.ask` span that covers an ASK hold and the `acs.lab.shadow_decision` attribute in shadow mode, are lab conventions outside `otel-mapping.json`. A reader that follows the mapping can ignore them.
+
+The gateway's spans never carry a request or response body, a tool's arguments or output, or the Guardian's reasoning. [Traces](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/gateway/README.md#traces) in the gateway README lists every span and shows how to run Jaeger.
 
 ## Provenance attributes
 

@@ -26,6 +26,11 @@ const PROVENANCE_COLUMN_LIMIT = 64;
  * earlier request, so #228 forbids a failure event for it: one would mark
  * that earlier, legitimate decision as not enforced. */
 export const REPLAY_DETECTED_CODE = -32005;
+/** JSON-RPC SIGNATURE_INVALID and TIMESTAMP_OUT_OF_WINDOW (Specification
+ * §17.1). Defined here beside REPLAY_DETECTED_CODE so the Guardian's checks
+ * and the trace's rejection mapping read one number for each. */
+export const SIGNATURE_INVALID_CODE = -32004;
+export const TIMESTAMP_OUT_OF_WINDOW_CODE = -32006;
 
 // The repository's own mapping, five directories up from this file, the
 // same relationship SCHEMA_ROOT in validate-envelope.ts relies on.
@@ -48,6 +53,46 @@ export const DECISION_FAILURE_EVENT = "acs.decision.failure";
  * so a query on status text finds both sides of the same failure. */
 export const GUARDIAN_ERROR_STATUS = "The Guardian returned an error instead of a decision.";
 
+/**
+ * A request this Guardian cannot vouch for, recorded apart from the steps it
+ * governed. Trace Events forbids an acs.decision or acs.decision.failure
+ * under the pair of a request rejected before it was trusted, because such a
+ * request can carry any pair, a genuine request's included. Issue #283 ruled
+ * that it is still recorded, under names outside `step_to_span`, so a forged
+ * or replayed request stays visible without being attributed to the request
+ * whose ids it carries. These names belong to this reference Guardian, not
+ * to the ACS mapping.
+ */
+export const REJECTED_SPAN_NAME = "guardian.rejected_request";
+export const REJECTED_CLAIMED_SESSION_ID = "guardian.rejected.claimed_session_id";
+export const REJECTED_CLAIMED_REQUEST_ID = "guardian.rejected.claimed_request_id";
+export const REJECTED_REASON = "guardian.rejected.reason";
+export const REJECTED_ERROR_CODE = "guardian.rejected.error_code";
+export const REJECTED_STATUS = "The Guardian could not vouch for this request, so it carries no ACS ids or events.";
+
+/** Why a request was rejected before it was trusted. `guardian_fault` is the
+ * Guardian failing to check the request at all (a missing schema directory,
+ * say): its ids are just as unverified, so it is recorded the same way. */
+export type RejectionReason =
+  | "envelope_invalid"
+  | "guardian_fault"
+  | "signature_invalid"
+  | "replay_detected"
+  | "timestamp_out_of_window";
+
+/**
+ * The §17.1 codes that mean the Guardian rejected a request before trusting
+ * it. dispatch reports its own rejections to the exporter directly. This is
+ * the backstop: a step answered with one of these codes is recorded as a
+ * rejected request even if the check that produced it forgot to report, so
+ * a rejected request's ids never land on a step span.
+ */
+export const PRE_TRUST_REJECTION_CODES: ReadonlyMap<number, RejectionReason> = new Map([
+  [SIGNATURE_INVALID_CODE, "signature_invalid"],
+  [REPLAY_DETECTED_CODE, "replay_detected"],
+  [TIMESTAMP_OUT_OF_WINDOW_CODE, "timestamp_out_of_window"],
+]);
+
 /** The event's attribute keys: the three required ones first, then the
  * ones carried when known. */
 export const FAILURE_ATTRIBUTES = {
@@ -61,7 +106,14 @@ export const FAILURE_ATTRIBUTES = {
   payloadBytes: "acs.failure.payload_bytes",
 } as const;
 
-export type FailureClass = "timeout" | "unreachable" | "malformed_response" | "guardian_error" | "observed_agent_error" | "other";
+export type FailureClass =
+  | "timeout"
+  | "unreachable"
+  | "malformed_response"
+  | "guardian_error"
+  | "observed_agent_error"
+  | "signature_invalid"
+  | "other";
 export type FailurePosture = "fail_open" | "fail_closed";
 export type FailureReporter = "guardian" | "observed_agent";
 
@@ -112,7 +164,10 @@ type StepSpanEntry = {
  * a new method cannot quietly go untraced: it is either mapped or named
  * with its reason.
  */
-export const METHODS_WITHOUT_SPAN: Readonly<Record<string, string>> = {};
+export const METHODS_WITHOUT_SPAN: Readonly<Record<string, string>> = {
+  "protocols/MCP/tools/call":
+    "otel-mapping.json maps only steps/* and agbom/* methods; a span for a protocol method needs a step_to_span entry in the spec first",
+};
 
 /** otel-mapping.json is a JSON Schema whose data lives inside `default`
  * keys, the same three places `packages/conformance/src/trace-pillar.ts`
@@ -194,6 +249,18 @@ function policyColumn(references: unknown, field: string): string[] | undefined 
   return references.map((reference) => asString(asObject(reference)?.[field]) ?? "");
 }
 
+/** `content[].type` of a message payload, one entry per item in the wire's
+ * order and not deduplicated, so a reader can count the items of each type.
+ * An item without a string `type` adds nothing. Absent when no item has one.
+ * Cut at PROVENANCE_COLUMN_LIMIT entries for the same reason the provenance
+ * columns are: hook payloads for these methods are not schema-validated, so
+ * one message with many items would otherwise grow a span without limit. */
+function contentTypes(content: unknown): string[] | undefined {
+  if (!Array.isArray(content)) return undefined;
+  const types = content.flatMap((item) => asString(asObject(item)?.type) ?? []).slice(0, PROVENANCE_COLUMN_LIMIT);
+  return types.length === 0 ? undefined : types;
+}
+
 /** The parts of a request envelope the source tables read. Read off the
  * parsed JSON rather than the validated envelope, because the span starts
  * before validation runs and an envelope that fails the schema is still a
@@ -226,12 +293,18 @@ export type Source<Parts> = (parts: Parts) => AttributeValue | undefined;
  * attribute `step_to_span` can name on a span this Guardian emits. The
  * mapping decides WHICH of these a span carries; this table only says HOW
  * each one is read. Paths follow the hook payload schemas
- * (`hooks/tool-call-request.json`, `hooks/tool-call-result.json`) and
- * `request-envelope.json`'s `AcsParams.metadata`.
+ * (`hooks/tool-call-request.json`, `hooks/tool-call-result.json`,
+ * `hooks/session-start.json`, `hooks/session-end.json`,
+ * `hooks/user-message.json`) and `request-envelope.json`'s `AcsParams`.
  */
 export const STEP_ATTRIBUTE_SOURCES: Readonly<Record<string, Source<RequestParts>>> = {
   "acs.session.id": (r) => asString(r.metadata.session_id),
   "acs.agent.id": (r) => asString(r.metadata.agent_id),
+  "acs.tenant_id": (r) => asString(r.params.tenant_id),
+  "acs.user.id": (r) => asString(asObject(r.payload.user_identity)?.user_id),
+  "acs.policy_mode": (r) => asString(r.payload.policy_mode),
+  "acs.session.reason": (r) => asString(r.payload.reason),
+  "acs.content.types": (r) => contentTypes(r.payload.content),
   "gen_ai.tool.name": (r) => asString(r.tool.name),
   "acs.tool.provider": (r) => asString(r.tool.provider),
   "acs.tool.version": (r) => asString(r.tool.version),
@@ -326,13 +399,17 @@ export const PROVENANCE_ATTRIBUTE_SOURCES: Record<string, (provenance: JsonObjec
  * bytes' order because `JSON.parse` has already hoisted integer-like
  * argument names ahead of the rest (envelope-log-sink.ts notes `{"0": ...}`
  * is a real shape), so this is the order every reader of the envelope log
- * sees too. The two never meet on one payload (the request gate carries
- * `arguments`, the result gate `outputs`), and an argument or output
- * without one contributes nothing. */
+ * sees too. The message hooks attach theirs to each `content` item, in
+ * array order, and `sessionStart` to its Intent as `parser_provenance`.
+ * Only one of these appears on any one payload (the request gate carries
+ * `arguments`, the result gate `outputs`, a message `content`), and a
+ * carrier without one contributes nothing. */
 export function provenanceObjects(payload: JsonObject): JsonObject[] {
   const carriers: unknown[] = [
     ...Object.values(asObject(payload.arguments) ?? {}),
     ...(Array.isArray(payload.outputs) ? payload.outputs : []),
+    ...(Array.isArray(payload.content) ? payload.content : []),
+    { provenance: asObject(payload.intent)?.parser_provenance },
   ];
   const found: JsonObject[] = [];
   for (const carrier of carriers) {
