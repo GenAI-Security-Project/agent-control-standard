@@ -95,6 +95,6 @@ The [claims ledger](CLAIMS.md) lists every claim the lab makes, the evidence beh
 
 ## Where to go next
 
-- [Run a Guardian](https://owaspacs.org/docs/topics/reference-implementations/) with your own coding agent.
-- [Core concepts](https://owaspacs.org/docs/topics/core_concepts/) explains ACS beyond the lab.
+- [Run a Guardian](https://owasp-genai-acs.org/docs/topics/reference-implementations/) with your own coding agent.
+- [Core concepts](https://owasp-genai-acs.org/docs/topics/core_concepts/) explains ACS beyond the lab.
 - Questions go to [GitHub Discussions](https://github.com/GenAI-Security-Project/agent-control-standard/discussions) or `#team-genai-asi-acs-general` on the OWASP Slack. A bug in the lab goes in the [issue tracker](https://github.com/GenAI-Security-Project/agent-control-standard/issues).

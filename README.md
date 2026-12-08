@@ -88,7 +88,7 @@ This Guardian's default failure posture is `proceed`. A Guardian that crashes, h
 is unreachable stops governing, and the host proceeds as if nothing asked. Only the
 shim's audit log records the bypass. Set `ACS_ON_DECISION_FAILURE=deny` on the Guardian
 before trusting it to fail closed. The project has decided that deny becomes the
-default ([D-036](https://owaspacs.org/docs/decisions/#d-036-default-the-failure-posture-to-deny)),
+default ([D-036](https://owasp-genai-acs.org/docs/decisions/#d-036-default-the-failure-posture-to-deny)),
 and every other component release 0.1.6 ships already denies by default.
 
 ### Where this reference implementation stands
@@ -123,7 +123,7 @@ that expectation, and what happened instead.
 
 Release 0.1.6 implements specification v0.1.0 and ships more than the AGT tree. Each
 part below has its own README with the commands, and the
-[Run a Guardian](https://owaspacs.org/docs/topics/reference-implementations/) page on
+[Run a Guardian](https://owasp-genai-acs.org/docs/topics/reference-implementations/) page on
 the site maps how they fit together.
 
 | What | Where | What it gives you |
@@ -355,7 +355,7 @@ TypeScript reference implementation measures itself against is the table in
 [its own README](reference-implementations/agt/README.md#what-this-project-is-and-is-not),
 and the Go Guardian keeps the same kind of table in its
 [conformance map](reference-implementations/agt-go/docs/conformance.md). The
-[decision log](https://owaspacs.org/docs/decisions/) records what the project has decided
+[decision log](https://owasp-genai-acs.org/docs/decisions/) records what the project has decided
 and why. Read it before you treat a gap between the code and the specification as a bug,
 because many such gaps are decisions that the specification text does not reflect yet.
 
@@ -423,8 +423,8 @@ What is in focus right now lives in one place, the Current Priority Scope in
 - [Go Guardian](reference-implementations/agt-go/README.md): AGT policy with signed traffic, as a server or a Go library.
 - [Gateway](adapters/gateway/README.md): governs an OpenAI Responses API client without changing it.
 - [acs-verify](adapters/docs/acs-verify.md): checks a signed session transcript offline.
-- [Decision log](https://owaspacs.org/docs/decisions/): what the project has decided and why.
-- [Documentation site](https://owaspacs.org/docs/): the specification, concepts, and topic guides.
+- [Decision log](https://owasp-genai-acs.org/docs/decisions/): what the project has decided and why.
+- [Documentation site](https://owasp-genai-acs.org/docs/): the specification, concepts, and topic guides.
 - [Specification](https://github.com/GenAI-Security-Project/agent-control-standard/tree/main/specification): the JSON Schemas and normative prose in this repository.
 - [GitHub Discussions](https://github.com/GenAI-Security-Project/agent-control-standard/discussions): questions and design conversation.
 - Slack: [join OWASP Slack](https://owasp.org/slack/invite), channel `#team-genai-asi-acs-general`.

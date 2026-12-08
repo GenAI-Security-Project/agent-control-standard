@@ -924,7 +924,7 @@ def test_built_viewer_links_to_inspect_and_the_published_guides(built_docs):
     hrefs = {link["href"] for link in links}
     for name in ("agbom_viewer_local", "agbom_viewer_museum"):
         guide_path = f"spec/inspect/{name}/"
-        assert urljoin("https://owaspacs.org/docs/", guide_path) in hrefs
+        assert urljoin("https://owasp-genai-acs.org/docs/", guide_path) in hrefs
         assert _built_path(built_docs, urljoin(DOCS_BASE, guide_path)).is_file()
 
 
