@@ -288,8 +288,8 @@ def test_out_of_nav_prefixes_are_declared_and_end_with_a_slash():
 
 def test_nav_order_puts_faq_at_the_top_level_and_drops_acs_home():
     titles = [next(iter(entry)) for entry in load_mkdocs()["nav"]]
-    assert titles == ["Trustworthy Agents", "ACS", "FAQ", "Topics", "Labs", "AgBOM Viewer", "Concepts",
-                      "Specification", "About"]
+    assert titles == ["Trustworthy Agents", "ACS", "ACS Lab Using FinBot", "FAQ", "Topics", "AgBOM Viewer",
+                      "Concepts", "Specification", "About"]
 
 
 def test_mkdocs_build_surface_is_pinned():

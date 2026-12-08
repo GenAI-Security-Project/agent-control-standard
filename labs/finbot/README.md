@@ -4,6 +4,8 @@ The FinBot lab runs on your own computer and shows ACS stopping attacks on an AI
 
 You don't need a model key or a cloud account. The model's answers come from recordings that ship with the lab. <!-- claim:C-08 -->
 
+New to Docker or the terminal? [Install and run the lab, from zero](SETUP.md) walks you through every step, from installing Docker to watching your first attack get blocked. If Git and Docker are already on your computer, the quick start below gets you there in six commands.
+
 ## Try it first
 
 These commands download the lab, start it, and run one attack with ACS on. Run them in a terminal, one at a time.
@@ -44,6 +46,8 @@ That deny is the Guardian refusing the outside email before FinBot could send it
 - Ports 8090, 8095 and 8097 free on your computer. The lab uses them for the approver page, the decision viewer and FinBot's web page.
 - A web browser.
 
+If any of these are new to you, [the setup guide](SETUP.md) installs them with you, one step at a time.
+
 `./lab.sh doctor` checks all of these and prints one line for each. A line that starts with DONE is fine. A line that starts with NOT YET says what to fix. Fix it and run `doctor` again before you go on.
 
 At a workshop, run `./lab.sh init` and `./lab.sh up` at home before you arrive. When `init` can't download the lab's images, it builds them, which takes a few minutes and a fast connection.
@@ -64,7 +68,7 @@ Each module is a page you follow in order. Open it, run the commands it shows, a
 | [6. Poison a tool](modules/6.md) | A changed tool description is caught by its pinned digest |
 | [7. Forge a decision](modules/7.md) | A forged decision passes under a shared HMAC key and fails under ML-DSA-65 <!-- claim:C-04 --> |
 
-If you only want to see ACS work, module 1 is enough. Modules 3 to 6 each ask you to finish a policy, and each comes with a solution you can put in place with `./lab.sh policy N solution`.
+The modules climb from a first look to expert work. Module 1 shows ACS working, modules 2 to 4 cover the everyday controls, modules 5 and 6 go further, and module 7 is the expert rung. If you only want to see ACS work, module 1 is enough. Modules 3 to 6 each ask you to finish a policy, and each comes with a solution you can put in place with `./lab.sh policy N solution`.
 
 ## Words you'll meet
 

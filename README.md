@@ -10,6 +10,14 @@ is about to do and permit, deny, or modify that action before it happens, over a
 authenticated channel, with an audit trail that reconstructs after the fact. The fastest
 way to understand what that means is to make it deny something.
 
+## New to ACS? Start with the ACS lab using FinBot
+
+The ACS lab using FinBot runs on your own Mac or Linux computer and shows ACS stopping attacks on
+an AI agent, one control at a time. It needs no model key, no cloud account, and no ACS
+or Docker experience. [Install and run the lab, from zero](labs/finbot/SETUP.md) starts
+with installing Docker and ends with an attack blocked in your browser, and the
+[same guide is on the site](https://owasp-genai-acs.org/docs/labs/finbot/SETUP/).
+
 ## Run it, and tell us where it breaks
 
 This is the one ask that needs nothing from a maintainer first. Clone the repository,
@@ -128,6 +136,7 @@ the site maps how they fit together.
 
 | What | Where | What it gives you |
 |---|---|---|
+| ACS lab using FinBot | [`labs/finbot/`](labs/finbot/README.md) | Seven guided modules that attack a finance agent with ACS off, then with a Guardian deciding every step. Runs on Docker with recorded model answers. Start with [the setup guide](labs/finbot/SETUP.md) if Docker is new to you |
 | Reference adapters | [`adapters/`](adapters/README.md) | Claude Code, Codex, Cursor, and NVIDIA NAT 1.7.0 connected to any Guardian through each host's own hook configuration, with no agent code changes. Fail closed by default |
 | Python example Guardian | [`adapters/docs/guardian/`](adapters/docs/guardian/README.md) | A small teaching Guardian, `acs-example-guardian`, with an opt-in OPA policy backend and opt-in ML-DSA-65 decision signing |
 | Go Guardian | [`reference-implementations/agt-go/`](reference-implementations/agt-go/README.md) | The same AGT policies through the AGT runtime, with signed traffic, usable as a Go library, with Codex and OpenCode examples |
@@ -418,6 +427,7 @@ What is in focus right now lives in one place, the Current Priority Scope in
 
 ## Where to go next
 
+- [ACS lab using FinBot](labs/finbot/SETUP.md): install Docker, run the lab, and climb seven modules from a first look to forging a decision.
 - [AGT reference implementation](reference-implementations/agt/README.md): the deep tutorial behind the walkthrough above, the Guardian, both host shims, and the full limits list.
 - [Reference adapters](adapters/README.md): Claude Code, Cursor, and NVIDIA NAT wired to a Guardian by configuration, plus the Python example Guardian.
 - [Go Guardian](reference-implementations/agt-go/README.md): AGT policy with signed traffic, as a server or a Go library.
