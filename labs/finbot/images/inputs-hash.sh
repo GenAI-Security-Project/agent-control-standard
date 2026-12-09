@@ -7,15 +7,21 @@
 set -eu
 cd "$(dirname "$0")/../../.."
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 1
-list=$(mktemp)
-trap 'rm -f "$list"' EXIT
+# Every pattern in the image's ignore file leaves the hash too, so a change to a file the image never holds, such as a
+# test, still lets the lab pull. Each pattern excludes the path itself and everything under it.
+set --
+while IFS= read -r pattern; do
+    case $pattern in '' | '#'*) continue ;; esac
+    set -- "$@" ":(glob,exclude)$pattern" ":(glob,exclude)$pattern/**"
+done < labs/finbot/images/acs.Dockerfile.dockerignore
+list=$(git ls-files -- specification/v0.1.0 adapters labs/finbot/cli labs/finbot/viewer labs/finbot/ui \
+    labs/finbot/images/acs.Dockerfile labs/finbot/images/acs.Dockerfile.dockerignore \
+    labs/finbot/images/claims-requirements.txt labs/finbot/images/entrypoint.sh \
+    docs/topics/signature-benchmark.md "$@")
 {
-    git ls-files -- specification/v0.1.0 adapters labs/finbot/cli labs/finbot/viewer labs/finbot/ui \
-        labs/finbot/images/acs.Dockerfile labs/finbot/images/acs.Dockerfile.dockerignore \
-        labs/finbot/images/claims-requirements.txt labs/finbot/images/entrypoint.sh \
-        docs/topics/signature-benchmark.md > "$list"
     # One git process hashes every file. A file deleted from the working tree fails the hash, so the images build.
-    git hash-object --stdin-paths < "$list" | paste -d ' ' - "$list"
+    printf '%s\n' "$list" | git hash-object --stdin-paths
+    printf '%s\n' "$list"
     # FinBot's image is built from the context, target and contexts in its build section. The image line is left
     # out, because it holds the digest this hash is recorded beside.
     sed -n '/^  finbot:$/,/^    environment:$/p' labs/finbot/compose.yaml | grep -v '^    image:'
