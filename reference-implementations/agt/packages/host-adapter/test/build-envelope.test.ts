@@ -378,6 +378,36 @@ describe("buildEnvelope", () => {
         });
       }
     });
+    it("throws, at load time, when a `by_tool` entry's `withhold` is malformed", () => {
+      // A withhold the loader let through would be applied at the gate as
+      // written: a key nothing reads, a path that adds a field the result
+      // does not have, or no case at all (#568).
+      const CASE = "notebook: { from: $.tool_response.file.cells, replacement: [] }";
+      const AT = '"hooks\\.PostToolUse\\.outputs\\.by_tool\\.Read\\.withhold"';
+      for (const [withhold, cause] of [
+        [`{ discriminator: $.tool_response.type, cases: { ${CASE} }, extra: 1 }`, 'declares \\["extra"\\]'],
+        [
+          "{ discriminator: $.tool_response.type, cases: { notebook: { from: $.tool_input.file_path, replacement: x } } }",
+          '"from" "\\$\\.tool_input\\.file_path" is not a field inside',
+        ],
+        ["{ discriminator: $.tool_response.type, cases: {} }", '"cases" is \\{\\}'],
+      ] as const) {
+        withHookmapFile(outputsWith(`{ Read: { ${READ}, withhold: ${withhold} } }`), (path) => {
+          expect(() => loadHookmap(path)).toThrow(new RegExp(`${AT} .*${cause}`));
+        });
+      }
+    });
+    it("throws, at load time, when the default `outputs` block declares `withhold`", () => {
+      // Only a tool's own entry withholds in that tool's shape. The default
+      // pair applies to every other tool, so a withhold written there would
+      // reshape results nobody measured.
+      const broken =
+        `${POST_TOOL_USE}    outputs: { from: $.tool_response.stdout, within: $.tool_response, ` +
+        `withhold: { discriminator: $.tool_response.type, cases: { notebook: { from: $.tool_response.file.cells, replacement: [] } } } }\n`;
+      withHookmapFile(broken, (path) => {
+        expect(() => loadHookmap(path)).toThrow(/"hooks\.PostToolUse\.outputs\.withhold" .*only a "by_tool" entry/);
+      });
+    });
     it("throws, at load time, when a `by_tool` entry's `from` is not a field inside its own `within`", () => {
       withHookmapFile(outputsWith("{ Read: { from: $.tool_input.file_path, within: $.tool_response } }"), (path) => {
         expect(() => loadHookmap(path)).toThrow(

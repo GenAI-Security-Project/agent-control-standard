@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 // policy bundle, so the claim below is about what a Claude Code process
 // actually reads back rather than about a hand-copied decision shape.
 import { startGuardian, type StartedGuardian } from "guardian";
+import { WITHHELD_OUTPUT } from "host-adapter";
 
 /**
  * The result gate, end to end: a real Claude Code `PostToolUse` payload on
@@ -73,6 +74,14 @@ function scratch(): string {
   const dir = mkdtempSync(join(tmpdir(), "acs-post-tool-use-"));
   dirs.push(dir);
   return dir;
+}
+
+/** The audit entries a run left in its scratch directory. */
+function auditEntries(dir: string): Array<Record<string, unknown>> {
+  return readFileSync(join(dir, "audit.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
 /** Removes exactly what a run can leave behind, by name, never recursively --
@@ -804,6 +813,165 @@ describe("the result gate, when a deny cannot withhold the output", () => {
       expect(out.stderr).not.toContain("blocked instead:");
     } finally {
       unlinkSync(blocker);
+    }
+  });
+
+  // Two images read in one session would otherwise leave two entries that
+  // nothing tells apart (#568).
+  it("names the tool and Claude Code's call id on the unenforced audit entry", async () => {
+    const out = await runHook({ ...imageReadPayload(), tool_use_id: "toolu_01ImageRead" }, denying.url);
+
+    expect(out.exitCode).toBe(2);
+    const audit = auditEntries(out.dir);
+    expect(audit.map(({ outcome, tool, call_id }) => ({ outcome, tool, call_id }))).toEqual([
+      { outcome: "unenforced", tool: "Read", call_id: "toolu_01ImageRead" },
+    ]);
+  });
+
+  // A replacement of the wrong kind would pass a `typeof` check (a map and a
+  // list are both objects) and be dropped by Claude Code, which would then
+  // deliver the notebook under an audit line saying `blocked`. The gate has to
+  // refuse it before rendering, so the step is audited for what happens.
+  it("audits a notebook unenforced, not blocked, when the declared replacement is not a list", async () => {
+    const shipped = readFileSync(fileURLToPath(new URL("../claude-code.hookmap.yaml", import.meta.url)), "utf8");
+    const listed =
+      '                replacement:\n                  - { cellType: markdown, source: "[OUTPUT WITHHELD BY POLICY]", cell_id: withheld }\n';
+    expect(shipped).toContain(listed);
+    const hookmap = join(scratch(), "hookmap.yaml");
+    writeFileSync(hookmap, shipped.replace(listed, "                replacement: {}\n"));
+    try {
+      const out = await runHook(notebookReadPayload(), denying.url, { ACS_HOOKMAP_PATH: hookmap });
+
+      expect({ exitCode: out.exitCode, stdout: out.stdout }).toEqual({ exitCode: 2, stdout: "" });
+      const audit = readFileSync(join(out.dir, "audit.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      expect(audit.map((entry) => entry.outcome)).toEqual(["unenforced"]);
+    } finally {
+      unlinkSync(hookmap);
+    }
+  });
+});
+
+/**
+ * The `PostToolUse` payload Claude Code 2.1.325 delivers for `Read` on a
+ * notebook, in the shape captured with a probe hook for #568, with a neutral
+ * token in the code cell. It has no `file.content` either: the text is in
+ * `file.cells`.
+ */
+function notebookReadPayload(): Record<string, unknown> {
+  return {
+    ...postToolUsePayload(""),
+    tool_name: "Read",
+    tool_input: { file_path: "/current/dir/note.ipynb" },
+    tool_response: {
+      type: "notebook",
+      file: {
+        filePath: "/current/dir/note.ipynb",
+        cells: [
+          { cellType: "markdown", source: "# Title\n", cell_id: "a1" },
+          {
+            cellType: "code",
+            source: "TOKEN=placeholder-not-a-secret\n",
+            execution_count: 1,
+            cell_id: "a2",
+            language: "python",
+            outputs: [{ output_type: "stream", text: "ok\n" }],
+          },
+        ],
+      },
+    },
+  };
+}
+
+describe("the result gate, when a deny withholds a notebook in its own shape", () => {
+  // As above: no step request is sent for a notebook, so the posture the real
+  // Guardian negotiates is what answers.
+  let denying: StartedGuardian;
+  beforeAll(async () => {
+    denying = await startGuardian({ port: 0, manifestPath: "policy/manifest.yaml", onDecisionFailure: "deny" });
+  });
+  afterAll(async () => {
+    await denying.close();
+  });
+
+  // Claude Code 2.1.325 accepts a notebook-shaped replacement for a notebook
+  // Read and delivers it in place of the original (measured live for #568).
+  // The cell carries the same marker every other withholding uses, so the
+  // model reads that the output was withheld, not that the notebook is empty.
+  it("replaces the cells with one withheld cell, keeps every other field, and audits blocked", async () => {
+    const out = await runHook(notebookReadPayload(), denying.url);
+
+    expect({ exitCode: out.exitCode, stderr: out.stderr }).toEqual({ exitCode: 0, stderr: "" });
+    const parsed = JSON.parse(out.stdout) as { decision: string; reason: string; hookSpecificOutput: Record<string, unknown> };
+    expect(parsed.decision).toBe("block");
+    expect(typeof parsed.reason).toBe("string");
+    expect(parsed.hookSpecificOutput).toEqual({
+      hookEventName: "PostToolUse",
+      updatedToolOutput: {
+        type: "notebook",
+        file: {
+          filePath: "/current/dir/note.ipynb",
+          cells: [{ cellType: "markdown", source: WITHHELD_OUTPUT, cell_id: "withheld" }],
+        },
+      },
+    });
+    expect(out.stdout).not.toContain("placeholder-not-a-secret");
+    const audit = readFileSync(join(out.dir, "audit.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(audit.map((entry) => entry.outcome)).toEqual(["blocked"]);
+    expect(audit[0]).toMatchObject({ posture: "deny", posture_source: "negotiated" });
+  });
+
+  // No request was built, so `method`, `rpc_id` and `request_id` are null on
+  // this entry. The tool and Claude Code's own id for the call are what pair
+  // it with the transcript record of the same call (#568).
+  it("names the tool and Claude Code's call id on the blocked audit entry", async () => {
+    const out = await runHook({ ...notebookReadPayload(), tool_use_id: "toolu_01NotebookRead" }, denying.url);
+
+    expect(out.exitCode).toBe(0);
+    const audit = auditEntries(out.dir);
+    expect(audit.map(({ outcome, tool, call_id }) => ({ outcome, tool, call_id }))).toEqual([
+      { outcome: "blocked", tool: "Read", call_id: "toolu_01NotebookRead" },
+    ]);
+  });
+
+  // Two variants can keep their content in the same field: an image and a PDF
+  // both have `file.base64`. The discriminator is what tells them apart, so
+  // the middle one of three gets its own replacement, not a neighbour's (#568).
+  // The PDF payload and both cases are composed for this test. It pins which
+  // case is chosen, not what Claude Code accepts as a PDF.
+  it("withholds by the case the discriminator names, when two cases replace the same field", async () => {
+    const shipped = readFileSync(fileURLToPath(new URL("../claude-code.hookmap.yaml", import.meta.url)), "utf8");
+    const notebookCase =
+      "              notebook:\n                from: $.tool_response.file.cells\n" +
+      '                replacement:\n                  - { cellType: markdown, source: "[OUTPUT WITHHELD BY POLICY]", cell_id: withheld }\n';
+    expect(shipped).toContain(notebookCase);
+    const hookmap = join(scratch(), "hookmap.yaml");
+    writeFileSync(
+      hookmap,
+      shipped.replace(
+        notebookCase,
+        "              image:\n                from: $.tool_response.file.base64\n                replacement: first\n" +
+          "              pdf:\n                from: $.tool_response.file.base64\n                replacement: second\n" +
+          "              parts:\n                from: $.tool_response.file.base64\n                replacement: third\n",
+      ),
+    );
+    const pdf = {
+      ...notebookReadPayload(),
+      tool_input: { file_path: "/current/dir/doc.pdf" },
+      tool_response: { type: "pdf", file: { filePath: "/current/dir/doc.pdf", base64: "JVBERi0=", originalSize: 6 } },
+    };
+    try {
+      const out = await runHook(pdf, denying.url, { ACS_HOOKMAP_PATH: hookmap });
+
+      expect({ exitCode: out.exitCode, stderr: out.stderr }).toEqual({ exitCode: 0, stderr: "" });
+      const parsed = JSON.parse(out.stdout) as { hookSpecificOutput: { updatedToolOutput: unknown } };
+      expect(parsed.hookSpecificOutput.updatedToolOutput).toEqual({
+        type: "pdf",
+        file: { filePath: "/current/dir/doc.pdf", base64: "second", originalSize: 6 },
+      });
+      const audit = auditEntries(out.dir);
+      expect(audit.map((entry) => entry.outcome)).toEqual(["blocked"]);
+    } finally {
+      unlinkSync(hookmap);
     }
   });
 });

@@ -164,6 +164,17 @@ describe("withheldOutput rejects a companion that cannot be patched safely", () 
   });
 });
 
+describe("withheldOutput and a `withhold` declared beside companions or mirrors", () => {
+  it("throws, because a case replaces one field and would leave the others as the host produced them", () => {
+    const withhold = { discriminator: "$.r.type", cases: { notebook: { from: "$.r.cells", replacement: [] } } };
+    const payload = { r: { type: "notebook", cells: [SECRET], err: SECRET, copy: SECRET } };
+    for (const beside of [{ companions: ["$.r.err"] }, { mirrors: ["$.r.copy"] }]) {
+      const location: HostOutputLocation = { payload, outputs: { from: "$.r.out", within: "$.r", withhold, ...beside } };
+      expect(() => withheldOutput(location)).toThrow(/"withhold" beside/);
+    }
+  });
+});
+
 describe("a redaction leaves companions as produced", () => {
   it("replacingOutput patches the leaf alone", () => {
     expect(replacingOutput(bash(FULL), "TOKEN=[REDACTED]")).toEqual({
