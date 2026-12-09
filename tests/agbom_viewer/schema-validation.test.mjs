@@ -16,6 +16,7 @@ const cdxBase = new URL('https://cyclonedx.org/schema/');
 const acsRoot = 'agbom/document.json';
 const cdxVersion = /^v(\d+\.\d+)(?:-|$)/.exec(config.mappingTarget)?.[1];
 assert.ok(cdxVersion, 'viewer.config.json must name a CycloneDX major.minor target');
+const cdxDocumentVersion = config.mappingTarget.replace(/^v/, '');
 const cdxRoot = cdxVersion + '/cyclonedx-' + cdxVersion + '.schema.json';
 const cdxRepo = resolve(process.env.VIEWER_CDX_REPO ?? join(repoRoot, '..', 'cyclonedx-specification'));
 const acsDir = join(repoRoot, 'specification', 'v0.1.0');
@@ -69,10 +70,23 @@ test('all shipped pairs validate against the ACS and CycloneDX schema pins and c
     assertValid(validateReviewed, acs, acsFile);
     assertValid(validateCheckout, acs, acsFile);
     assertValid(cdx.validate, exported, cdxFile);
-    assert.ok([cdxVersion, config.mappingTarget.slice(1)].includes(exported.specVersion),
-      String(cdxFile) + ' declares an unexpected CycloneDX version');
+    assert.equal(exported.specVersion, cdxDocumentVersion, String(cdxFile) + ' declares an unexpected CycloneDX version');
   }
   t.diagnostic(pairs.length + ' shipped pairs validated (' + pairs.map(({ id }) => id).join(', ') + ')');
+});
+
+test('the Inspect worked example matches its canonical snapshot and the CycloneDX pin', async () => {
+  const path = join(repoRoot, 'docs', 'acs.md');
+  const page = await readFile(path, 'utf8');
+  const inspect = page.slice(page.indexOf('### Inspectable'));
+  const examples = Array.from(inspect.matchAll(/```json\r?\n([\s\S]*?)```/g), ([, body]) => JSON.parse(body));
+  const acs = examples.find(({ method }) => method === 'agbom/snapshot').params.payload.agbom;
+  const cdx = examples.find(({ specFormat }) => specFormat === 'CycloneDX');
+  const [checkout, target] = await Promise.all([loadAcs(acsDir), cdxValidator()]);
+  assertValid(makeValidator(checkout), acs, path);
+  assertValid(target.validate, cdx, path);
+  assert.equal(cdx.specVersion, cdxDocumentVersion);
+  assertPairSemantics({ acsFile: path, acs, cdx }, canonicalHash, new Set());
 });
 
 test('a minimal inventory preserves empty membership and an absent agent name', async () => {
@@ -80,7 +94,7 @@ test('a minimal inventory preserves empty membership and an absent agent name', 
   const acs = { agbom_version: '0.1.0', agent: { agent_id: 'agent' }, components: [] };
   const cdx = {
     specFormat: 'CycloneDX',
-    specVersion: '2.0',
+    specVersion: cdxDocumentVersion,
     inventories: [{
       subject: {
         refId: 'agent', type: 'application', name: 'agent',
