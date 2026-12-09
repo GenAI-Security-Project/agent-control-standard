@@ -108,7 +108,7 @@ Observability is now one of three pillars. Trace records what happened, Instrume
 
 No, and no runtime mechanism can. Current research finds essentially every production LLM remains vulnerable to some form of prompt injection. What ACS adds is that the agent acting on injected reasoning becomes visible and gateable, rather than silent.
 
-One caveat belongs here rather than buried further down. Under a fail-open posture, an attacker who can stall or break the Guardian channel converts enforcement into audit. The specification text still makes fail-open the default, but the project has decided to make deny the default ([D-036](../decisions/index.md#d-036-default-the-failure-posture-to-deny)), and the adapters and gateway in release 0.1.6 already deny by default. A deployment on a component that still proceeds sets `on_decision_failure: deny`, and sets the startup posture to `refuse` so a failed handshake stops the session instead of starting it unguarded. See [what happens when the Guardian fails](#what-happens-when-the-guardian-fails).
+Additionally, to enable a control plane to help in mitigating the impact of prompt injection on agentic systems, ACS's default failure posture is fail-closed: when no decision arrives, the step is blocked and recorded. A deployment can opt into fail-open for availability, and then an attacker who can stall or break the Guardian channel converts enforcement into audit. See [what happens when the Guardian fails](#what-happens-when-the-guardian-fails).
 
 The mechanism is **deviation detection**. ACS lets the agent declare what it is doing this session (its intent) and requires it to send each proposed action through a Guardian before executing it. The Guardian compares the action against the declared intent when the deployment uses one, the policy library, and the trust basis of the data driving the action. An injected agent generally deviates on at least one of those, and the Guardian denies, modifies, or escalates the action before it runs.
 
@@ -131,7 +131,7 @@ You are building ten things:
 - **Session state.** `session_id`, a rolling `chain_hash`, and an append-only ContextEntry chain whose head the Guardian publishes on content-bearing responses. Intent is optional at Core and load-bearing for IBAC deployments.
 - **Replay protection.** A UUID `request_id` and a `timestamp` on every request, which the Guardian checks.
 - **Baseline integrity.** An HMAC-SHA256 signature over the canonical envelope, keyed per session via HKDF.
-- **Decision honoring.** Wait for the verdict and apply it. On timeout, transport failure, or an error with no decision, apply the negotiated `on_decision_failure` posture (`proceed` by default in the specification text today, which is fail-open, with deny decided as the new default) and record every decision failure as an audit event, fail-open or fail-closed.
+- **Decision honoring.** Wait for the verdict and apply it. On a decision failure (a timeout, a transport failure, an HTTP 408 or 5xx with no JSON-RPC body, or a signed internal error), apply the failure posture (`deny`/fail-closed by default), and keep that outcome when a decision arrives after the timeout. Block a step the Guardian refused, whatever the posture, and record every decision failure and refusal as an audit event.
 - **Liveness.** A way to notice that the Guardian has stopped answering.
 - **MCP coverage.** The `protocols/MCP/*` methods for MCP traffic.
 
@@ -210,11 +210,11 @@ Two costs are easy to miss when estimating. Where the adapter spawns a process p
 
 ### What happens when the Guardian fails?
 
-A step ends one of three ways. A verified decision is applied. A step that gets no usable answer, because the Guardian timed out, the transport failed, or an error arrived with no decision, follows the failure posture. A refusal or an integrity failure, such as a bad signature or a mismatched id, blocks the step whatever the posture says ([D-040](../decisions/index.md#d-040-split-decision-failures-from-refusals)). The project also decided that an HTTP 429 from the Guardian counts as a refusal ([D-046](../decisions/index.md#d-046-treat-http-429-as-a-refusal)). In release 0.1.6 the gateway follows that decision. The Claude Code, Cursor and NAT adapters treat a 429 with no JSON-RPC body as a decision failure, so it follows the posture. Every decision failure is recorded as an audit event under either posture, and at session end the agent should also report how many failures of each kind it recorded. A session that ends without that count reads as unmeasurable.
+The default is fail-closed with mandatory audit: if the Guardian times out or the transport fails, the step is blocked and the failure is recorded as an audit event. Only the agent's own deployment can opt into fail-open, where the action proceeds and the bypass is recorded the same way. The Guardian can require fail-closed in the handshake, but it can't relax the agent's setting.
 
-The specification text still makes `proceed` the default, which is fail-open. The project leads have decided that the default becomes deny ([D-036](../decisions/index.md#d-036-default-the-failure-posture-to-deny)), and that only the agent's own configuration can opt into `proceed`, because a Guardian can only make the posture stricter ([D-045](../decisions/index.md#d-045-only-the-observed-agents-own-configuration-can-opt-into-proceed)). The specification text does not reflect either decision yet. The adapters and gateway in release 0.1.6 already follow them, and [Run a Guardian](./reference-implementations.md#know-what-happens-when-the-guardian-fails) lists the posture each shipped component uses.
+An error from the Guardian is a refusal, not a failure, so it blocks the step under either posture. Two answers count as failures instead: a signed internal error, and an HTTP 408 or 5xx with no JSON-RPC body. At session end, the agent should also report how many failures of each kind it recorded. A session that ends without that count reads as unmeasurable.
 
-The posture field governs a session once the handshake succeeds. If the handshake itself fails (the Guardian is unreachable, silent past the connection timeout, or errors without a ServerHello), the out-of-band startup posture applies instead. A Guardian that explicitly refuses the session has decided, and the refusal is honored. One subtlety: when the Guardian responds with DEFER and the resolution itself times out, that fails closed by default. See [Specification §6.4](../spec/instrument/specification.md#64-honoring-decisions-normative) and [§4.1](../spec/instrument/specification.md#41-handshake-failure-normative).
+If the handshake itself gets no answer, the agent's startup posture applies instead, and it defaults to `refuse`. A Guardian that explicitly refuses the session has decided, and the refusal is honored. When the Guardian responds with DEFER and the resolution times out, that also fails closed by default, even in a deployment that opted into fail-open. See [Specification §6.4](../spec/instrument/specification.md#64-honoring-decisions-normative) and [§4.1](../spec/instrument/specification.md#41-handshake-failure-normative).
 
 ```
                          ┌────────────────┐
@@ -229,15 +229,16 @@ The posture field governs a session once the handshake succeeds. If the handshak
           ┌───────────────────────┼─────────────────────────┐
           │                       │                         │
  verified │      no usable answer │                         │ refusal or
- decision │  (timeout / transport │                         │ integrity failure
-          │   failure / error,    │                         │ (bad signature,
-          │  adapters: bare 429)  │                         │  mismatched id,
-          ▼                       ▼                         ▼  gateway: 429)
+ decision │   (timeout, transport │                         │ integrity failure
+          │   failure, 408 or 5xx │                         │ (any other error
+          │      with no JSON-RPC │                         │  or HTTP status,
+          │  body, signed -32603) │                         │  bad signature,
+          ▼                       ▼                         ▼  mismatched id)
 ┌──────────────────┐  ┌──────────────────────────────┐  ┌──────────────────────┐
 │  Apply decision  │  │  Decision failure            │  │  Blocked             │
 │                  │  │                              │  │  + audit event       │
-│  allow / deny /  │  │  deny (decided default,      │  │                      │
-│  modify / ask /  │  │  not yet in the spec text)   │  │  whatever the        │
+│  allow / deny /  │  │  deny (the default, §6.4)    │  │                      │
+│  modify / ask /  │  │                              │  │  whatever the        │
 │  defer           │  │                              │  │  posture says        │
 │                  │  │  proceed only when the       │  │                      │
 │                  │  │  agent's own config says so  │  │                      │
@@ -325,7 +326,7 @@ Beyond that layer difference, ACS specifies five things none of AARM, FIDES, CaM
 2. **A concrete hook taxonomy** — 22 named methods, being the 19 `steps/*` lifecycle hooks plus `agbom/snapshot`, `agbom/changed`, and `system/ping`, each with a JSON schema and a fixed firing context. The research frameworks describe abstract control points (`intent.parse`, `action.authorize`, `context.ingest`); ACS defines them as concrete wire methods with payloads.
 3. **Three-pillar coverage in one spec** — Instrument (runtime control), Trace (observability), Inspect (inventory). Each research framework addresses one slice.
 4. **Conformance profiles** — declarable tiers (`acs-core`, `acs-trace`, `acs-inspect`, `acs-inspect-dynamic`, `acs-provenance`, `acs-crypto`, `acs-audit`) letting deployments mix capabilities and Guardians negotiate compatibility at handshake time.
-5. **Runtime behavior contract** — the agent waits for the Guardian's decision, honors the disposition, records every decision failure. AARM describes the architecture; ACS specifies the conformance behavior.
+5. **Runtime behavior contract** — the agent waits for the Guardian's decision, honors the disposition, records every decision failure and refusal. AARM describes the architecture; ACS specifies the conformance behavior.
 
 The composition story is the practical payoff: one Guardian can run FIDES, IBAC, and AARM-style enforcement against the same hook payloads at the same time, because the wire stays paradigm-neutral.
 

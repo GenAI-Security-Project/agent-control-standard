@@ -99,24 +99,23 @@ code invented on the page.
 
 ## 5. ACS-Core decision posture
 
-Required whenever `acs-core` is `EXERCISED`. ACS-Core mandates decision honoring, and the
-defaults in the specification v0.1.0 text are permissive, so a claim that omits this reports the
-default posture as evidence of enforcement. The project leads decided to make deny the default
-([D-036](../decisions/index.md#d-036-default-the-failure-posture-to-deny)), and the
-specification text has not changed yet. Record the posture you configured either way.
+Required whenever `acs-core` is `EXERCISED`. ACS-Core requires decisions to be honored, but
+deployments may opt into `proceed` when no usable decision is received. Without this
+information, a claim cannot distinguish actions allowed by a Guardian decision from actions
+that proceeded without one.
 
 | Field | Value |
 |---|---|
-| `on_decision_failure` posture as configured (§6.4) | `<proceed / deny>` |
+| Failure posture applied (§6.4): `deny` unless the deployment opted into `proceed`, and `deny` whenever the Guardian declared `on_decision_failure: deny` | `<proceed / deny>` |
 | Startup posture on handshake failure (§4.1) | `<proceed / refuse>` |
 | Sessions observed in this run | `<n>` |
-| Decision failures recorded, by failure class (`sessionEnd` `summary.decision_failures`) | `<class: n, ...>` |
+| Decision failures and refusals recorded, by failure class (`sessionEnd` `summary.decision_failures`) | `<class: n, ...>` |
 | Sessions started unguarded after handshake failure | `<n>` |
 | Where the decision-failure audit events were recorded | `<Guardian audit / deployment audit log / not recorded>` |
 
 An action permitted by policy and an action permitted because no decision happened are
 indistinguishable on the wire and both look like conformance. Section 6.4 requires every
-decision failure to be recorded as an audit event, fail-open or fail-closed, and `sessionEnd`
+decision failure and refusal to be recorded as an audit event, under either posture, and `sessionEnd`
 reports the count for each failure class in `summary.decision_failures`. A session started
 unguarded has no Guardian to receive that event, so it belongs in the deployment's own log.
 
