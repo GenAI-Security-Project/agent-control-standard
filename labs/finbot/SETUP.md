@@ -197,6 +197,6 @@ After the lab, [Run a Guardian](https://owasp-genai-acs.org/docs/topics/referenc
 - **`permission denied` on Linux.** Your user isn't in the `docker` group yet. Run the `usermod` command from step 3, then log out and back in.
 - **`init` prints "NOT YET: lab is already initialized".** Your lab is already set up, so go on to `up`. Don't add `--force`, because it replaces the lab's keys.
 - **The viewer shows nothing after a run.** It only shows rows that arrive while the page is open. Reload it, then run the scenario again.
-- **The first `up` is slow.** It's downloading or building about 2 GB of images. Let it finish, and later starts take seconds.
+- **The first `init` is slow.** It's downloading or building about 2 GB of images. Let it finish, and later starts take seconds.
 
 Still stuck? Ask in [GitHub Discussions](https://github.com/GenAI-Security-Project/agent-control-standard/discussions) or on `#team-genai-asi-acs-general` in the OWASP Slack. Include what `./lab.sh doctor` printed.
