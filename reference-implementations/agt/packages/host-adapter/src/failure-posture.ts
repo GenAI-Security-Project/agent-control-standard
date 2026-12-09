@@ -264,6 +264,12 @@ export type ApplyFailurePostureInput = {
    * the agent received the output. See GovernStepInput.resultGateStopWithholds.
    */
   unenforceable?: { tool: string | null };
+  /**
+   * The host's own names for this call: the tool, and the id the hookmap's
+   * `call_id` path reads. Written on the entry this call audits, whatever
+   * its outcome. See AuditEntry.call_id.
+   */
+  hostCall?: { tool: string | null; invocationId: string | null };
 };
 
 /**
@@ -299,6 +305,7 @@ export function applyFailurePosture({
   audit,
   stage = "delivery",
   unenforceable,
+  hostCall,
 }: ApplyFailurePostureInput): FailureResolvedAcsDecision {
   const { config: sessionConfig, failure: sessionFailure } = session;
   const posture = sessionConfig?.on_decision_failure ?? DEFAULT_POSTURE;
@@ -349,11 +356,12 @@ export function applyFailurePosture({
       failure: classified,
       ...(sessionFailure === undefined ? {} : { session_failure: classifySessionFailure(sessionFailure) }),
     };
+    const named = hostCall === undefined ? {} : { tool: hostCall.tool, call_id: hostCall.invocationId };
     audited =
       audit.write(
         outcome === "unenforced"
-          ? { ...entry, outcome, tool: unenforceable?.tool ?? null }
-          : { ...entry, outcome },
+          ? { ...entry, outcome, ...named, tool: unenforceable?.tool ?? null }
+          : { ...entry, outcome, ...named },
       ) === true;
   } catch {
     // The sink is documented total; if it throws anyway, there is nowhere

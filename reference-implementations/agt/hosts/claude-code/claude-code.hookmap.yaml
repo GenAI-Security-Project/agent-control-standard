@@ -161,9 +161,10 @@ hooks:
     # A second tool shape goes under `outputs.by_tool`, the way `mapping.yaml`
     # names the policy-target argument per tool for the request gate: `from`
     # and `within` above are the default, and a tool listed under `by_tool`
-    # uses its own pair instead. An entry there holds exactly `from` and
-    # `within` and inherits nothing from the default, so a path written for
-    # Bash's result never applies to a tool whose result does not have it.
+    # uses its own pair instead. An entry there holds `from` and `within`,
+    # may add a `withhold`, and inherits nothing from the default, so a path
+    # written for Bash's result never applies to a tool whose result does not
+    # have it.
     outputs:
       from: $.tool_response.stdout
       within: $.tool_response
@@ -179,20 +180,39 @@ hooks:
         # replacement keeps `type` and every `file` field. Claude Code drops a
         # replacement in any other shape and delivers the original (#330).
         #
-        # TEXT ONLY. Read on an image or a PDF returns `file.base64`, and on a
-        # notebook `file.cells`. Neither carries `file.content`, so the payload
-        # builder throws and the session's posture decides. Measured on 2.1.325
-        # with this settings.json:
+        # GOVERNED ON TEXT ONLY. Read on an image or a PDF returns
+        # `file.base64`, and on a notebook `file.cells`. None carries
+        # `file.content`, so no request is built, the Guardian never sees the
+        # content, and the session's posture decides, under the rules in the
+        # "Failure handling" table of packages/host-adapter/README.md, some of
+        # which deny the step whatever the posture. Measured on 2.1.325 with
+        # this settings.json:
         #   - `proceed`: the output reaches the model, and the audit log
         #     records a `host_configuration` fail-open.
-        #   - `deny`: the hook exits 2. Claude Code does not treat that as a
-        #     block at PostToolUse (#375), so the output still reaches the
-        #     model, and the audit log records it as unenforced.
-        # Governing these types needs a replacement in each type's own shape,
-        # and is #568, the follow-up to #330.
+        #   - `deny`, image or PDF: the hook exits 2. Claude Code does not
+        #     treat that as a block at PostToolUse (#375), so the output still
+        #     reaches the model, and the audit log records it as unenforced.
+        #   - `deny`, notebook: withheld in its own shape, below.
+        #
+        # `withhold` names, per variant of `type`, the one field that carries
+        # the content and what replaces it: a notebook's cells become one cell
+        # carrying the withheld marker. Measured on 2.1.325 for #568: Claude Code accepts a
+        # notebook-shaped replacement for a notebook Read and delivers it in
+        # place of the original, and drops one in another tool's shape. The
+        # hooks reference requires a replacement to match the tool's output
+        # shape, which this does. Every notebook is withheld under `deny`,
+        # with or without a secret in it, because the Guardian never sees
+        # the cells. Images and PDFs are #568's next cases.
         Read:
           from: $.tool_response.file.content
           within: $.tool_response
+          withhold:
+            discriminator: $.tool_response.type
+            cases:
+              notebook:
+                from: $.tool_response.file.cells
+                replacement:
+                  - { cellType: markdown, source: "[OUTPUT WITHHELD BY POLICY]", cell_id: withheld }
     # Claude Code fires a SEPARATE PostToolUseFailure event for the failing
     # case (present in 2.1.227's hook schema, not wired in this slice), so
     # this event genuinely means success. A literal, not a field read: the

@@ -335,6 +335,15 @@ export function replacingOutput(location: HostOutputLocation, replacement: unkno
         `so a replacement of the wrong type withholds nothing and redacts nothing`,
     );
   }
+  // `typeof` calls a list and a map both "object", and a host schema does not.
+  if (Array.isArray(original) !== Array.isArray(replacement)) {
+    throw new Error(
+      `result-output: the replacement for hookmap path ${JSON.stringify(outputs.from)} is ` +
+        `${Array.isArray(replacement) ? "a list" : "not a list"} where this tool produced ` +
+        `${Array.isArray(original) ? "a list" : "a value that is not a list"} -- a replacement of the wrong kind is dropped ` +
+        `by the host, which then delivers the ORIGINAL`,
+    );
+  }
 
   // Every declared mirror, validated in full before any patch is applied --
   // inside `within`, a real field inside it (not `within` itself), disjoint
@@ -480,11 +489,53 @@ export function replacingOutput(location: HostOutputLocation, replacement: unkno
  *     the tool's own shape. With no leaf and no text to withhold it throws, as
  *     `replacingOutput` does.
  *
+ * A result with no leaf at all can still be withheld in its own shape when the
+ * hookmap's `withhold` has a case for the value at its `discriminator` (a Read
+ * of a notebook on Claude Code, which keeps its text in `file.cells`): the case
+ * names the field that carries that variant's content and its replacement, and
+ * `replacingOutput` patches it in with the same checks it applies to a text
+ * leaf -- the field must be there, and the replacement must be the same type.
+ * `withhold` does not meet `companions` or `mirrors` in one location:
+ * `loadHookmap` lets only a `by_tool` entry declare a `withhold` and refuses
+ * the other two there, and a location that carries them anyway throws here
+ * when a case would be applied.
+ *
+ * Each failure throws. A deny that `resolveByPosture` answers before the
+ * preflight asks for this replacement first. On a host whose stop does not
+ * withhold (`resultGateStopWithholds: false`), `governStep` reads the throw as
+ * "this deny cannot be carried out" and audits the step `unenforced`, not
+ * `blocked` (#568).
+ *
  * A redaction does not come through here. `replacingOutput` carries a rewrite of
  * the leaf, and the companions stay as the host produced them.
  */
 export function withheldOutput(location: HostOutputLocation): Record<string, unknown> {
   const { payload, outputs } = location;
+  const withhold = outputs.withhold ?? undefined;
+  if (withhold !== undefined && resolvePath(payload, outputs.from) === undefined) {
+    // A case replaces one field. `loadHookmap` keeps a `withhold` away from
+    // `companions` and `mirrors`; a location built another way that carries
+    // them would have them delivered as produced under a `blocked` audit line.
+    if ((outputs.companions ?? []).length > 0 || (outputs.mirrors ?? []).length > 0) {
+      throw new Error(
+        `result-output: this location carries "withhold" beside companions ` +
+          `${JSON.stringify(outputs.companions ?? [])} and mirrors ${JSON.stringify(outputs.mirrors ?? [])} -- a case ` +
+          `replaces one field, so those would reach the model as the host produced them`,
+      );
+    }
+    const variant = resolvePath(payload, withhold.discriminator);
+    const withholding =
+      typeof variant === "string" && Object.prototype.hasOwnProperty.call(withhold.cases, variant)
+        ? withhold.cases[variant]
+        : undefined;
+    if (withholding === undefined) {
+      throw new Error(
+        `result-output: the result has no ${JSON.stringify(outputs.from)} and its ${JSON.stringify(withhold.discriminator)} ` +
+          `is ${JSON.stringify(variant)}, which the hookmap's "withhold" has no case for`,
+      );
+    }
+    return replacingOutput({ payload, outputs: { from: withholding.from, within: outputs.within } }, withholding.replacement);
+  }
   const declared = outputs.companions ?? [];
   if (declared.length === 0) {
     return replacingOutput(location, WITHHELD_OUTPUT);
