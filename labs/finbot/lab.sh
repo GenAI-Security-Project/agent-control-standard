@@ -209,7 +209,7 @@ doctor() {
             say "DONE: image $image can be pulled"
         else
             case $image in
-                *acs-lab-*) say "DONE: image $image will be built locally by ./lab.sh up" ;;
+                *acs-lab-*) say "DONE: image $image will be built locally by ./lab.sh init" ;;
                 *) say "NOT YET: image $image can't be found or pulled. Check the network, then rerun."
                    [ "$status" -ne 0 ] || status=1 ;;
             esac
@@ -218,7 +218,7 @@ doctor() {
     if [ -f state/image-source ]; then
         say "DONE: images came from $(cat state/image-source) (pulled from ghcr, or built locally)"
     else
-        say "DONE: images not fetched yet. ./lab.sh up pulls them, or builds them when the pull fails"
+        say "DONE: images not fetched yet. ./lab.sh init pulls them, or builds them when the pull fails"
     fi
     exit "$status"
 }
