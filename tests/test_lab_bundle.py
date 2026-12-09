@@ -106,8 +106,8 @@ def test_third_party_images_pinned_by_digest():
         assert DIGEST.search(image), f"{name}: {image}"
 
 
-@pytest.mark.xfail(strict=True, reason="The two lab images get digests only after labs-images.yml first publishes. "
-                   "The follow-up commit pins them and removes this mark (issue #588).")
+# The two lab images are pinned to the digests the acs-lab-2026-12-08 build of labs-images.yml pushed, so every
+# image, the lab's own included, is held to a digest (issue #588).
 def test_every_image_pinned_by_digest():
     for name, image in _all_images():
         _, default = _image_default(image)
