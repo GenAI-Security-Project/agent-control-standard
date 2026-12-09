@@ -28,7 +28,7 @@ AGENTS = ROOT / "AGENTS.md"
 # or when it has a slash and its first segment exists at the repository root. The second
 # rule keeps the project's own vocabulary out: JSON-RPC methods such as `agbom/list`,
 # branch prefixes such as `fix/`, repository slugs, and media types. A bare host such as
-# `owaspacs.org` matches neither rule. A token that starts with a slash is a published
+# `owasp-genai-acs.org` matches neither rule. A token that starts with a slash is a published
 # site path, not a repository one.
 PATH_EXTENSIONS = (".md", ".yml", ".yaml", ".toml", ".json", ".py", ".txt", ".lock", ".html", ".ts")
 # Characters that mark a token as a command, label, URL, address, or placeholder.
@@ -159,7 +159,7 @@ def test_a_planted_missing_path_is_caught():
 
 
 def test_hosts_commands_labels_and_site_paths_are_not_paths():
-    text = "`owaspacs.org` `git commit -s` `status:accepted` `/docs/` `$id` `you@example.com` `integration`"
+    text = "`owasp-genai-acs.org` `git commit -s` `status:accepted` `/docs/` `$id` `you@example.com` `integration`"
     assert named_paths(text) == set()
 
 
