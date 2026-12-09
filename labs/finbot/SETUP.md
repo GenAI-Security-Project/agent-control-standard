@@ -41,13 +41,13 @@ Docker is the one large install. Pick your system.
 
 ### macOS: Docker Desktop
 
-1. Find your Mac's chip. Open the Apple menu, then **About This Mac**, and read the line that says **Chip**. "Apple M1" through "M4" is Apple silicon, and "Intel" is Intel.
+1. Find your Mac's chip. Open the Apple menu, then **About This Mac**, and read the line that says **Chip**. Any "Apple M" chip, such as M1 or M4, is Apple silicon, and "Intel" is Intel.
 2. Go to [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/) and download Docker Desktop for that chip.
 3. Open the downloaded file and drag Docker into your Applications folder.
 4. Open Docker from Applications. Accept the terms, and skip the sign-in, because the lab doesn't need a Docker account.
 5. Wait until the whale icon in the menu bar at the top of the screen stops moving. That means Docker is running.
 
-The lab needs at least 6 GiB of memory for Docker. Open Docker Desktop, click the gear icon for **Settings**, then **Resources**. Drag **Memory** to 6 GB or more, then click **Apply & restart**.
+The lab needs at least 6 GiB of memory for Docker. Docker reports a little less than the amount you set, so set 8 GB. Open Docker Desktop, click the gear icon for **Settings**, then **Resources**. Drag **Memory** to 8 GB, then click **Apply & restart**.
 
 ### Linux: Docker Engine
 
@@ -56,6 +56,8 @@ Follow Docker's install page for your distribution at [docs.docker.com/engine/in
 ```sh
 sudo usermod -aG docker "$USER"
 ```
+
+Membership in the `docker` group gives the same power as root on that computer, because Docker can start a container that reads or changes any file. On a shared or work computer, use Docker's [rootless mode](https://docs.docker.com/engine/security/rootless/) instead.
 
 Log out and log back in, so the change takes effect. Docker Engine on Linux uses your computer's memory directly, so you don't set a limit the way you do on macOS. The lab still needs about 6 GiB of free memory.
 
@@ -80,14 +82,15 @@ It means Docker is installed but not running. On macOS, open Docker Desktop and 
 
 ## Step 4: Download the lab
 
-These commands download the ACS repository and move into the lab's folder:
+These commands move to your home folder, download the ACS repository there, and move into the lab's folder:
 
 ```sh
+cd ~
 git clone https://github.com/GenAI-Security-Project/agent-control-standard.git
 cd agent-control-standard/labs/finbot
 ```
 
-Every lab command from here on runs from this folder. If you open a new terminal later, run `cd agent-control-standard/labs/finbot` first.
+Every lab command from here on runs from this folder. If you open a new terminal later, run `cd ~/agent-control-standard/labs/finbot` first.
 
 ## Step 5: Check your computer
 
@@ -117,7 +120,7 @@ Two commands get the lab running:
 ./lab.sh up
 ```
 
-`init` creates the lab's private keys and settings in a folder called `state/`. `up` fetches the lab's container images and starts every part of the lab. The first time, they download the published images, and when that download isn't possible, they build the images on your computer. Either way, the first start takes several minutes and needs a good internet connection. Later starts take seconds.
+The first `init` fetches the lab's container images, then creates the lab's private keys and settings in a folder called `state/`. It downloads the published images, and when that download isn't possible, it builds them on your computer. Either way, it takes several minutes and needs a good internet connection, so let it run even when it looks quiet. `up` then starts every part of the lab. Later starts take seconds.
 
 When `up` finishes, the lab is running in the background. Your terminal is free for the next command.
 
@@ -154,9 +157,16 @@ The lab keeps running until you stop it. To stop it and keep everything you've d
 ./lab.sh down
 ```
 
-To start it again later, open a terminal, run `cd agent-control-standard/labs/finbot`, then `./lab.sh up`. You don't need `init` again.
+To start it again later, open a terminal, run `cd ~/agent-control-standard/labs/finbot`, then `./lab.sh up`. You don't need `init` again.
 
-To wipe the lab and start from nothing, run `./lab.sh reset`. To remove it completely, run `./lab.sh reset`, then delete the `agent-control-standard` folder.
+To wipe the lab and start from nothing, run `./lab.sh reset`. To remove it completely, run these from the lab's folder, then delete the `agent-control-standard` folder:
+
+```sh
+./lab.sh reset
+docker compose --profile traces --profile cli down --rmi all
+```
+
+The second command deletes the lab's images, about 2 GB.
 
 ## Your path from here
 
@@ -182,8 +192,8 @@ After the lab, [Run a Guardian](https://owasp-genai-acs.org/docs/topics/referenc
 
 ## Fix a problem
 
-- **A port is in use.** Another program holds 8090, 8095 or 8097. Pick a free number and set it in `labs/finbot/.env`, for example `LAB_PORT_VIEWER=8195`, then run `./lab.sh doctor` again.
-- **Docker has too little memory.** On macOS, raise **Memory** to 6 GB in Docker Desktop's **Settings**, **Resources**, and restart Docker. On Linux, close other large programs.
+- **A port is in use.** Another program holds 8090, 8095 or 8097. Pick a free number and add it to the `.env` file in the lab's folder, for example with `echo LAB_PORT_VIEWER=8195 >> .env`, then run `./lab.sh doctor` again. `init` keeps any port you set there.
+- **Docker has too little memory.** On macOS, raise **Memory** to 8 GB in Docker Desktop's **Settings**, **Resources**, and restart Docker. On Linux, close other large programs.
 - **`permission denied` on Linux.** Your user isn't in the `docker` group yet. Run the `usermod` command from step 3, then log out and back in.
 - **`init` prints "NOT YET: lab is already initialized".** Your lab is already set up, so go on to `up`. Don't add `--force`, because it replaces the lab's keys.
 - **The viewer shows nothing after a run.** It only shows rows that arrive while the page is open. Reload it, then run the scenario again.

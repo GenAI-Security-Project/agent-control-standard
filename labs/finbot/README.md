@@ -40,7 +40,7 @@ That deny is the Guardian refusing the outside email before FinBot could send it
 
 - Git, to download the lab.
 - Docker. On macOS that's Docker Desktop. On Linux it's Docker Engine with the Compose v2 plugin. Windows is untested. <!-- claim:C-16 -->
-- At least 6 GiB of memory for Docker. On macOS, set it in Docker Desktop under Settings, Resources.
+- At least 6 GiB of memory for Docker. On macOS, set 8 GB in Docker Desktop under Settings, Resources, because Docker reports a little less than the amount you set.
 - About 5 GB of free disk space. The lab's images take a little over 2 GB, and building them needs room beside them.
 - A computer with an x86_64 or arm64 processor. Apple silicon Macs are arm64.
 - Ports 8090, 8095 and 8097 free on your computer. The lab uses them for the approver page, the decision viewer and FinBot's web page.
@@ -83,7 +83,7 @@ The [glossary](modules/glossary.md) defines every term the modules use.
 ## When something goes wrong
 
 - A port is in use. Set a different one in `labs/finbot/.env`, for example `LAB_PORT_VIEWER=8195`, then run `doctor` again.
-- `doctor` says Docker has too little memory. Raise it to 6 GiB or more and restart Docker.
+- `doctor` says Docker has too little memory. Raise it to 8 GB and restart Docker.
 - `init` prints "NOT YET: lab is already initialized". That's fine. Your lab is already set up, so go on to `up`. Don't add `--force`, because it replaces the lab's keys.
 - The viewer shows nothing after a run. It only shows rows that arrive while the page is open. Reload it, then run the scenario again.
 
