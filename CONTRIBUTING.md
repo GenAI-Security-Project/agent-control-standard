@@ -28,13 +28,13 @@ the conformance evidence that makes either credible:
 - The AGT reference implementation in `reference-implementations/agt/`
 - Ports of that reference implementation to other runtimes: the Go Guardian in `reference-implementations/agt-go/`, and Python, Rust, or Codex
 - Production-hardening it, including span batching and OpenTelemetry collection
-- Bringing the specification text in line with the default-deny decision ([D-036](https://owaspacs.org/docs/decisions/#d-036-default-the-failure-posture-to-deny))
+- Bringing the specification text in line with the default-deny decision ([D-036](https://owasp-genai-acs.org/docs/decisions/#d-036-default-the-failure-posture-to-deny))
 - Conformance claims against the [ACS-Core claim template](docs/spec/conformance-claim-template.md)
 - A requirement-by-requirement ledger and behavioral tests for ACS-Core
 - Closing the Cursor adapter's file-read gap
 - Conformance and dogfooding reports that document where ACS fails in practice
 - The public site, when a change helps an evaluator find, install, or run the Guardian
-- The AgBOM workstream's mapping of AgBOM fields to CycloneDX 2.0, and the tools that check that mapping ([D-044](https://owaspacs.org/docs/decisions/#d-044-manage-agbom-as-an-acs-sub-stream-and-map-it-to-cyclonedx-first))
+- The AgBOM workstream's mapping of AgBOM fields to CycloneDX 2.0, and the tools that check that mapping ([D-044](https://owasp-genai-acs.org/docs/decisions/#d-044-manage-agbom-as-an-acs-sub-stream-and-map-it-to-cyclonedx-first))
 
 **Deferred to v0.2.0.** Real work, tracked, landing in a later release: async and composition,
 streaming, batching semantics, recursive ask, quorum, multi-tenant isolation, the Cedar
@@ -210,7 +210,7 @@ revert it on `integration` and promote the revert the same way. A full promotion
 restores anything a single promotion published that `integration` has since reverted.
 
 Specification work for 0.2 goes to `release/0.2` instead
-([D-052](https://owaspacs.org/docs/decisions/#d-052-land-02-specification-work-on-release02)). Target it
+([D-052](https://owasp-genai-acs.org/docs/decisions/#d-052-land-02-specification-work-on-release02)). Target it
 when your pull request changes normative text under `docs/spec/`, a schema under
 `specification/`, or a conformance requirement, or when its issue is in the v0.2.0
 milestone. Branch from `release/0.2`, sync with it, and open the pull request against it.

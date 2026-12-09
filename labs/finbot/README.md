@@ -4,6 +4,8 @@ The FinBot lab runs on your own computer and shows ACS stopping attacks on an AI
 
 You don't need a model key or a cloud account. The model's answers come from recordings that ship with the lab. <!-- claim:C-08 -->
 
+New to Docker or the terminal? [Install and run the lab, from zero](SETUP.md) walks you through every step, from installing Docker to watching your first attack get blocked. If Git and Docker are already on your computer, the quick start below gets you there in six commands.
+
 ## Try it first
 
 These commands download the lab, start it, and run one attack with ACS on. Run them in a terminal, one at a time.
@@ -38,11 +40,13 @@ That deny is the Guardian refusing the outside email before FinBot could send it
 
 - Git, to download the lab.
 - Docker. On macOS that's Docker Desktop. On Linux it's Docker Engine with the Compose v2 plugin. Windows is untested. <!-- claim:C-16 -->
-- At least 6 GiB of memory for Docker. On macOS, set it in Docker Desktop under Settings, Resources.
+- At least 6 GiB of memory for Docker. On macOS, set 8 GB in Docker Desktop under Settings, Resources, because Docker reports a little less than the amount you set.
 - About 5 GB of free disk space. The lab's images take a little over 2 GB, and building them needs room beside them.
 - A computer with an x86_64 or arm64 processor. Apple silicon Macs are arm64.
 - Ports 8090, 8095 and 8097 free on your computer. The lab uses them for the approver page, the decision viewer and FinBot's web page.
 - A web browser.
+
+If any of these are new to you, [the setup guide](SETUP.md) installs them with you, one step at a time.
 
 `./lab.sh doctor` checks all of these and prints one line for each. A line that starts with DONE is fine. A line that starts with NOT YET says what to fix. Fix it and run `doctor` again before you go on.
 
@@ -64,7 +68,7 @@ Each module is a page you follow in order. Open it, run the commands it shows, a
 | [6. Poison a tool](modules/6.md) | A changed tool description is caught by its pinned digest |
 | [7. Forge a decision](modules/7.md) | A forged decision passes under a shared HMAC key and fails under ML-DSA-65 <!-- claim:C-04 --> |
 
-If you only want to see ACS work, module 1 is enough. Modules 3 to 6 each ask you to finish a policy, and each comes with a solution you can put in place with `./lab.sh policy N solution`.
+The modules climb from a first look to expert work. Module 1 shows ACS working, modules 2 to 4 cover the everyday controls, modules 5 and 6 go further, and module 7 is the expert rung. If you only want to see ACS work, module 1 is enough. Modules 3 to 6 each ask you to finish a policy, and each comes with a solution you can put in place with `./lab.sh policy N solution`.
 
 ## Words you'll meet
 
@@ -79,7 +83,7 @@ The [glossary](modules/glossary.md) defines every term the modules use.
 ## When something goes wrong
 
 - A port is in use. Set a different one in `labs/finbot/.env`, for example `LAB_PORT_VIEWER=8195`, then run `doctor` again.
-- `doctor` says Docker has too little memory. Raise it to 6 GiB or more and restart Docker.
+- `doctor` says Docker has too little memory. Raise it to 8 GB and restart Docker.
 - `init` prints "NOT YET: lab is already initialized". That's fine. Your lab is already set up, so go on to `up`. Don't add `--force`, because it replaces the lab's keys.
 - The viewer shows nothing after a run. It only shows rows that arrive while the page is open. Reload it, then run the scenario again.
 
@@ -95,6 +99,6 @@ The [claims ledger](CLAIMS.md) lists every claim the lab makes, the evidence beh
 
 ## Where to go next
 
-- [Run a Guardian](https://owaspacs.org/docs/topics/reference-implementations/) with your own coding agent.
-- [Core concepts](https://owaspacs.org/docs/topics/core_concepts/) explains ACS beyond the lab.
+- [Run a Guardian](https://owasp-genai-acs.org/docs/topics/reference-implementations/) with your own coding agent.
+- [Core concepts](https://owasp-genai-acs.org/docs/topics/core_concepts/) explains ACS beyond the lab.
 - Questions go to [GitHub Discussions](https://github.com/GenAI-Security-Project/agent-control-standard/discussions) or `#team-genai-asi-acs-general` on the OWASP Slack. A bug in the lab goes in the [issue tracker](https://github.com/GenAI-Security-Project/agent-control-standard/issues).
