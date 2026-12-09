@@ -241,7 +241,7 @@ doctor() {
     for image in $(compose --profile traces --profile cli config --images 2>/dev/null | sort -u); do
         case $image in
             *acs-lab-*@*)
-                if ! image_inputs_match && ! docker image inspect "$image" >/dev/null 2>&1; then
+                if [ "$(cat state/image-source 2>/dev/null)" != built ] && ! image_inputs_match; then
                     say "DONE: image $image is older than this checkout's lab code, so ./lab.sh $next builds it locally"
                     continue
                 fi ;;
