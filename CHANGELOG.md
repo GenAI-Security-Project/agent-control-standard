@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed: repository
+
+- The site serves from owasp-genai-acs.org. owaspacs.org redirects every path to it with an HTTP 301, so existing links keep working.
+
+### Added
+
+- The FinBot lab's two images are published on ghcr.io for linux/amd64 and linux/arm64, and `labs/finbot/compose.yaml` pins them by digest. The first `./lab.sh init` now downloads them in place of a local build. The lab still builds them locally when the download fails. `labs/finbot/SETUP.md` walks a reader with no Docker and no ACS background from installing Docker to watching the Guardian deny an attack.
+
 ## [0.1.6] - 2026-12-03
 
 Release 0.1.6 ships the FinBot guided lab, signs every request and response in the TypeScript Guardian, adds a Codex adapter and an AgBOM Viewer, and blocks more Guardian failures. The specification version stays v0.1.0.

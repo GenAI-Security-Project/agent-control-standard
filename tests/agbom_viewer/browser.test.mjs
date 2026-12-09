@@ -229,15 +229,15 @@ for (const mode of ['public', 'local']) {
       assert.equal(await link(label).getAttribute('href'), hash);
     }
     for (const [label, url] of [
-      ['Inspect Local BOMs', 'https://owaspacs.org/docs/spec/inspect/agbom_viewer_local/'],
+      ['Inspect Local BOMs', 'https://owasp-genai-acs.org/docs/spec/inspect/agbom_viewer_local/'],
       ['Museum BERT fixture', 'https://github.com/GenAI-Security-Project/agent-control-standard/tree/integration/tests/agbom_viewer/fixtures/museum-collections-hf-bert/'],
-      ['Test the Viewer with the Museum BERT pack', 'https://owaspacs.org/docs/spec/inspect/agbom_viewer_museum/'],
+      ['Test the Viewer with the Museum BERT pack', 'https://owasp-genai-acs.org/docs/spec/inspect/agbom_viewer_museum/'],
     ]) {
       assert.equal(await link(label).evaluate((anchor) => anchor.href), url);
     }
     if (mode === 'local') {
       assert.equal(await page.getByRole('link', { name: 'Back to Inspect' }).evaluate((anchor) => anchor.href),
-        'https://owaspacs.org/docs/spec/inspect/');
+        'https://owasp-genai-acs.org/docs/spec/inspect/');
       await link('Local BOMs').press('Enter');
       assert.equal(new URL(page.url()).hash, '#your-inventories');
       assert.equal(await page.locator(':focus').textContent(), 'Local BOMs');

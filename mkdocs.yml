@@ -74,17 +74,9 @@ extra:
 nav:
   - Trustworthy Agents: README.md
   - ACS: acs.md
-  - FAQ: topics/faq.md
-  - Topics:
-    - Core concepts: topics/core_concepts.md
-    - ACS in Action: topics/ACS_in_action_example.md
-    - Run a Guardian: topics/reference-implementations.md
-    - Govern an unmodified agent: topics/gateway.md
-    - Sign and verify decisions: topics/signed-decisions.md
-    - Signature benchmark: topics/signature-benchmark.md
-    - Decision Log: decisions/index.md
-  - Labs:
-    - "FinBot lab: start here": labs/finbot/index.md
+  - ACS Lab Using FinBot:
+    - "Install and run, from zero": labs/finbot/SETUP.md
+    - "Overview and quick start": labs/finbot/index.md
     - "Module 1: Wire it in": labs/finbot/modules/1.md
     - "Module 2: Watch it": labs/finbot/modules/2.md
     - "Module 3: Stop it": labs/finbot/modules/3.md
@@ -94,6 +86,15 @@ nav:
     - "Module 7: Forge a decision": labs/finbot/modules/7.md
     - Lab glossary: labs/finbot/modules/glossary.md
     - Claims ledger: labs/finbot/CLAIMS.md
+  - FAQ: topics/faq.md
+  - Topics:
+    - Core concepts: topics/core_concepts.md
+    - ACS in Action: topics/ACS_in_action_example.md
+    - Run a Guardian: topics/reference-implementations.md
+    - Govern an unmodified agent: topics/gateway.md
+    - Sign and verify decisions: topics/signed-decisions.md
+    - Signature benchmark: topics/signature-benchmark.md
+    - Decision Log: decisions/index.md
   - AgBOM Viewer: spec/inspect/agbom-viewer/index.html
   - Concepts:
     - Overview: concepts/README.md

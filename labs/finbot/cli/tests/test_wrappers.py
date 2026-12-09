@@ -39,6 +39,10 @@ def bundle(tmp_path: Path) -> Path:
         (secrets / name).write_text("x\n", encoding="utf-8")
     (root / ".env").write_text("LAB_CLIENT_TOKEN=x\n" + PINNED, encoding="utf-8")
     (root / "state" / "image-source").write_text("pulled\n", encoding="utf-8")
+    # A stand-in for the image input hash that matches the pin, so the published images count as this code's.
+    (root / "images").mkdir()
+    (root / "images" / "inputs-hash.sh").write_text("echo abc\n", encoding="utf-8")
+    (root / "images" / "pinned-inputs").write_text("abc\n", encoding="utf-8")
     return root
 
 
@@ -67,6 +71,12 @@ def run(bundle: Path, *args: str, cwd: Path | None = None, docker: bool = True,
 
 def argv(line: str) -> str:
     return line.split(" | ", 1)[1]
+
+
+def changes(lines: list[str]) -> list[str]:
+    # Every docker call but image inspect, which only reads, so "a refused verb changes nothing" holds when lab.sh
+    # checks the published images are present before it refuses.
+    return [line for line in lines if not argv(line).startswith("image inspect")]
 
 
 def compose_calls(lines: list[str]) -> list[str]:
@@ -538,7 +548,7 @@ def test_run_refuses_unknown_scenario_and_flags(bundle, args):
     assert result.returncode == 2, result.stdout
     assert result.stdout.startswith("NOT YET:")
     # Refused before Docker runs, so attendee text never reaches a docker argument.
-    assert lines == []
+    assert changes(lines) == []
 
 
 @pytest.mark.parametrize("verb", ["_drive", "_epoch", "_set", "_wipe", "_anything"])
@@ -549,7 +559,7 @@ def test_underscore_verbs_refused_from_the_host(bundle, verb):
     assert result.returncode == 2
     assert result.stdout.splitlines() == [
         "NOT YET: verbs that start with _ are the lab's own. To run a scenario, use ./lab.sh run <scenario>."]
-    assert lines == []
+    assert changes(lines) == []
 
 
 def test_run_refuses_without_the_client_token(bundle):
@@ -673,12 +683,12 @@ def test_record_needs_openai_key_and_a_new_stem(bundle):
     _recorder(bundle, with_pass=False)
     result, lines = record(bundle, "s2__off", "s2")
     assert result.returncode == 2 and result.stdout.startswith("NOT YET:") and "pass" in result.stdout
-    assert lines == []
+    assert changes(lines) == []
     _nothing_left(bundle)
     _recorder(bundle)
     result, lines = record(bundle, "s2__off", "s2", env={"FAKE_PASS_MODE": "fail"})
     assert result.returncode == 2 and "openai/api-key" in result.stdout
-    assert lines == []
+    assert changes(lines) == []
     _nothing_left(bundle)
     # A recording by that name already exists, and capture never writes over one. pass is never asked.
     recordings = bundle / "replay" / "recordings"
@@ -687,7 +697,7 @@ def test_record_needs_openai_key_and_a_new_stem(bundle):
     (bundle.parent / "pass.log").unlink(missing_ok=True)
     result, lines = record(bundle, "s2__off", "s2")
     assert result.returncode == 2 and "replay/recordings/s2__off.jsonl" in result.stdout
-    assert lines == [] and not (bundle.parent / "pass.log").exists()
+    assert changes(lines) == [] and not (bundle.parent / "pass.log").exists()
 
 
 @pytest.mark.parametrize("mode", ["tree", "spaces", "other"])
@@ -707,7 +717,7 @@ def test_record_refuses_a_standing_model_key_file(bundle):
     result, lines = record(bundle, "s2__off", "s2")
     assert result.returncode == 2 and "state/secrets/openai.key" in result.stdout
     assert "Delete it" in result.stdout and "Move" not in result.stdout
-    assert lines == [] and _key_file(bundle).read_text(encoding="utf-8") == "sk-x\n"
+    assert changes(lines) == [] and _key_file(bundle).read_text(encoding="utf-8") == "sk-x\n"
 
 
 def test_record_refuses_the_standing_openai_upstream(bundle):
@@ -717,7 +727,7 @@ def test_record_refuses_the_standing_openai_upstream(bundle):
     (bundle / ".env").write_text("LAB_CLIENT_TOKEN=x\n" + PINNED + "ACS_UPSTREAM=openai\n", encoding="utf-8")
     result, lines = record(bundle, "s2__off", "s2")
     assert result.returncode == 2 and "./lab.sh upstream replay" in result.stdout
-    assert lines == []
+    assert changes(lines) == []
 
 
 @pytest.mark.parametrize("args", [["s2__off"], ["../x", "s2"], ["a b", "s2"], ["x" * 65, "s2"], ["", "s2"],
@@ -727,7 +737,7 @@ def test_record_refuses_bad_stems_scenarios_and_flags(bundle, args):
     result, lines = record(bundle, *args)
     assert result.returncode == 2, result.stdout
     assert result.stdout.startswith("NOT YET:")
-    assert lines == [] and not (bundle.parent / "pass.log").exists()
+    assert changes(lines) == [] and not (bundle.parent / "pass.log").exists()
 
 
 @pytest.mark.parametrize("verb", [["run", "s2"], ["record", "s2__off", "s2"]])
@@ -737,7 +747,7 @@ def test_reset_refuses_another_compose_project_name(bundle, verb):
     _recorder(bundle)
     result, lines = run(bundle, *verb, docker=False, env=_record_env(bundle, {"COMPOSE_PROJECT_NAME": "other"}))
     assert result.returncode == 2 and "COMPOSE_PROJECT_NAME" in result.stdout
-    assert lines == []
+    assert changes(lines) == []
     result, _ = run(bundle, *verb, docker=False,
                     env=_record_env(bundle, {"COMPOSE_PROJECT_NAME": "acs-finbot-lab"}))
     assert result.returncode == 0, result.stdout
@@ -925,7 +935,7 @@ def test_help_leaves_a_take_for_the_next_real_command(bundle, verb):
     take = _leftover_take(bundle)
     result, lines = run(bundle, *verb, docker=False, env=_record_env(bundle))
     assert result.returncode == 0 and CLEANED not in result.stdout
-    assert lines == [] and (take / "openai.key").exists()
+    assert changes(lines) == [] and (take / "openai.key").exists()
 
 
 def test_cleanup_says_what_it_did_when_docker_is_down(bundle):
@@ -962,7 +972,7 @@ def test_record_refuses_a_temp_dir_in_the_cli_containers_reach(bundle, tmpdir):
              "in-state": str(bundle / "replay" / ".." / "state" / "tmp")}[tmpdir]
     result, lines = record(bundle, "s2__off", "s2", env={"TMPDIR": value})
     assert result.returncode == 2 and result.stdout.startswith("NOT YET:") and "TMPDIR" in result.stdout
-    assert lines == [] and not _marker(bundle).exists()
+    assert changes(lines) == [] and not _marker(bundle).exists()
     assert not list(bundle.rglob("acs-lab-take.*"))
     assert not (bundle.parent / "pass.log").exists()
 
@@ -991,7 +1001,7 @@ def test_record_refuses_a_planted_marker_symlink(bundle, tmp_path):
         result, lines = run(bundle, *verb, docker=False, env=_record_env(bundle))
         assert result.returncode == 2 and result.stdout.startswith("NOT YET:"), result.stdout
         assert "state/capture-take" in result.stdout and "Delete" in result.stdout
-        assert lines == []
+        assert changes(lines) == []
     assert not target.exists()
     assert _take_dirs(bundle) == []
 
@@ -1015,7 +1025,7 @@ def test_cleanup_refuses_a_take_dir_that_is_a_symlink(bundle, tmp_path):
     result, lines = run(bundle, "up", docker=False, env=_record_env(bundle))
     assert result.returncode == 2 and result.stdout.startswith("NOT YET:")
     assert str(link) in result.stdout and "Delete" in result.stdout
-    assert lines == []
+    assert changes(lines) == []
     assert (real / "openai.key").read_text(encoding="utf-8") == "keep\n"
 
 
@@ -1045,7 +1055,7 @@ def test_cleanup_deletes_only_a_take_directory(bundle, tmp_path, target):
     result, lines = run(bundle, "up", docker=False, env=_record_env(bundle))
     assert result.returncode == 2 and result.stdout.startswith("NOT YET:")
     assert "state/capture-take" in result.stdout
-    assert lines == []
+    assert changes(lines) == []
     if other.is_absolute():
         assert (other / "openai.key").read_text(encoding="utf-8") == "keep\n"
 
@@ -1070,3 +1080,31 @@ def test_command_table_lists_module_verbs(bundle):
     for verb in ("run", "record", "check", "policy", "forge", "verify", "downgrade"):
         assert re.search(rf"(?m)^  {verb}\b", table), verb
     assert compose_calls(lines) == []
+
+
+def test_a_fresh_lab_builds_when_the_code_differs_from_the_published_images(bundle: Path):
+    (bundle / "state" / "image-source").unlink()
+    (bundle / "images" / "pinned-inputs").write_text("def\n", encoding="utf-8")
+    result, lines = run(bundle, "mode", "shadow")
+    assert result.returncode == 0, result.stderr
+    calls = compose_calls(lines)
+    assert not any(" pull" in call for call in calls), calls
+    assert "compose -f compose.yaml --profile cli build" in calls
+    assert (bundle / "state" / "image-source").read_text(encoding="utf-8") == "built\n"
+
+
+def test_a_pulled_lab_builds_once_a_git_pull_moves_its_code(bundle: Path):
+    (bundle / "images" / "pinned-inputs").write_text("def\n", encoding="utf-8")
+    result, lines = run(bundle, "mode", "shadow")
+    assert result.returncode == 0, result.stderr
+    assert "compose -f compose.yaml --profile cli build" in compose_calls(lines)
+    assert (bundle / "state" / "image-source").read_text(encoding="utf-8") == "built\n"
+
+
+def test_a_missing_hash_never_counts_as_a_match(bundle: Path):
+    (bundle / "state" / "image-source").unlink()
+    (bundle / "images" / "inputs-hash.sh").unlink()
+    (bundle / "images" / "pinned-inputs").write_text("", encoding="utf-8")
+    result, lines = run(bundle, "mode", "shadow")
+    assert result.returncode == 0, result.stderr
+    assert "compose -f compose.yaml --profile cli build" in compose_calls(lines)
