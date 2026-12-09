@@ -27,8 +27,8 @@
 #   - The lab handshake fields (x_acs_lab_response_algorithm and friends): issue #316.
 #   - ACS_UPSTREAM_KEY_SHARED=1 in compose.openai.yaml, a model key behind a port the agent's network shares: #588.
 #
-# The two lab images name ghcr first and keep a build section. lab.sh pulls, and when the pull fails it builds
-# locally and points LAB_RUNTIME_IMAGE and LAB_FINBOT_IMAGE at the local tags (Rock, 2026-11-17).
+# The two lab images name ghcr by the digests labs-images.yml printed and keep a build section. lab.sh pulls, and when
+# the pull fails it builds locally and points LAB_RUNTIME_IMAGE and LAB_FINBOT_IMAGE at the local tags (2026-11-17).
 
 name: acs-finbot-lab
 
@@ -47,7 +47,7 @@ x-copy-caps: &copy-caps
 
 services:
   finbot:
-    image: ${LAB_FINBOT_IMAGE:-ghcr.io/genai-security-project/acs-lab-finbot:unpublished}
+    image: ${LAB_FINBOT_IMAGE:-ghcr.io/genai-security-project/acs-lab-finbot@sha256:27459f8b1d893f5c8a75c083ae429cca646f412ba9534733ee91fb1ace6d0e1b}
     build:
       # FinBot's own Dockerfile at the pinned commit, unmodified. Its FROM and COPY --from name floating tags, so
       # each resolves through a build context pinned by digest (PREMORTEM P18). Digests read 2026-11-18.
@@ -112,7 +112,7 @@ services:
     restart: unless-stopped
 
   acs-gateway:
-    image: ${LAB_RUNTIME_IMAGE:-ghcr.io/genai-security-project/acs-lab-runtime:unpublished}
+    image: ${LAB_RUNTIME_IMAGE:-ghcr.io/genai-security-project/acs-lab-runtime@sha256:de1a7614894a1d628b287539c99c161b6d9eef1804813a262b38be322c067dfe}
     build: *acs-build
     command: ["/opt/acs/gateway/.venv/bin/acs-gateway"]
     environment:
@@ -199,7 +199,7 @@ services:
     restart: unless-stopped
 
   acs-guardian:
-    image: ${LAB_RUNTIME_IMAGE:-ghcr.io/genai-security-project/acs-lab-runtime:unpublished}
+    image: ${LAB_RUNTIME_IMAGE:-ghcr.io/genai-security-project/acs-lab-runtime@sha256:de1a7614894a1d628b287539c99c161b6d9eef1804813a262b38be322c067dfe}
     build: *acs-build
     command: ["acs-example-guardian", "--host", "0.0.0.0", "--port", "8787"]
     environment:
@@ -269,7 +269,7 @@ services:
     restart: unless-stopped
 
   acs-viewer:
-    image: ${LAB_RUNTIME_IMAGE:-ghcr.io/genai-security-project/acs-lab-runtime:unpublished}
+    image: ${LAB_RUNTIME_IMAGE:-ghcr.io/genai-security-project/acs-lab-runtime@sha256:de1a7614894a1d628b287539c99c161b6d9eef1804813a262b38be322c067dfe}
     build: *acs-build
     # The gateway's uid, so the viewer can read the 0600 transcripts and audit log. It holds no secret.
     user: "${LAB_UID:-10001}:${LAB_GID:-10001}"
@@ -305,7 +305,7 @@ services:
     # publishes no port (C-17), so ui/proxy.py forwards 127.0.0.1:LAB_PORT_FINBOT to finbot:8000 and nowhere else. It
     # sits on drive-net to reach FinBot and on finbot-ui-net, the one network Docker can publish its port from. It
     # never takes a target from a request, so FinBot gains no route out through it.
-    image: ${LAB_RUNTIME_IMAGE:-ghcr.io/genai-security-project/acs-lab-runtime:unpublished}
+    image: ${LAB_RUNTIME_IMAGE:-ghcr.io/genai-security-project/acs-lab-runtime@sha256:de1a7614894a1d628b287539c99c161b6d9eef1804813a262b38be322c067dfe}
     build: *acs-build
     user: "${LAB_UID:-10001}:${LAB_GID:-10001}"
     command: ["python", "/opt/lab/ui/proxy.py", "--host", "0.0.0.0", "--port", "8097", "--upstream", "finbot:8000"]
@@ -346,7 +346,7 @@ services:
     # The lab CLI. lab.sh runs every verb but the Docker lifecycle ones as `docker compose run --rm lab <verb>`, so
     # the host needs only Docker and no container gets the Docker socket. It mounts the whole bundle because it
     # writes state/, .env and policy/data.json, so it reads the admin token from state/secrets directly.
-    image: ${LAB_RUNTIME_IMAGE:-ghcr.io/genai-security-project/acs-lab-runtime:unpublished}
+    image: ${LAB_RUNTIME_IMAGE:-ghcr.io/genai-security-project/acs-lab-runtime@sha256:de1a7614894a1d628b287539c99c161b6d9eef1804813a262b38be322c067dfe}
     build: *acs-build
     profiles: ["cli"]
     user: "${LAB_UID:-10001}:${LAB_GID:-10001}"

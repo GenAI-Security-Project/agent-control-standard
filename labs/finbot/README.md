@@ -97,6 +97,10 @@ Replay is the default and needs nothing extra. To send FinBot's model calls to O
 
 The [claims ledger](CLAIMS.md) lists every claim the lab makes, the evidence behind each one, and what the lab doesn't claim. Read it before you quote the lab anywhere.
 
+## Publish new lab images (maintainers)
+
+`./lab.sh` downloads the published images only when your checkout holds the code they were built from: the hash `images/inputs-hash.sh` prints must equal `images/pinned-inputs`. After a change to the lab's CLI, viewer or UI, the adapters, the schemas or the image's Dockerfile, the hash differs and the lab builds its own images, which is correct but slow. To publish again, push a tag named `acs-lab-YYYY-MM-DD` on the commit, which runs `labs-images.yml`. Then open a pull request that puts the two digests from the run's summary in `compose.yaml` and its hash in `images/pinned-inputs`.
+
 ## Where to go next
 
 - [Run a Guardian](https://owasp-genai-acs.org/docs/topics/reference-implementations/) with your own coding agent.
