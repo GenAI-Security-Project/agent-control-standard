@@ -177,6 +177,6 @@ def test_the_custom_domain_file_lands_in_the_uploaded_artifact():
     steps = load()["jobs"]["build"]["steps"]
     names = [step.get("name") for step in steps]
     write = names.index("Name the custom domain in the artifact")
-    assert steps[write]["run"] == "printf 'owaspacs.org\\n' > _site/CNAME"
+    assert steps[write]["run"] == "printf 'owasp-genai-acs.org\\n' > _site/CNAME"
     # The last writer into _site before the upload, so no later step can drop it.
     assert names.index("Upload the artifact") == write + 1

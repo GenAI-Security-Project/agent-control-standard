@@ -288,8 +288,8 @@ def test_out_of_nav_prefixes_are_declared_and_end_with_a_slash():
 
 def test_nav_order_puts_faq_at_the_top_level_and_drops_acs_home():
     titles = [next(iter(entry)) for entry in load_mkdocs()["nav"]]
-    assert titles == ["Trustworthy Agents", "ACS", "FAQ", "Topics", "Labs", "AgBOM Viewer", "Concepts",
-                      "Specification", "About"]
+    assert titles == ["Trustworthy Agents", "ACS", "ACS Lab Using FinBot", "FAQ", "Topics", "AgBOM Viewer",
+                      "Concepts", "Specification", "About"]
 
 
 def test_mkdocs_build_surface_is_pinned():
@@ -924,7 +924,7 @@ def test_built_viewer_links_to_inspect_and_the_published_guides(built_docs):
     hrefs = {link["href"] for link in links}
     for name in ("agbom_viewer_local", "agbom_viewer_museum"):
         guide_path = f"spec/inspect/{name}/"
-        assert urljoin("https://owaspacs.org/docs/", guide_path) in hrefs
+        assert urljoin("https://owasp-genai-acs.org/docs/", guide_path) in hrefs
         assert _built_path(built_docs, urljoin(DOCS_BASE, guide_path)).is_file()
 
 

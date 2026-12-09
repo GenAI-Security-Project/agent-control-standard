@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed: repository
+
+- The site serves from owasp-genai-acs.org. owaspacs.org redirects every path to it with an HTTP 301, so existing links keep working.
+
 ## [0.1.6] - 2026-12-03
 
 Release 0.1.6 ships the FinBot guided lab, signs every request and response in the TypeScript Guardian, adds a Codex adapter and an AgBOM Viewer, and blocks more Guardian failures. The specification version stays v0.1.0.
