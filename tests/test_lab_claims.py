@@ -2169,7 +2169,7 @@ def test_c17_is_confirmed_by_the_network_and_the_token():
     for path in ("labs/finbot/compose.yaml:71-73", "labs/finbot/compose.yaml:373-374", "labs/finbot/compose.yaml:378-379",
                  "labs/finbot/compose.yaml:383-384", "labs/finbot/compose.yaml:175-181", "labs/finbot/compose.yaml:65",
                  "adapters/gateway/src/acs_gateway/app.py:1488-1526", "adapters/gateway/src/acs_gateway/app.py:1529-1542",
-                 "labs/finbot/cli/commands.py:147-148", "labs/finbot/lab.sh:274-278",
+                 "labs/finbot/cli/commands.py:147-148", "labs/finbot/lab.sh:312-316",
                  "labs/finbot/images/smoke.sh:127-172"):
         assert f"`{path}`" in evidence, path
     # The gate's lines must still hold the gate and its 401, so a later edit that moves it fails here.
