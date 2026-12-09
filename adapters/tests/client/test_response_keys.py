@@ -256,11 +256,11 @@ class ResponseKeysTest(_ResponseKeysBase):
         self.assertIsInstance(decision, SessionRefused)
         self.assertEqual(decision.cause, "server_hello_signature_invalid")
 
-    def test_a_signed_step_decision_offered_as_a_server_hello_is_no_answer(self) -> None:
+    def test_a_signed_step_decision_offered_as_a_server_hello_refuses_the_session(self) -> None:
         # The binding rule no longer refuses a handshake result for its request_id, so a signed decision whose
         # JSON-RPC id collides with the ClientHello's verifies by keyring alone. The required-field check must
         # still refuse it, with or without the request_id, on the key document path as on the HMAC path.
-        from acs.client import NoAnswer
+        from acs.client import SessionRefused
         for name, with_request_id in (("with request_id", True), ("without request_id", False)):
             with self.subTest(name):
                 def answer(hello: dict) -> dict:
@@ -276,7 +276,7 @@ class ResponseKeysTest(_ResponseKeysBase):
                 self.assertNotIsInstance(decision, Negotiated)
                 # The binding rule ignores a handshake result's request_id, so both cases reach the
                 # required-field check.
-                self.assertIsInstance(decision, NoAnswer)
+                self.assertIsInstance(decision, SessionRefused)
                 self.assertEqual(decision.cause, "invalid_server_hello")
                 # It lacks negotiated_version, which the classifier checks before server_hello_problem runs.
                 self.assertEqual(checked.call_count, 0)
