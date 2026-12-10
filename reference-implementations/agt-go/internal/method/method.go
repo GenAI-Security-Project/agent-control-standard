@@ -201,3 +201,14 @@ func SplitWrapped(name string) (protocol, version, method string, ok bool) {
 	}
 	return protocol, version, method, true
 }
+
+// WrappedMethod returns the method that name wraps and the version name pins, when
+// name wraps a message of protocol; the protocol name compares without case.
+// It is false for any other name.
+func WrappedMethod(name, protocol string) (version, method string, ok bool) {
+	wrapped, version, method, ok := SplitWrapped(name)
+	if !ok || !strings.EqualFold(wrapped, protocol) {
+		return "", "", false
+	}
+	return version, method, true
+}

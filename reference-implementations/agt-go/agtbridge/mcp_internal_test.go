@@ -126,6 +126,8 @@ func TestProjectionRefusesAnUndecodableResponse(t *testing.T) {
 		"is_error_not_bool":     {"content": []any{}, "isError": "true"},
 		"content_missing":       {"structuredContent": map[string]any{"a": 1}},
 		"content_null":          {"content": nil},
+		"task_not_an_object":    {"task": "t1"},
+		"task_null":             {"task": nil},
 		"type_empty":            {"resultType": "", "content": []any{}},
 		"type_null":             {"resultType": nil, "content": []any{}},
 		"type_not_a_string":     {"resultType": 1, "content": []any{}},
@@ -140,6 +142,37 @@ func TestProjectionRefusesAnUndecodableResponse(t *testing.T) {
 			response := mcpRequest(t, map[string]any{"jsonrpc": "2.0", "id": 1, "result": result})
 			if p, err := project(response, map[string]string{"1": "Read"}); !errors.Is(err, errMCPResultUnreadable) {
 				t.Fatalf("got %v, projected as %s", err, p.req.Params.Payload)
+			}
+		})
+	}
+}
+
+// A task-augmented result of MCP 2025-11-25 carries a task object in place of
+// content, and one of the MCP Tasks extension has the resultType "task".
+// Either is accepted with no outputs. A content list beside a task that is
+// not an object is read as before.
+func TestProjectionAcceptsATaskResult(t *testing.T) {
+	for name, tt := range map[string]struct {
+		result  map[string]any
+		outputs int
+	}{
+		"task":                         {map[string]any{"task": map[string]any{"taskId": "t1", "status": "working"}}, 0},
+		"content_beside_a_null_task":   {map[string]any{"content": []any{map[string]any{"type": "text", "text": "a"}}, "task": nil}, 1},
+		"content_beside_a_string_task": {map[string]any{"content": []any{map[string]any{"type": "text", "text": "a"}}, "task": "t1"}, 1},
+		"extension_task":               {map[string]any{"resultType": "task", "taskId": "t1", "status": "working"}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			response := mcpRequest(t, map[string]any{"jsonrpc": "2.0", "id": 1, "result": tt.result})
+			p, err := project(response, map[string]string{"1": "Read"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result acs.ToolCallResultPayload
+			if err := jsonv2.Unmarshal(p.req.Params.Payload, &result); err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Outputs) != tt.outputs {
+				t.Fatalf("outputs %v, want %d", result.Outputs, tt.outputs)
 			}
 		})
 	}
