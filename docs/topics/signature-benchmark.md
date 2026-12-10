@@ -2,7 +2,7 @@
 
 ML-DSA-65 signatures are about 100 times larger than HMAC-SHA256 tags, and signing takes about 40 times longer at the median. On a laptop that is still 0.39 ms at the median and about 1.1 ms at the 95th percentile. This page gives the numbers and says what they do not tell you.
 
-ML-DSA-65 signing in release 0.1.5 is experimental and off by default. It lives in `acs.core`, the protocol library in `adapters/`, behind the `pqc` extra, and it is a lab convention that makes no ACS-Crypto claim. HMAC-SHA256 stays the default. [Sign and verify decisions](./signed-decisions.md) explains what the signing covers and how to check it.
+ML-DSA-65 signing in release 0.1.6 is experimental and off by default. It lives in `acs.core`, the protocol library in `adapters/`, behind the `pqc` extra, and it is a lab convention that makes no ACS-Crypto claim. HMAC-SHA256 stays the default. [Sign and verify decisions](./signed-decisions.md) explains what the signing covers and how to check it.
 
 ## Results
 

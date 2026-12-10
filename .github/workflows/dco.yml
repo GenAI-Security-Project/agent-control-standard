@@ -1,9 +1,13 @@
 # Fails a pull request that has a commit with no Signed-off-by line, which CONTRIBUTING.md
 # requires. pull_request gives a fork a read-only token, and the job reads commit messages
 # with git, so nothing from the pull request runs. It prints commit hashes only, because a
-# commit message could carry a workflow command. Bots cannot certify the DCO. main and
-# integration are skipped as heads because their commits already landed and cannot be
-# rewritten, so one old commit would block the sync and promotion pull requests for good.
+# commit message could carry a workflow command. Bots cannot certify the DCO. main,
+# integration and promote/* are skipped as heads because their commits already landed and
+# cannot be rewritten, so one old commit would block the sync and promotion pull requests
+# for good. Since PR #464, promotions come from promote/* branches, and base-branch-guard
+# holds those to integration's content, so promote/* is skipped only into main. A
+# promote/* branch opened into integration is checked like any other. This is the only
+# job that reports the dco check.
 name: DCO
 
 on:
@@ -17,7 +21,8 @@ jobs:
     if: >-
       github.event.pull_request.user.type != 'Bot' &&
       !(github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.pull_request.head.ref == 'main' || github.event.pull_request.head.ref == 'integration'))
+      (github.event.pull_request.head.ref == 'main' || github.event.pull_request.head.ref == 'integration' ||
+      (startsWith(github.event.pull_request.head.ref, 'promote/') && github.event.pull_request.base.ref == 'main')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

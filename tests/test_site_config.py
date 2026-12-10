@@ -44,6 +44,15 @@ def test_mkdocs_config_disables_theme_fonts():
     assert re.search(r"^\s*font:\s*false\s*$", (REPO / "mkdocs.yml").read_text(encoding="utf-8"), re.M)
 
 
+def read_checksums(path):
+    checksums = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            digest, filename = line.split()
+            checksums[filename.lstrip("*")] = digest
+    return checksums
+
+
 def test_agbom_viewer_source_matches_public_package():
     """Keep local inventories and other extra files out of the published viewer."""
     viewer_path = Path("docs/spec/inspect/agbom-viewer")
@@ -51,7 +60,7 @@ def test_agbom_viewer_source_matches_public_package():
     assert viewer.is_dir() and not viewer.is_symlink(), f"Expected a directory at {viewer_path.as_posix()}"
     index_path = "examples/index.json"
     allowed = {
-        "index.html", "viewer.css", "viewer.js", "use-cases.js", "viewer-data.js",
+        "index.html", "viewer.css", "viewer.js", "use-cases.js", "viewer-data.js", "model-evidence.js",
         "assets/InterVariable.woff2", "assets/OFL.txt", "assets/CHECKSUMS.txt", index_path,
     }
     files = set()
@@ -85,9 +94,13 @@ def test_agbom_viewer_source_matches_public_package():
         [f"Unexpected viewer path: {(viewer_path / name).as_posix()}" for name in sorted(unexpected)]
         + [f"Missing viewer file: {(viewer_path / name).as_posix()}" for name in sorted(missing)]
     )
-    digest, filename = (viewer / "assets/CHECKSUMS.txt").read_text(encoding="utf-8").split()
-    assert filename == "InterVariable.woff2"
-    assert hashlib.sha256((viewer / "assets" / filename).read_bytes()).hexdigest() == digest
+    assets = viewer / "assets"
+    checksums = read_checksums(assets / "CHECKSUMS.txt")
+    landing_checksums = read_checksums(REPO / "landing/assets/fonts/CHECKSUMS.txt")
+    assert checksums["InterVariable.woff2"] == landing_checksums["InterVariable.woff2"]
+    for filename, digest in checksums.items():
+        assert f"assets/{filename}" in allowed
+        assert hashlib.sha256((assets / filename).read_bytes()).hexdigest() == digest
 
 
 def test_built_site_loads_nothing_from_google(built_site):
@@ -208,8 +221,8 @@ REVIEWED_SCRIPT_HOSTS = {
     # Schema links open on demand. Reserved example hosts appear as values in the bundled BOMs.
     "spec/inspect/agbom-viewer/viewer.js": {"github.com"},
     "spec/inspect/agbom-viewer/viewer-data.js": {
-        "example.org", "kb.example.com", "ledger.example.com", "models.example.com",
-        "peer.example.com", "skills.example.com",
+        "cyclonedx.org", "example.org", "huggingface.co", "kb.example.com", "ledger.example.com",
+        "models.example.com", "peer.example.com", "skills.example.com",
     },
 }
 # A URL built at runtime, such as `https://${e}`, names no host this scan can read. The
