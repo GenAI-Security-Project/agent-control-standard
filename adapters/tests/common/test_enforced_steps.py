@@ -114,15 +114,6 @@ class AStepErrorKeepsTheNegotiatedDeny(unittest.TestCase):
         self.assertIn(("decision_failure_fail_closed", "adapter_exception"),
                       [(a["acs_audit_event"], a.get("cause")) for a in audits])
 
-    def test_codex(self) -> None:
-        from acs.integrations.codex import adapter
-        with mock.patch.object(adapter, "build_request", self._raises):
-            out, audits = run_in_process(adapter, ["acs-codex-hook"], _codex_tool_call(),
-                                         server_hello=self.HELLO)
-        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
-        self.assertIn(("decision_failure_fail_closed", "adapter_exception"),
-                      [(a["acs_audit_event"], a.get("cause")) for a in audits])
-
     def test_cursor(self) -> None:
         from acs.integrations.cursor import adapter
         event = {"conversation_id": str(uuid.uuid4()), "workspace_roots": ["/tmp"],
@@ -130,6 +121,20 @@ class AStepErrorKeepsTheNegotiatedDeny(unittest.TestCase):
         with mock.patch.object(adapter, "build_request", self._raises):
             out, audits = run_in_process(adapter, ["acs-cursor-hook", "preToolUse"], event, server_hello=self.HELLO)
         self.assertEqual(out["permission"], "deny")
+        self.assertIn(("decision_failure_fail_closed", "adapter_exception"),
+                      [(a["acs_audit_event"], a.get("cause")) for a in audits])
+
+
+class ACodexStepErrorAlwaysDenies(unittest.TestCase):
+    """Codex treats exit 1 as fail-open, so its adapter denies an adapter exception even under proceed."""
+
+    def test_codex_denies_even_when_local_and_negotiated_posture_are_proceed(self) -> None:
+        from acs.integrations.codex import adapter
+        proceed_hello = {**NEGOTIATED_HELLO, "on_decision_failure": "proceed"}
+        with mock.patch.object(adapter, "build_request", side_effect=RuntimeError("boom")):
+            out, audits = run_in_process(adapter, ["acs-codex-hook"], _codex_tool_call(),
+                                         server_hello=proceed_hello)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertIn(("decision_failure_fail_closed", "adapter_exception"),
                       [(a["acs_audit_event"], a.get("cause")) for a in audits])
 

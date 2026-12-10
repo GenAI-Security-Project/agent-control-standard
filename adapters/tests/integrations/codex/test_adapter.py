@@ -63,6 +63,41 @@ class HookUnitTests(unittest.TestCase):
         self.assertEqual((audit["acs_audit_event"], audit["hook"], audit["posture"]),
                          ("adapter_crashed", "PreToolUse", "deny"))
 
+    def test_bootstrap_denies_when_hook_event_name_is_duplicated(self) -> None:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        raw = io.StringIO('{"hook_event_name":"PreToolUse","hook_event_name":"Stop"}')
+        with mock.patch.dict(os.environ, {"ACS_DEFAULT_DENY": "1"}, clear=True), \
+                mock.patch.object(sys, "stdin", raw), mock.patch.object(sys, "argv", ["acs-codex-hook"]), \
+                mock.patch.object(adapter, "main", side_effect=RuntimeError("fixture adapter error")), \
+                redirect_stdout(stdout), redirect_stderr(stderr):
+            self.assertEqual(hook.main(), 0)
+        self.assertEqual(json.loads(stdout.getvalue())["hookSpecificOutput"]["permissionDecision"], "deny")
+        audit = json.loads(stderr.getvalue().removeprefix("ACS_AUDIT "))
+        self.assertEqual((audit["acs_audit_event"], audit["hook"], audit["posture"]),
+                         ("adapter_crashed", "PreToolUse", "deny"))
+
+    def test_handshake_timeout_is_capped_inside_hook_budget(self) -> None:
+        for raw_value, expected in (("", adapter.MAX_HANDSHAKE_S), ("0.25", 0.25),
+                                    ("60", adapter.MAX_HANDSHAKE_S), ("not-a-number", adapter.MAX_HANDSHAKE_S)):
+            with self.subTest(raw_value=raw_value), \
+                    mock.patch.dict(os.environ, {"ACS_HANDSHAKE_TIMEOUT_SECONDS": raw_value}, clear=True), \
+                    redirect_stderr(io.StringIO()):
+                self.assertEqual(adapter._handshake_timeout_s(), expected)
+        captured: dict[str, object] = {}
+
+        def fake_open_session(**kwargs):
+            captured.update(kwargs)
+            return client.SessionRefused("fixture_stop")
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"ACS_HANDSHAKE_TIMEOUT_SECONDS": "60"}, clear=True), \
+                mock.patch.object(sys, "stdin", io.StringIO(json.dumps(event()))), \
+                mock.patch.object(sys, "argv", ["acs-codex-hook"]), \
+                mock.patch.object(adapter, "open_session", side_effect=fake_open_session), \
+                redirect_stdout(stdout), redirect_stderr(stderr):
+            self.assertEqual(adapter.main(), 0)
+        self.assertEqual(captured["timeout"], adapter.MAX_HANDSHAKE_S)
+
     def test_adapter_error_denies_under_proceed_posture(self) -> None:
         stdout, stderr = io.StringIO(), io.StringIO()
         raw = io.StringIO(json.dumps(event()))
@@ -266,11 +301,17 @@ class AdapterTests(unittest.TestCase):
     def test_malformed_input_denies_and_sends_nothing(self) -> None:
         for raw in ("", "[]", "null", "{", '{"tool_name":"Bash"}',
                     '{"hook_event_name":"PreToolUse","tool_input":NaN}',
+                    '{"hook_event_name":"PreToolUse","session_id":"s","turn_id":"t","tool_use_id":"u",'
+                    '"tool_name":"Bash","tool_input":{"command":"ls","timeout_ms":1e400}}',
+                    '{"hook_event_name":"PreToolUse","session_id":"s","turn_id":"t","tool_use_id":"u",'
+                    '"tool_name":"Bash","tool_input":{"command":"ls","timeout_ms":-1e400}}',
                     '{"hook_event_name":"PreToolUse","hook_event_name":"Stop"}'):
             with self.subTest(raw=raw):
                 out, audit = self.invoke(raw=raw)
                 self.assertEqual(out["permissionDecision"], "deny")
                 self.assertIn("codex_call_refused", audit)
+                if "1e400" in raw:
+                    self.assertIn("nonfinite_json", audit)
         self.assertEqual(self.guardian.methods(), [])
 
     def test_missing_identity_or_unusable_input_denies_and_sends_nothing(self) -> None:

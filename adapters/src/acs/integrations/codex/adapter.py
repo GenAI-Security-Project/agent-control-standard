@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import sys
 import uuid
@@ -34,6 +35,7 @@ ADAPTER_VERSION = __version__
 METHOD = "steps/toolCallRequest"
 MAX_EVENT_BYTES = 1_000_000
 # hooks.json.example gives the hook 30 s, which has to cover the handshake and the decision.
+MAX_HANDSHAKE_S = 5.0
 MAX_DECISION_S = 10.0
 # Codex's shell and patch tools take their input as one command string, and updatedInput can rewrite only that.
 COMMAND_TOOLS = frozenset({"Bash", "apply_patch"})
@@ -50,6 +52,12 @@ def _strict_json(raw: str) -> Any:
     def constant(value: str) -> Any:
         raise InvalidEvent("nonfinite_json")
 
+    def finite_float(value: str) -> float:
+        number = float(value)
+        if not math.isfinite(number):
+            raise InvalidEvent("nonfinite_json")
+        return number
+
     def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         result: dict[str, Any] = {}
         for key, value in pairs:
@@ -59,7 +67,7 @@ def _strict_json(raw: str) -> Any:
         return result
 
     try:
-        return json.loads(raw, parse_constant=constant, object_pairs_hook=unique)
+        return json.loads(raw, parse_constant=constant, parse_float=finite_float, object_pairs_hook=unique)
     except InvalidEvent:
         raise
     except (ValueError, RecursionError) as e:
@@ -238,10 +246,26 @@ def main() -> int:
                        session_id)
 
 
+def _handshake_timeout_s() -> float:
+    raw = os.environ.get("ACS_HANDSHAKE_TIMEOUT_SECONDS", "").strip()
+    if not raw:
+        return MAX_HANDSHAKE_S
+    try:
+        value = float(raw)
+    except ValueError:
+        value = math.nan
+    if math.isfinite(value) and value > 0:
+        return min(value, MAX_HANDSHAKE_S)
+    audit_event("invalid_setting", setting="ACS_HANDSHAKE_TIMEOUT_SECONDS", value=raw,
+                used=MAX_HANDSHAKE_S)
+    return MAX_HANDSHAKE_S
+
+
 def _govern(event: dict[str, Any], session_id: str, config: Config) -> int:
     # §4.1: a refused or unanswered session sends the Guardian nothing; the step is settled here.
     session = open_session(config=config, session_id=session_id, agent_id=_agent_id(event), platform="codex",
-                           methods_implemented=[METHOD], profiles_supported=[])
+                           methods_implemented=[METHOD], profiles_supported=[],
+                           timeout=_handshake_timeout_s())
     gated = config.gate(session, METHOD)
     if gated is not None:
         return _settle(gated, session_id)
