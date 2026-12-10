@@ -137,7 +137,29 @@ const (
 	ResolveAdditionalContext ResolutionMethod = "additional_context"
 	ResolveHumanApproval     ResolutionMethod = "human_approval"
 	ResolveTimeout           ResolutionMethod = "timeout"
+	ResolveSessionEnd        ResolutionMethod = "session_end"
 )
+
+// DeferResolution says how and when a deferral resolved (defer-resolution.json,
+// §6.6).
+type DeferResolution struct {
+	DeferredRequestID string           `json:"deferred_request_id"`
+	StepID            string           `json:"step_id"`
+	ResolutionMethod  ResolutionMethod `json:"resolution_method"`
+	ResolvedAt        string           `json:"resolved_at"`
+	// DeferredMetadata is a copy of the deferred step's request metadata.
+	DeferredMetadata Metadata `json:"deferred_metadata"`
+	// Approval is present exactly when ResolutionMethod is human_approval.
+	Approval *DeferApproval `json:"approval,omitzero"`
+}
+
+// DeferApproval is the approver's answer to a deferral, not the final
+// decision.
+type DeferApproval struct {
+	Approver  Approver    `json:"approver"`
+	Decision  Disposition `json:"decision"`
+	DecidedAt string      `json:"decided_at"`
+}
 
 // DeferDetails is the payload of a Defer decision (defer-details.json).
 type DeferDetails struct {

@@ -98,6 +98,8 @@ type Result struct {
 	Decision
 	// Payload is method-specific response data, used by system/ping.
 	Payload json.RawMessage `json:"payload,omitzero"`
+	// DeferResolution is present in the response to defer/subscribe (§6.6).
+	DeferResolution *DeferResolution `json:"defer_resolution,omitzero"`
 	// ChainHash is the SessionContext head after this step's ContextEntry
 	// was appended (§8.6).
 	ChainHash string     `json:"chain_hash,omitzero"`
