@@ -236,6 +236,8 @@ class SessionGateThroughHooks(unittest.TestCase):
         p, _, _ = self._cursor(url, session, "beforeSubmitPrompt", ACS_STARTUP_POSTURE="proceed")
         self.assertEqual((p.returncode, json.loads(p.stdout)), (0, {"continue": True}))
         for event_name, allow in (("preToolUse", {}), ("beforeShellExecution", {}), ("beforeMCPExecution", {}),
+                                  ("beforeReadFile", {"permission": "allow"}),
+                                  ("beforeTabFileRead", {"permission": "allow"}),
                                   ("subagentStart", {"permission": "allow"})):
             with self.subTest(event_name):
                 p, _, audits = self._cursor(url, session, event_name, ACS_STARTUP_POSTURE="proceed")
