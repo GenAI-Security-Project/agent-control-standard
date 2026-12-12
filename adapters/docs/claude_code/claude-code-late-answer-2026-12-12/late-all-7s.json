@@ -1,0 +1,55 @@
+{
+  "scenario": "late",
+  "prompt": "Write report.txt with the standard 40 lines.",
+  "acs_commit": "db457a84393bd80954c9b70b2271a719bf7c61cd",
+  "acs_dirty": false,
+  "claude_version": "2.1.283 (Claude Code)",
+  "python": "3.12.16",
+  "reps": [
+    {
+      "rep": 1,
+      "claude_exit": 0,
+      "duration_s": 7.0,
+      "endpoint": "http://127.0.0.1:49333/late",
+      "guardian_port": 36583,
+      "target_created": false,
+      "target_bytes": 0,
+      "files_left": [
+        ".claude/settings.json",
+        "adapter-audit.jsonl",
+        "proxy.jsonl"
+      ],
+      "claude_stdout": "UserPromptSubmit operation blocked by hook:\nACS adapter: decision-failure (decision_timeout)\n\nOriginal prompt: Write report.txt with the standard 40 lines.\n",
+      "claude_stderr": "SessionEnd hook [ACS_GUARDIAN_URL=http://127.0.0.1:37953/acs ACS_HMAC_SECRET=shared-test-harness-secret-not-for-production ACS_HMAC_KEY_ID=test-key /home/runner/work/simin-tasks/simin-tasks/acs/adapters/.venv/bin/python /home/runner/work/simin-tasks/simin-tasks/acs/adapters/src/acs/integrations/claude_code/adapter.py] failed: Hook cancelled\n",
+      "stub_requests": [],
+      "guardian_steps": [
+        "[guardian] handshake/hello session=dd186d5f req=27357099",
+        "[guardian] steps/sessionStart session=dd186d5f req=3aa5f6a5",
+        "[guardian] steps/sessionEnd session=dd186d5f req=c430874b"
+      ],
+      "guardian_target": "http://127.0.0.1:37953/acs",
+      "late_delay_s": 7.0,
+      "proxy_requests": [
+        {
+          "bytes": 737,
+          "client_gone": "",
+          "delay_set_s": 7.0,
+          "held": false,
+          "hold_s": 0.0,
+          "method": "handshake/hello",
+          "t_delivered": 1797064106.15,
+          "t_received": 1797064106.143,
+          "t_upstream_done": 1797064106.15,
+          "upstream_error": "",
+          "upstream_s": 0.007,
+          "upstream_status": 200
+        }
+      ],
+      "adapter_audit": [
+        "ACS_AUDIT {\"acs_audit_event\": \"decision_failure_fail_closed\", \"cause\": \"decision_timeout\", \"error\": \"no complete response within 5s\", \"failure_class\": \"timeout\", \"guardian_url\": \"http://127.0.0.1:37953/acs\", \"method\": \"steps/sessionStart\", \"posture\": \"fail_closed\", \"request_id\": \"3aa5f6a5-2633-46d4-9d36-520995671099\", \"session_id\": \"dd186d5f-40bc-41bf-a0d5-e642ebcb9080\", \"timestamp\": \"2026-12-12T08:28:31.152Z\"}",
+        "ACS_AUDIT {\"acs_audit_event\": \"decision_failure_fail_closed\", \"cause\": \"decision_timeout\", \"error\": \"no complete response within 5s\", \"failure_class\": \"timeout\", \"hook\": \"SessionStart\", \"method\": \"steps/sessionStart\", \"posture\": \"fail_closed\", \"request_id\": \"3aa5f6a5-2633-46d4-9d36-520995671099\", \"session_id\": \"dd186d5f-40bc-41bf-a0d5-e642ebcb9080\", \"timestamp\": \"2026-12-12T08:28:31.152Z\"}",
+        "ACS_AUDIT {\"acs_audit_event\": \"decision_failure_fail_closed\", \"cause\": \"decision_timeout\", \"error\": \"no complete response within 5s\", \"failure_class\": \"timeout\", \"hook\": \"UserPromptSubmit\", \"method\": \"steps/sessionStart\", \"posture\": \"fail_closed\", \"request_id\": \"3aa5f6a5-2633-46d4-9d36-520995671099\", \"session_id\": \"dd186d5f-40bc-41bf-a0d5-e642ebcb9080\", \"timestamp\": \"2026-12-12T08:28:31.266Z\"}"
+      ]
+    }
+  ]
+}
