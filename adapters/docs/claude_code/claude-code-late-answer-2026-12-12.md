@@ -49,7 +49,8 @@ the only way to ask whether a late answer can still be matched to something late
 
 ## Evidence
 
-Four runs, one repetition each, artifact per job.
+Six runs, one repetition each, artifact per job: A–D at `db457a8`, and E–F repeating C and D at
+`367fc14`.
 
 | run | held | delay | session | target file | audit events |
 |---|---|---|---|---|---|
