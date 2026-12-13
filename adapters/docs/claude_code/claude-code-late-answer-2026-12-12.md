@@ -10,14 +10,14 @@ and what does the timed-out call leave behind?
 
 ## Short answer
 
-Dropped, and both ends of it are on the record. The client writes one fail-closed timeout
-(`decision_timeout`) when the deadline fires, carrying the step's `request_id`; the Guardian's log
-carries the same `request_id` for the decision it computed, so the two records join. What neither
-records is when the answer was delivered: here the Guardian decided in 3 ms and the proxy then held
-the answer for 7 s, so from the Guardian's side the decision was on time and only its delivery was
-late. When the answer lands it is written to a socket that has already closed — no queue holds it
-and no later step matches it. The step it belonged to was settled the other way before it arrived:
-the tool was blocked, or the session never started.
+Dropped, and both ends of it are on the record. The client writes one fail-closed audit event
+(`decision_failure_fail_closed`) when the deadline fires, carrying the step's `request_id`; the
+Guardian's log carries the same `request_id` for the decision it computed, so the two records join.
+What neither records is when the answer was delivered: here the Guardian decided in 3 ms and the
+proxy then held the answer for 7 s, so from the Guardian's side the decision was on time and only
+its delivery was late. When the answer lands it is written to a socket that has already closed — no
+queue holds it and no later step matches it. The step it belonged to was settled the other way
+before it arrived: the tool was blocked, or the session never started.
 
 ## What ran
 
@@ -58,13 +58,13 @@ Eight runs, one repetition each, artifact per job: A–D at `db457a8`, and E–H
 | run | held | delay | session | target file | audit events |
 |---|---|---|---|---|---|
 | A | every step | 3 s | completed, 8 steps | written, 2120 B | 0 |
-| B | every step | 7 s | never started, 2 steps | — | 3 × `decision_timeout`, fail closed |
+| B | every step | 7 s | never started, 2 steps | — | 3 × `decision_failure_fail_closed` |
 | C | `toolCallRequest` | 3 s | completed, 8 steps | written, 2120 B | 0 |
-| D | `toolCallRequest` | 7 s | completed, 7 steps | — | 1 × `decision_timeout`, fail closed |
+| D | `toolCallRequest` | 7 s | completed, 7 steps | — | 1 × `decision_failure_fail_closed` |
 | E | every step | 3 s, at `367fc14` | completed, 8 steps | written, 2120 B | 0 |
-| F | every step | 7 s, at `367fc14` | never started, 2 steps | — | 3 × `decision_timeout`, fail closed |
+| F | every step | 7 s, at `367fc14` | never started, 2 steps | — | 3 × `decision_failure_fail_closed` |
 | G | `toolCallRequest` | 3 s, at `367fc14` | completed, 8 steps | written, 2120 B | 0 |
-| H | `toolCallRequest` | 7 s, at `367fc14` | completed, 7 steps | — | 1 × `decision_timeout`, fail closed |
+| H | `toolCallRequest` | 7 s, at `367fc14` | completed, 7 steps | — | 1 × `decision_failure_fail_closed` |
 
 E–H repeat A–D on the head of `integration` rather than the pinned commit, because 280 commits
 landed in between: signing, decision keys, a body-read deadline, an OPA backend and a Codex adapter.
