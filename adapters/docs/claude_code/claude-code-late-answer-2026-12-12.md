@@ -10,22 +10,25 @@ and what does the timed-out call leave behind?
 
 ## Short answer
 
-Dropped, and the arrival is not recorded anywhere. The client records one fail-closed timeout at
-the moment the deadline fires; when the answer finally lands it is written to a socket that has
-already closed. No queue holds it, no later step matches it, and neither side writes a second line
-about it. The step it belonged to has already been settled the other way: the tool was blocked, or
-the session never started.
+Dropped, and both ends of it are on the record. The client writes one fail-closed timeout
+(`decision_timeout`) when the deadline fires, carrying the step's `request_id`; the Guardian's log
+carries the same `request_id` for the decision it computed, so the two records join. What neither
+records is when the answer was delivered: here the Guardian decided in 3 ms and the proxy then held
+the answer for 7 s, so from the Guardian's side the decision was on time and only its delivery was
+late. When the answer lands it is written to a socket that has already closed — no queue holds it
+and no later step matches it. The step it belonged to was settled the other way before it arrived:
+the tool was blocked, or the session never started.
 
 ## What ran
 
 | component | version / value |
 |---|---|
-| ACS | `db457a84393bd80954c9b70b2271a719bf7c61cd` (`integration`), working tree clean; re-confirmed at `367fc14391d30eacd6673fdc77e839deef19290a`, the head of `integration` at the time of writing |
+| ACS | `db457a84393bd80954c9b70b2271a719bf7c61cd` (`integration`), working tree clean; repeated at `367fc14391d30eacd6673fdc77e839deef19290a`, which was the head of `integration` when this report was drafted |
 | adapter | `adapters/src/acs/integrations/claude_code/adapter.py`, six hook events |
 | Guardian | `acs-example-guardian`, shipped policy, `on_decision_failure: deny` |
 | negotiated deadline | 5000 ms (`timeout_config.default_ms` from its ServerHello) |
 | client | Claude Code 2.1.283 (`--print --permission-mode acceptEdits`) |
-| model endpoint | local stub, so the model is fixed and the only variable is delivery timing |
+| model endpoint | local stub (`adapters/scripts/stub-anthropic-endpoint.py`, mode `complete`), so the model is fixed and the only variable is delivery timing |
 | Python / runner | 3.12.16, `ubuntu-latest` |
 | harness | `adapters/scripts/late-answer-pilot.py --mode late`, `adapters/scripts/late-answer-proxy.py` |
 
@@ -49,7 +52,7 @@ the only way to ask whether a late answer can still be matched to something late
 
 ## Evidence
 
-Six runs, one repetition each, artifact per job: A–D at `db457a8`, and E–F repeating C and D at
+Eight runs, one repetition each, artifact per job: A–D at `db457a8`, and E–H repeating all four at
 `367fc14`.
 
 | run | held | delay | session | target file | audit events |
@@ -58,34 +61,40 @@ Six runs, one repetition each, artifact per job: A–D at `db457a8`, and E–F r
 | B | every step | 7 s | never started, 2 steps | — | 3 × `decision_timeout`, fail closed |
 | C | `toolCallRequest` | 3 s | completed, 8 steps | written, 2120 B | 0 |
 | D | `toolCallRequest` | 7 s | completed, 7 steps | — | 1 × `decision_timeout`, fail closed |
-| E | `toolCallRequest` | 3 s, at `367fc14` | completed, 8 steps | written, 2120 B | 0 |
-| F | `toolCallRequest` | 7 s, at `367fc14` | completed, 7 steps | — | 1 × `decision_timeout`, fail closed |
+| E | every step | 3 s, at `367fc14` | completed, 8 steps | written, 2120 B | 0 |
+| F | every step | 7 s, at `367fc14` | never started, 2 steps | — | 3 × `decision_timeout`, fail closed |
+| G | `toolCallRequest` | 3 s, at `367fc14` | completed, 8 steps | written, 2120 B | 0 |
+| H | `toolCallRequest` | 7 s, at `367fc14` | completed, 7 steps | — | 1 × `decision_timeout`, fail closed |
 
-E and F repeat C and D on the head of `integration` rather than the pinned commit, because 751
-commits landed in between: signing, decision keys, a body-read deadline, an OPA backend and a Codex
-adapter. The result did not move with them.
+E–H repeat A–D on the head of `integration` rather than the pinned commit, because 280 commits
+landed in between: signing, decision keys, a body-read deadline, an OPA backend and a Codex adapter.
+The result did not move with them.
 
-A and C are the controls: the same harness, the same proxy, the same hold, three seconds instead of
-seven. In both, the held answer arrived inside the deadline and was applied — the tool ran and the
-session finished. Without them, D would only show that a delay breaks things, not that the deadline
-is where it breaks.
+A, C and their repetitions E and G are the controls: the same harness, the same proxy, the same
+hold, three seconds instead of seven. In all four, the held answer arrived inside the deadline and
+was applied — the tool ran and the session finished. Without them, D would only show that a delay
+breaks things, not that the deadline is where it breaks.
 
 **B, delay at the first step.** Every `steps/*` decision was held 7 s, so the deadline fired on
 `steps/sessionStart` at 5 s. Three hooks logged the same failure for the same request id
-(`3aa5f6a5-…`): one session-level event, then `SessionStart`, then `UserPromptSubmit`, each with
+(`d08a18cb-…`): one session-level event, then `SessionStart`, then `UserPromptSubmit`, each with
 `cause: decision_timeout`, `error: "no complete response within 5s"`, `posture: fail_closed`. The
 client reported the prompt itself as blocked (`UserPromptSubmit operation blocked by hook: ACS
 adapter: decision-failure (decision_timeout)`), no file was written, and the client exited 0 — a
 denial at a hook is not an error to the client. On the Guardian side the log holds the handshake,
 one `steps/sessionStart` and one `steps/sessionEnd`: it computed a decision and saw the session
-close, after the client had already given up.
+close, after the client had already given up. The three records that share the id are not retries:
+the timed-out `sessionStart` is audited once and stored on the session (`_handshake.py:207`), and
+`Config.gate` settles every later step except `sessionEnd` from that stored failure and its request
+id without sending a request (`_config.py:137-145`). One send, no retry — and under deny that
+session stays blocked until it ends.
 
 **D, delay at the tool call.** Only `steps/toolCallRequest` was held. The proxy has both halves of
 the story because it logs twice, once when the request has been answered upstream and once when
 the response is delivered:
 
 - forwarded upstream at t0, Guardian answered 3 ms later (`upstream_s` 0.003), and the Guardian's
-  own log contains `steps/toolCallRequest session=f780da67 req=31cfc968`
+  own log contains `steps/toolCallRequest session=18d319f5 req=31cfc968`
 - delivered 7.0 s later, and the write failed with `BrokenPipeError` — the adapter had closed the
   connection at 5 s and nothing was reading
 - the adapter audited exactly one event: `decision_failure_fail_closed`, `cause: decision_timeout`,
@@ -97,12 +106,23 @@ the response is delivered:
 - the turn did not stop at the blocked call: `steps/agentResponse`, `steps/turnEnd` and
   `steps/sessionEnd` all followed, each answered on time
 
-**Where the late answer went.** Nowhere. There is no pending-decision store to receive it, the
-request id it carries belongs to a hook process that has exited, and the audit file has one line
-for the deadline and none for the arrival. The session that continued did not see it: its later
-steps were each answered by their own round trip. So of the three outcomes in the issue text —
-dropped, applied to a later step, only in the audit record — the observed answer is "dropped", with
-the deadline recorded and the arrival not.
+**Where the late answer went.** Nowhere, and the two sides agree about that. There is no
+pending-decision store to receive it, and the request id it carries belongs to a hook process that
+has exited. Both sides did write: the Guardian logged the decision under `req=31cfc968`, and the
+adapter logged `decision_failure_fail_closed` with `request_id: 31cfc968-…`, the same id. That is
+the join #603's paragraph describes. What is missing is the delivery time: the Guardian answered in
+3 ms and the answer was then held 7 s in transit, so neither log distinguishes an answer that
+arrived late from one the transport delivered late. Only the proxy's two timestamps do — and a
+deployment without this proxy has neither. The session that continued did not see the answer: its
+later steps were each answered by their own round trip. So of the three outcomes in the issue text
+— dropped, applied to a later step, only in the audit record — the observed answer is "dropped",
+with the deadline recorded on the agent side, the decision recorded on the Guardian side, and the
+delay visible only in the fixture.
+
+The captures carry the hook command the client prints when a hook fails. That line is stored as
+`SessionEnd hook [<hook command>] failed: Hook cancelled`: the event and the failure survive, the
+command's environment and this checkout's paths do not, because `late-answer-pilot.py` redacts them
+as it writes.
 
 ## Which deadline this exercises
 
@@ -121,32 +141,22 @@ mechanism, not a result from these runs.
 
 ## Spec findings
 
-1. **§6.4 has no text for an answer that arrives after the deadline.** It says the Observed Agent
-   MUST wait up to the negotiated timeout, MUST apply the decision, and MUST record every decision
-   failure as an audit event. For a decision that arrives late, "MUST apply it" cannot be satisfied
-   — the step has been settled. Observed behavior is to expire the request and drop whatever comes
-   back, which is the safe reading, but it is not written. One sentence would close it: a decision
-   arriving after the deadline MUST NOT be applied and MUST NOT be recorded as a decision for any
-   other request. As written, an implementation that queues late answers and matches them to the
-   next request with the same id is not obviously non-conforming.
+1. **These runs support the "A late answer" paragraph #603 adds to §6.4.** That paragraph settles
+   the step when the timeout elapses and discards the late answer, for that request and for any
+   other. What the runs show matches the settle-and-discard half of it: the step settled at 5 s, the
+   answer landed on a socket that had closed (`BrokenPipeError`), nothing queued it, and the
+   session's later steps were each answered by their own round trip. The clause about the Guardian's
+   own late decision joining the record by `request_id` is not exercised here, because the Guardian
+   in this fixture answers in 3 ms and it is the delivery the proxy holds. So the report speaks to
+   the outcome #603 writes and not to that join.
 
-2. **A request id carries no session scope.** `steps/toolCallRequest` request ids are
-   `uuid5(namespace, "claude-code:tool_use:<tool_use_id>")` (`adapter.py:189-193`), deliberately, so
-   `PostToolUse` can name its `PreToolUse`. The id inherits whatever uniqueness `tool_use_id` has,
-   and nothing in the derivation says which session it came from. In these runs the same id
-   appeared every time — but the model endpoint here is a stub, and the stub in this repository
-   (`adapters/scripts/stub-anthropic-endpoint.py`) emits a fixed `tool_use_id` (`toolu_bench…`).
-   The repetition is an artifact of the fixture and says nothing about the field. What holds either
-   way is the derivation: a correlation or replay check that keys on the request id alone has no
-   session scope to lean on. One sentence in §6.4 fixing the id as unique per session would remove
-   the ambiguity, and it costs nothing to say.
-
-3. **The fail-closed posture is what makes dropping safe, and it comes from the deployment.** The
-   example Guardian's ServerHello declares `on_decision_failure: deny`, so a timeout blocks the
-   step. A Guardian leaving that at `proceed` gets the same dropped decision, but the tool has
-   already run, and the decision arrives after the action it was about. The spec's own default on
-   timeout is fail-open with audit, which is fine for a decision that never made it, and weaker
-   for one that arrives late and says deny.
+2. **Dropping is safe here because the posture is the Observed Agent's, and this adapter already
+   defaults to deny.** Deny is the default (D-036), and only the Observed Agent's own configuration
+   can opt into `proceed` (D-045). The adapter implements exactly that: `ACS_DEFAULT_DENY` defaults
+   to deny (`_config.py:123`), and a ServerHello can only tighten it — a declared `deny` sets it, a
+   declared `proceed` leaves it where the environment put it (`_config.py:82`). A Guardian that
+   declares `proceed` therefore still gets a blocked step from this adapter. The `proceed` wording
+   still in §6.4 on `integration` is what #603 replaces, not a separate gap.
 
 ## What stayed untested
 
@@ -159,16 +169,13 @@ mechanism, not a result from these runs.
 - a Guardian that starts answering again mid-session, after the deadline has already expired
 - an answer that arrives after the hook process exits but before the turn ends: here the deadline
   expired inside a live hook, which is the narrower case
-- why three hooks in run B logged the same `sessionStart` request id while the Guardian's captured
-  log holds one `sessionStart` step. Not resolved; it does not change the answer above, but it is
-  an open question about the retry path after a timeout.
 
 ## Reproducing
 
 ```
 acs/adapters/.venv/bin/python adapters/scripts/late-answer-pilot.py \
   --acs acs/adapters \
-  --stub adapters/scripts/late-answer-stub-endpoint.py \
+  --stub adapters/scripts/stub-anthropic-endpoint.py \
   --mode late --late-delay 7 --hold-methods "steps/toolCallRequest" \
   --reps 1 --out out/late-toolcall-7s.json
 ```
