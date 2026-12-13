@@ -37,6 +37,6 @@ describe("demo/openclaw.json", () => {
   it("holds a plugin config the plugin accepts, enabled by name with conversation access", () => {
     const entry = demo.plugins.entries["acs-guardian-client"];
     expect(entry).toMatchObject({ enabled: true, hooks: { allowConversationAccess: true } });
-    expect(parseConfig(entry.config, ENV)).toMatchObject({ failurePosture: "negotiated" });
+    expect(parseConfig(entry.config, ENV)).toMatchObject({ failurePosture: "closed", startupPosture: "refuse" });
   });
 });

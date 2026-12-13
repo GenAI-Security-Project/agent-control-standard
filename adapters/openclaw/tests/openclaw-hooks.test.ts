@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createGuardianClient, WITHHELD_OUTPUT, type HmacKey } from "../host-adapter.ts";
 import type { AdapterAuditEvent, AdapterAuditSink } from "../audit.ts";
 import { createAcsExchange } from "../acs-exchange.ts";
-import type { FailurePosture } from "../config.ts";
+import type { FailurePosture, StartupPosture } from "../config.ts";
 import { METHODS, PING_METHOD, type AcsExchange, type FailureCountStore } from "../acs-exchange.ts";
 import type { Admission, AdmissionStore, RefusalStore, RunFactsStore } from "../hook-state.ts";
 import { createBlockingHooks, createHooks, type Hooks } from "../openclaw-hooks.ts";
@@ -82,6 +82,7 @@ function setup(
   options: {
     reply?: (step: ReceivedStep) => Reply | Promise<Reply>;
     failurePosture?: FailurePosture;
+    startupPosture?: StartupPosture;
     onDecisionFailure?: "proceed" | "deny";
     deadlineMs?: number;
     clientKey?: HmacKey;
@@ -118,6 +119,7 @@ function setup(
     hmacKey: options.clientKey ?? KEY,
     audit,
     failurePosture: options.failurePosture ?? "closed",
+    startupPosture: options.startupPosture ?? "refuse",
     deadlineMs: options.deadlineMs ?? 2000,
     failureCounts: options.failureCounts ?? memoryFailureCounts(),
   });
@@ -505,7 +507,7 @@ describe("the session, activation and turn steps", () => {
     const { server, hooks, audit } = setup({
       methodsEvaluated: ALL_METHODS,
       deadlineMs: 1000,
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "proceed",
       reply: (step) => {
         if (step.method === "steps/sessionStart" && first) {
@@ -533,6 +535,18 @@ describe("the session, activation and turn steps", () => {
     await hooks.sessionEnd({ sessionKey: SESSION_KEY, sessionId: SESSION_ID }, { sessionId: SESSION_ID });
     held.release();
     expect(await reply).toEqual({ cancel: true });
+  });
+
+  it("records an ask on a reply whose session OpenClaw ended while the Guardian decided", async () => {
+    const held = heldAnswer({ decision: { decision: "ask", reasoning: "check", ask_details: { approver: { type: "human", id: "approver-1" }, question: "Send it?", timeout_seconds: 300 } } });
+    const { hooks, audit } = setup({ reply: (step) => (step.method === "steps/agentResponse" ? held.answer() : { decision: { decision: "allow" } }) });
+    await startRun(hooks);
+    const reply = hooks.messageSending({ to: SENDER, content: "hi" }, MESSAGE_CTX);
+    await held.reached;
+    await hooks.sessionEnd({ sessionKey: SESSION_KEY, sessionId: SESSION_ID }, { sessionId: SESSION_ID });
+    held.release();
+    expect(await reply).toEqual({ cancel: true });
+    expect(audit).toContainEqual(expect.objectContaining({ method: "steps/agentResponse", outcome: "substituted", substituted: { decision: "ask", reason_code: "ask_unsupported" } }));
   });
 
   it("asks about the session again when the Guardian could not answer it", async () => {
@@ -709,60 +723,75 @@ describe("tool decisions", () => {
   });
 });
 
-describe("ask: an OpenClaw approval of the tool's name and the Guardian's question", () => {
-  const ask = (approverId: string, question = "Send a payment of 500?") =>
+describe("unsupported tool approvals (D-043, #175)", () => {
+  const ask = (approver: Record<string, unknown>, askDetails: Record<string, unknown> = {}) =>
     toolDecision({
       decision: "ask",
       reasoning: "payment above the limit",
-      ask_details: { approver: { type: "human", id: approverId }, question, timeout_seconds: 300 },
+      ask_details: { approver, question: "Send a payment of 500?", timeout_seconds: 300, ...askDetails },
     });
-
-  it("asks OpenClaw for an approval of any human approver, and records its resolution", async () => {
-    const { hooks, audit } = setup({ reply: ask("approver-1") });
-    await startRun(hooks);
-    const result = await callTool(hooks, { amount: 500 });
-    expect(result).toEqual({
-      params: { amount: 500 },
-      requireApproval: { title: "account-lookup", description: "Send a payment of 500?", timeoutMs: 300000, allowedDecisions: ["allow-once", "deny"], onResolution: expect.any(Function) },
-    });
-
-    await result!.requireApproval!.onResolution!("allow-once");
-    await result!.requireApproval!.onResolution!("timeout");
-    const askRequestId = (audit.find((event) => event.outcome === "approval") as { rpc_id: unknown } | undefined)?.rpc_id;
-    expect(askRequestId).toMatch(/^[0-9a-f-]{36}$/);
-    expect(audit.filter((event) => event.outcome === "approval")).toEqual([
-      expect.objectContaining({ approval: { requested_approver: { type: "human", id: "approver-1" }, resolution: "allow-once", decision: "allow" } }),
-      expect.objectContaining({ approval: { requested_approver: { type: "human", id: "approver-1" }, resolution: "timeout", decision: "deny" } }),
-    ]);
-  });
 
   it.each<[string, Record<string, unknown>]>([
-    ["message", { action: "send", target: "+529980000102", message: "Hola, su llegada es a las 15:00." }],
-    ["pms__update_booking", { booking_ref: "B-1042", check_in: "2026-11-20" }],
-  ])("fills the approval of %s the same way: its name, the Guardian's question, no scope", async (toolName, params) => {
-    const { hooks } = setup({ reply: ask("+529980000101", "El asistente pide revisión.") });
-    await startRun(hooks);
-    const result = await hooks.beforeToolCall({ toolName, params }, TOOL_CTX);
-    expect(result?.requireApproval).toMatchObject({ title: toolName, description: "El asistente pide revisión." });
-    expect(result?.requireApproval).not.toHaveProperty("scope");
-    expect(result?.requireApproval).not.toHaveProperty("severity");
-    expect(result?.requireApproval).not.toHaveProperty("timeoutReason");
-    expect(result?.params).toEqual(params);
-  });
-
-  it.each(["agent", "service"])("denies an ask that names an approver of type %s, which no person here may stand in for (§9.2)", async (type) => {
-    const { hooks, audit } = setup({
-      reply: toolDecision({
-        decision: "ask",
-        reasoning: "payment above the limit",
-        ask_details: { approver: { type, id: "approver-1", endpoint: "https://approvals.example.com", auth: { method: "mtls" } }, question: "Send?", timeout_seconds: 300 },
-      }),
-    });
+    ["human", { type: "human", id: "approver-1" }],
+    ["agent", { type: "agent", id: "approver-1", endpoint: "https://approvals.example.com", auth: { method: "mtls" } }],
+    ["service", { type: "service", id: "approver-1", endpoint: "https://approvals.example.com", auth: { method: "mtls" } }],
+  ])("blocks an ask that names an approver of type %s, records ask_unsupported and asks OpenClaw for no approval", async (_type, approver) => {
+    const { hooks, audit } = setup({ reply: ask(approver) });
     await startRun(hooks);
     const result = await callTool(hooks, { amount: 500 });
+    expect(result).toEqual({ block: true, blockReason: expect.stringContaining("payment above the limit") });
+    expect(result?.blockReason).toContain("approval is unavailable");
+    expect(result).not.toHaveProperty("requireApproval");
+    expect(audit).toContainEqual(expect.objectContaining({ outcome: "substituted", substituted: { decision: "ask", reason_code: "ask_unsupported" } }));
+  });
+
+  it("records an ask that arrives after its run ended", async () => {
+    const held = heldAnswer({ decision: { decision: "ask", reasoning: "check", ask_details: { approver: { type: "human", id: "approver-1" }, question: "Proceed?", timeout_seconds: 300 } } });
+    const { hooks, audit } = setup({ reply: (step) => (step.method === "steps/toolCallRequest" ? held.answer() : { decision: { decision: "allow" } }) });
+    await startRun(hooks);
+    const pending = hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-1" }, TOOL_CTX);
+    await held.reached;
+    await hooks.agentEnd({ runId: "run-1", success: true }, AGENT_CTX);
+    held.release();
+    expect(await pending).toMatchObject({ block: true });
+    expect(audit).toContainEqual(expect.objectContaining({ outcome: "substituted", substituted: { decision: "ask", reason_code: "ask_unsupported" } }));
+  });
+
+  it("blocks an expired ask even when timeout_disposition is allow", async () => {
+    const { server, hooks, audit } = setup({ reply: ask({ type: "human", id: "approver-1" }, { timeout_seconds: 1, timeout_disposition: "allow" }), deadlineMs: 4000 });
+    await startRun(hooks);
+    server.delayMs = 1200;
+    const result = await callTool(hooks, { amount: 500 });
     expect(result).toMatchObject({ block: true });
-    expect(result?.requireApproval).toBeUndefined();
-    expect(audit).toContainEqual(expect.objectContaining({ substituted: { decision: "ask", reason_code: "approver_unavailable" } }));
+    expect(audit).toContainEqual(expect.objectContaining({ outcome: "substituted", substituted: { decision: "ask", reason_code: "ask_unsupported" } }));
+  });
+
+  it("records an expired defer as defer_unsupported, not as a plain deny", async () => {
+    const { server, hooks, audit } = setup({
+      reply: toolDecision({
+        decision: "defer",
+        reasoning: "waiting on a check",
+        defer_details: { reason: "pending_dependency", resolution_method: "timeout", resolution_timeout_ms: 1000, timeout_decision: "deny" },
+      }),
+      deadlineMs: 4000,
+    });
+    await startRun(hooks);
+    server.delayMs = 1200;
+    expect(await callTool(hooks)).toMatchObject({ block: true });
+    expect(audit).toContainEqual(expect.objectContaining({ outcome: "substituted", substituted: { decision: "defer", reason_code: "defer_unsupported" } }));
+  });
+
+  it("records an ask on a tool result that arrives after its run ended", async () => {
+    const held = heldAnswer({ decision: { decision: "ask", reasoning: "check", ask_details: { approver: { type: "human", id: "approver-1" }, question: "Show it?", timeout_seconds: 300 } } });
+    const { hooks, audit } = setup({ methodsEvaluated: ALL_METHODS, reply: (step) => (step.method === "steps/toolCallResult" ? held.answer() : { decision: { decision: "allow" } }) });
+    await startRun(hooks);
+    expect(await hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-1" }, TOOL_CTX)).toEqual({ params: {} });
+    const pending = hooks.toolResult({ toolCallId: "call-1", toolName: "account-lookup", args: {}, result: { content: [{ type: "text", text: "secret" }], details: undefined } }, { runtime: "openclaw", runId: "run-1", sessionKey: SESSION_KEY, sessionId: SESSION_ID });
+    await held.reached;
+    await hooks.agentEnd({ runId: "run-1", success: true }, AGENT_CTX);
+    held.release();
+    expect(await pending).toEqual({ result: { content: [{ type: "text", text: WITHHELD_OUTPUT }], details: undefined } });
+    expect(audit).toContainEqual(expect.objectContaining({ method: "steps/toolCallResult", outcome: "substituted", substituted: { decision: "ask", reason_code: "ask_unsupported" } }));
   });
 
   it("denies an ask that carries no ask_details", async () => {
@@ -776,7 +805,7 @@ describe("ask: an OpenClaw approval of the tool's name and the Guardian's questi
     ["a_modify_without_reasoning", { decision: "modify", modifications: { parameter_overrides: { phone: "+1555***" } } }],
     ["a_deny_without_reasoning", { decision: "deny" }],
   ])("blocks %s, which breaks the response schema, whatever the posture says", async (_name, decision) => {
-    const { hooks, audit } = setup({ reply: toolDecision(decision), failurePosture: "negotiated", onDecisionFailure: "proceed" });
+    const { hooks, audit } = setup({ reply: toolDecision(decision), failurePosture: "proceed", onDecisionFailure: "proceed" });
     await startRun(hooks);
     expect(await callTool(hooks)).toMatchObject({ block: true, blockReason: expect.stringContaining("response-envelope.json") });
     expect(audit.at(-1)).toMatchObject({ outcome: "blocked", failure: { kind: "decision_invalid" } });
@@ -793,7 +822,7 @@ describe("ask: an OpenClaw approval of the tool's name and the Guardian's questi
         step.method === "steps/toolCallRequest"
           ? { signedResult: { type: "final", acs_version: "0.1.0", ...(withRequestId ? { request_id: step.requestId } : {}), ...fields } }
           : { decision: { decision: "allow" } },
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "proceed",
     });
     await startRun(hooks);
@@ -807,34 +836,12 @@ describe("ask: an OpenClaw approval of the tool's name and the Guardian's questi
         step.method === "steps/toolCallRequest"
           ? { signedResponse: { result: { type: "final", acs_version: "0.1.0", request_id: step.requestId, decision: "allow" }, error: { code: -32020, message: "evaluation failed" } } }
           : { decision: { decision: "allow" } },
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "proceed",
     });
     await startRun(hooks);
     expect(await callTool(hooks)).toMatchObject({ block: true, blockReason: expect.stringContaining("response-envelope.json") });
     expect(audit.at(-1)).toMatchObject({ outcome: "blocked", failure: { kind: "decision_invalid" } });
-  });
-
-  it("puts the Guardian's context after its question, and freezes the parameters it saw", async () => {
-    const { hooks } = setup({
-      reply: toolDecision({
-        decision: "ask",
-        reasoning: "pick one",
-        ask_details: { approver: { type: "human", id: "approver-1" }, question: "Send it?", context: "To Maria, +529980000102.", options: ["now", "tomorrow"], timeout_seconds: 60 },
-      }),
-    });
-    await startRun(hooks);
-    const result = await callTool(hooks, { text: "x".repeat(600) });
-    expect(result?.requireApproval?.description).toBe("Send it?\nTo Maria, +529980000102.");
-    expect(result?.params).toEqual({ text: "x".repeat(600) });
-  });
-
-  it("denies an ask whose question does not fit OpenClaw's approval, never cutting it", async () => {
-    const { hooks, audit } = setup({ reply: ask("approver-1", "q".repeat(513)) });
-    await startRun(hooks);
-    const result = await callTool(hooks, { amount: 500 });
-    expect(result).toEqual({ block: true, blockReason: expect.stringContaining("512") });
-    expect(audit).toContainEqual(expect.objectContaining({ substituted: { decision: "ask", reason_code: "approval_text_too_long" } }));
   });
 });
 
@@ -861,47 +868,47 @@ describe("message_sending", () => {
   });
 
   it("keeps a session the Guardian refused at sessionStart refused for a run it cannot send", async () => {
-    const { hooks } = setup({ failurePosture: "negotiated", methodsEvaluated: ALL_METHODS, reply: (step) => (step.method === "steps/sessionStart" ? { decision: { decision: "deny", reasoning: "no session" } } : { decision: { decision: "allow" } }) });
+    const { hooks } = setup({ failurePosture: "proceed", methodsEvaluated: ALL_METHODS, reply: (step) => (step.method === "steps/sessionStart" ? { decision: { decision: "deny", reasoning: "no session" } } : { decision: { decision: "allow" } }) });
     expect(await hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX)).toMatchObject({ outcome: "block" });
     const { channel: _dropped, ...noChannel } = { ...AGENT_CTX, runId: "run-2" };
     expect(await hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, noChannel)).toMatchObject({ outcome: "block", reason: expect.stringContaining("refused this session") });
   });
 
   it("keeps a session the Guardian refused at the handshake refused for a reply it cannot send", async () => {
-    const { server, hooks } = setup({ failurePosture: "negotiated" });
+    const { server, hooks } = setup({ failurePosture: "proceed" });
     server.handshakeError = { code: -32000, message: "session refused" };
     expect(await hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX)).toMatchObject({ outcome: "block" });
     expect(await hooks.messageSending({ to: SENDER, content: "secret" }, { ...MESSAGE_CTX, runId: "run-1" })).toEqual({ cancel: true });
     expect(await hooks.replyPayloadSending({ payload: { text: "secret" }, channel: "signal", sessionKey: SESSION_KEY, runId: "run-1" }, { channelId: "signal", sessionKey: SESSION_KEY } as never)).toEqual({ cancel: true });
   });
 
-  it("blocks a message it cannot send, even under the negotiated posture proceed", async () => {
-    const { hooks, audit } = setup({ failurePosture: "negotiated", onDecisionFailure: "proceed" });
+  it("blocks a message it cannot send, even under failurePosture proceed", async () => {
+    const { hooks, audit } = setup({ failurePosture: "proceed", onDecisionFailure: "proceed" });
     await startRun(hooks);
     expect(await dispatchMessage(hooks, { content: "Look", media: [{ path: "/nonexistent.example/photo.png", contentType: "image/png" }] })).toBe("dropped");
     expect(audit.at(-1)).toMatchObject({ outcome: "blocked", posture: "deny", posture_source: "host", failure: { kind: "unsignable" } });
   });
 
   it("keeps a sessionStart refusal for a tool call OpenClaw names only by its session key", async () => {
-    const { hooks } = setup({ failurePosture: "negotiated", onDecisionFailure: "proceed", methodsEvaluated: ALL_METHODS, reply: (step) => (step.method === "steps/sessionStart" ? { decision: { decision: "deny", reasoning: "no session" } } : { decision: { decision: "allow" } }) });
+    const { hooks } = setup({ failurePosture: "proceed", onDecisionFailure: "proceed", methodsEvaluated: ALL_METHODS, reply: (step) => (step.method === "steps/sessionStart" ? { decision: { decision: "deny", reasoning: "no session" } } : { decision: { decision: "allow" } }) });
     expect(await hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX)).toMatchObject({ outcome: "block" });
     expect(await hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-1" }, { runId: "run-9", sessionKey: SESSION_KEY })).toMatchObject({ block: true, blockReason: expect.stringContaining("refused this session") });
   });
 
-  it("applies the negotiated deny to a result another registration cannot send", async () => {
+  it("blocks a result another registration cannot send", async () => {
     const runFacts = memoryRunFacts();
     const refusals = memoryRefusals();
-    const producer = setup({ runFacts, refusals, failurePosture: "negotiated", onDecisionFailure: "deny", methodsEvaluated: ALL_METHODS });
-    const consumer = setup({ runFacts, refusals, failurePosture: "negotiated", guardian: producer.server });
+    const producer = setup({ runFacts, refusals, failurePosture: "proceed", onDecisionFailure: "deny", methodsEvaluated: ALL_METHODS });
+    const consumer = setup({ runFacts, refusals, failurePosture: "proceed", guardian: producer.server });
     await startRun(producer.hooks);
     expect(await consumer.hooks.toolResult({ toolCallId: "call-unknown", toolName: "account-lookup", args: {}, result: { content: [{ type: "text", text: "secret" }], details: undefined } }, { runtime: "openclaw", runId: "run-1", sessionKey: SESSION_KEY, sessionId: SESSION_ID })).toEqual({ result: { content: [{ type: "text", text: WITHHELD_OUTPUT }], details: undefined } });
-    expect(consumer.audit.at(-1)).toMatchObject({ outcome: "blocked", posture: "deny", posture_source: "negotiated" });
+    expect(consumer.audit.at(-1)).toMatchObject({ outcome: "blocked", posture: "deny", posture_source: "host", failure: { kind: "unsignable" } });
   });
 
   it("blocks every later step of a run admitted before the Guardian denied its session's sessionStart", async () => {
     let sessionStarts = 0;
     const { hooks } = setup({
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "proceed",
       methodsEvaluated: ["steps/sessionStart"],
       reply: (step) => {
@@ -925,7 +932,7 @@ describe("message_sending", () => {
     const producer = setup({
       runFacts,
       refusals,
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "proceed",
       methodsEvaluated: ["steps/sessionStart", "steps/toolCallRequest"],
       reply: (step) => {
@@ -936,7 +943,7 @@ describe("message_sending", () => {
         return sessionStarts === 1 ? { error: { code: -32603, message: "down" } } : { decision: { decision: "deny", reasoning: "no session" } };
       },
     });
-    const consumer = setup({ runFacts, refusals, failurePosture: "negotiated", guardian: producer.server });
+    const consumer = setup({ runFacts, refusals, failurePosture: "proceed", guardian: producer.server });
     expect(await producer.hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX)).toBeUndefined();
     expect(await producer.hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-1" }, TOOL_CTX)).toEqual({ params: {} });
     expect(await producer.hooks.beforeAgentRun({ prompt: "Again", senderId: SENDER }, { ...AGENT_CTX, runId: "run-2" })).toMatchObject({ outcome: "block" });
@@ -947,29 +954,30 @@ describe("message_sending", () => {
   it("keeps the ServerHello saved with a call as the session's posture when the Guardian is gone", async () => {
     const runFacts = memoryRunFacts();
     const refusals = memoryRefusals();
-    const producer = setup({ runFacts, refusals, failurePosture: "negotiated", onDecisionFailure: "deny", methodsEvaluated: ALL_METHODS });
-    const consumer = setup({ runFacts, refusals, failurePosture: "negotiated", guardian: producer.server });
+    const producer = setup({ runFacts, refusals, failurePosture: "proceed", onDecisionFailure: "deny", methodsEvaluated: ALL_METHODS });
+    const consumer = setup({ runFacts, refusals, failurePosture: "proceed", guardian: producer.server });
     await startRun(producer.hooks);
     await producer.hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-1" }, TOOL_CTX);
-    const result = { toolCallId: "call-1", toolName: "account-lookup", args: {}, result: { content: [{ type: "text" as const, text: "ok" }], details: undefined } };
+    await producer.hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-2" }, TOOL_CTX);
+    const resultOf = (toolCallId: string) => ({ toolCallId, toolName: "account-lookup", args: {}, result: { content: [{ type: "text" as const, text: "ok" }], details: undefined } });
     const ctx = { runtime: "openclaw" as const, runId: "run-1", sessionKey: SESSION_KEY, sessionId: SESSION_ID };
-    expect(await consumer.hooks.toolResult(result, ctx)).toBeUndefined();
+    expect(await consumer.hooks.toolResult(resultOf("call-1"), ctx)).toBeUndefined();
     producer.server.stop();
-    expect(await consumer.hooks.toolResult(result, ctx)).toEqual({ result: { content: [{ type: "text", text: WITHHELD_OUTPUT }], details: undefined } });
+    expect(await consumer.hooks.toolResult(resultOf("call-2"), ctx)).toEqual({ result: { content: [{ type: "text", text: WITHHELD_OUTPUT }], details: undefined } });
     expect(consumer.audit.at(-1)).toMatchObject({ outcome: "blocked", posture: "deny", posture_source: "negotiated" });
   });
 
-  it("blocks every gate step it cannot send and lets a result follow the posture proceed, recording each", async () => {
-    const { server, hooks, audit } = setup({ failurePosture: "negotiated", onDecisionFailure: "proceed", methodsEvaluated: ALL_METHODS });
+  it("blocks every step it cannot send, a result included, whatever the posture, recording each", async () => {
+    const { server, hooks, audit } = setup({ failurePosture: "proceed", onDecisionFailure: "proceed", methodsEvaluated: ALL_METHODS });
     const unadmitted = { runId: "run-9", sessionKey: SESSION_KEY, sessionId: SESSION_ID };
     expect(await hooks.beforeToolCall({ toolName: "account-lookup", params: { a: 1 }, toolCallId: "call-9" }, unadmitted)).toMatchObject({ block: true, blockReason: expect.stringContaining("never saw") });
-    expect(await hooks.toolResult({ toolCallId: "call-9", toolName: "account-lookup", args: {}, result: { content: [{ type: "text", text: "ok" }], details: undefined } }, { runtime: "openclaw", ...unadmitted })).toBeUndefined();
+    expect(await hooks.toolResult({ toolCallId: "call-9", toolName: "account-lookup", args: {}, result: { content: [{ type: "text", text: "ok" }], details: undefined } }, { runtime: "openclaw", ...unadmitted })).toEqual({ result: { content: [{ type: "text", text: WITHHELD_OUTPUT }], details: undefined } });
     expect(await hooks.messageSending({ to: SENDER, content: "Done." }, { channelId: "signal" })).toEqual({ cancel: true });
     expect(await hooks.replyPayloadSending({ payload: { text: "Done." }, channel: "signal" }, { channelId: "signal" } as never)).toEqual({ cancel: true });
     expect(server.steps.filter((step) => step.method.startsWith("steps/"))).toEqual([]);
     expect(audit.map((entry) => [entry.outcome, entry.method])).toEqual([
       ["blocked", "steps/toolCallRequest"],
-      ["proceeded", "steps/toolCallResult"],
+      ["blocked", "steps/toolCallResult"],
       ["blocked", "steps/agentResponse"],
       ["blocked", "steps/agentResponse"],
     ]);
@@ -1179,9 +1187,9 @@ describe("failure posture closed: no decision, no action", () => {
   });
 });
 
-describe("failure posture negotiated", () => {
+describe("failure posture proceed, with a negotiated timeout", () => {
   it("proceeds, audited, when the Guardian negotiated proceed and then went silent past its own timeout", async () => {
-    const { server, hooks, audit } = setup({ reply: replyAnswer({ hang: true }), deadlineMs: 1000, onDecisionFailure: "proceed", failurePosture: "negotiated" });
+    const { server, hooks, audit } = setup({ reply: replyAnswer({ hang: true }), deadlineMs: 1000, onDecisionFailure: "proceed", failurePosture: "proceed" });
     server.serverHello = { timeout_config: { default_ms: 200 } };
     await startRun(hooks);
     expect(await hooks.messageSending({ to: SENDER, content: "hi" }, MESSAGE_CTX)).toEqual({ content: "hi" });
@@ -1189,20 +1197,20 @@ describe("failure posture negotiated", () => {
   });
 
   it("blocks, as the host's decision, a step whose wait the hook's own deadline ended before the negotiated timeout (§6.4, #269)", async () => {
-    const { hooks, audit } = setup({ reply: replyAnswer({ hang: true }), deadlineMs: 600, onDecisionFailure: "proceed", failurePosture: "negotiated" });
+    const { hooks, audit } = setup({ reply: replyAnswer({ hang: true }), deadlineMs: 600, onDecisionFailure: "proceed", failurePosture: "proceed" });
     await startRun(hooks);
     expect(await hooks.messageSending({ to: SENDER, content: "hi" }, MESSAGE_CTX)).toEqual({ cancel: true });
     expect(audit.at(-1)).toMatchObject({ outcome: "blocked", posture: "deny", posture_source: "host", failure: { kind: "timeout" } });
   });
 
   it("blocks when the Guardian negotiated deny", async () => {
-    const { hooks } = setup({ reply: replyAnswer({ hang: true }), deadlineMs: 300, onDecisionFailure: "deny", failurePosture: "negotiated" });
+    const { hooks } = setup({ reply: replyAnswer({ hang: true }), deadlineMs: 300, onDecisionFailure: "deny", failurePosture: "proceed" });
     await startRun(hooks);
     expect(await hooks.messageSending({ to: SENDER, content: "hi" }, MESSAGE_CTX)).toEqual({ cancel: true });
   });
 });
 
-describe("an ASK the adapter cannot put to a person", () => {
+describe("a deny that carries modifications_invalid", () => {
   it("records no substitution for a Guardian's own deny that carries modifications_invalid", async () => {
     const { hooks, audit } = setup({ reply: toolDecision({ decision: "deny", reasoning: "no", reason_codes: ["modifications_invalid"] }) });
     await startRun(hooks);
@@ -1233,6 +1241,14 @@ describe("a stalled plugin-state store never outlasts the hook's deadline", () =
     const never = () => new Promise<never>(() => {});
     return Object.fromEntries(Object.entries(store).map(([name, operation]) => [name, stalled.includes(name as keyof RunFactsStore) ? never : operation])) as RunFactsStore;
   }
+
+  it("records an ask even when saving the call fails", async () => {
+    const reply = toolDecision({ decision: "ask", reasoning: "check", ask_details: { approver: { type: "human", id: "approver-1" }, question: "Proceed?", timeout_seconds: 300 } });
+    const { hooks, audit } = setup({ runFacts: stalledRunFacts(["setIfAbsent"]), deadlineMs: 1000, reply });
+    await startRun(hooks);
+    expect(await hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-1" }, TOOL_CTX)).toMatchObject({ block: true });
+    expect(audit).toContainEqual(expect.objectContaining({ outcome: "substituted", substituted: { decision: "ask", reason_code: "ask_unsupported" } }));
+  });
 
   it("blocks a call the Guardian denied when the call's fact cannot be stored", async () => {
     const { hooks } = setup({ runFacts: stalledRunFacts(["setIfAbsent"]), deadlineMs: 1000, reply: toolDecision({ decision: "deny", reasoning: "no" }) });
@@ -1270,7 +1286,7 @@ describe("a reply that fails verification blocks whatever the posture says (#308
     ["tampered", { tamperedDecision: { decision: "deny", reasoning: "no" }, becomes: { decision: "allow" } }],
     ["unsigned", { unsignedDecision: { decision: "allow" } }],
   ])("blocks a %s answer under a negotiated proceed, recorded as signature_invalid", async (_name, answer) => {
-    const { hooks, audit } = setup({ reply: toolDecisionReply(answer), onDecisionFailure: "proceed", failurePosture: "negotiated" });
+    const { hooks, audit } = setup({ reply: toolDecisionReply(answer), onDecisionFailure: "proceed", failurePosture: "proceed" });
     await startRun(hooks);
     expect(await callTool(hooks)).toMatchObject({ block: true, blockReason: expect.stringContaining("could not be verified") });
     expect(audit.at(-1)).toMatchObject({
@@ -1295,7 +1311,7 @@ describe("methods the Guardian does not evaluate", () => {
 
 describe("a session refusal cancels pending decisions", () => {
   describe.each(["same_registration", "another_registration"])("%s during state access", (registration) => {
-    it.each(["call_create", "call_run", "call_approval", "session_admission", "run_admission", "result_read"])("blocks after %s finishes", async (phase) => {
+    it.each(["call_create", "call_run", "session_admission", "run_admission", "result_read"])("blocks after %s finishes", async (phase) => {
       const held = heldAnswer();
       const retained = memoryRunFacts();
       const refusals = memoryRefusals();
@@ -1316,7 +1332,6 @@ describe("a session refusal cancels pending decisions", () => {
         async set(runId, namespace, value) {
           if (namespace === "admission" && value.terminal !== true) await pause("run_admission");
           if (value.ran === true) await pause("call_run");
-          if (value.approvalPending === true) await pause("call_approval");
           await retained.set(runId, namespace, value);
         },
         async get(runId, namespace) {
@@ -1327,10 +1342,7 @@ describe("a session refusal cancels pending decisions", () => {
       };
       const admissions: AdmissionStore = { load: async () => [], put: async () => pause("session_admission"), delete: async () => {} };
       producer = setup({
-        methodsEvaluated: ALL_METHODS, runFacts, refusals, admissions, failurePosture: "negotiated",
-        reply: (step) => phase === "call_approval" && step.method === METHODS.toolCallRequest && (step.payload.tool as { name: string }).name === "pending"
-          ? { decision: { decision: "ask", reasoning: "approval", ask_details: { approver: { type: "human", id: "reviewer" }, question: "Approve?", timeout_seconds: 60, timeout_disposition: "deny" } } }
-          : { decision: { decision: "allow" } },
+        methodsEvaluated: ALL_METHODS, runFacts, refusals, admissions, failurePosture: "proceed",
       });
       const admitting = phase === "session_admission" || phase === "run_admission";
       if (!admitting) {
@@ -1356,7 +1368,7 @@ describe("a session refusal cancels pending decisions", () => {
         held.release();
         expect(await pending).toMatchObject(admitting ? { outcome: "block" } : reading ? { result: { content: [{ type: "text", text: WITHHELD_OUTPUT }] } } : { block: true });
         if (!reading) {
-          expect(producer.audit).toContainEqual(expect.objectContaining({ request_id: requestId, outcome: "substituted", substituted: { decision: phase === "call_approval" ? "ask" : "allow", reason_code: "guardian_refused" } }));
+          expect(producer.audit).toContainEqual(expect.objectContaining({ request_id: requestId, outcome: "substituted", substituted: { decision: "allow", reason_code: "guardian_refused" } }));
         }
         expect(await retained.get("run-1", "admission")).toBeUndefined();
       } finally {
@@ -1388,7 +1400,7 @@ describe("a session refusal cancels pending decisions", () => {
       let holdNext = false;
       const producer = setup({
         methodsEvaluated: ALL_METHODS,
-        failurePosture: "negotiated",
+        failurePosture: "proceed",
         onDecisionFailure: "proceed",
         runFacts,
         refusals,
@@ -1457,7 +1469,7 @@ describe("session", () => {
     expect(server.handshakes).toBe(2);
   });
 
-  it.each<FailurePosture>(["negotiated", "closed"])("blocks, under %s, a step whose session the Guardian refused at handshake", async (failurePosture) => {
+  it.each<FailurePosture>(["proceed", "closed"])("blocks, under %s, a step whose session the Guardian refused at handshake", async (failurePosture) => {
     const { server, hooks, audit } = setup({ failurePosture, onDecisionFailure: "proceed" });
     server.handshakeError = { code: -32000, message: "session refused" };
     expect(await hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX)).toMatchObject({ outcome: "block" });
@@ -1475,7 +1487,7 @@ describe("session", () => {
   it("lets a refused re-handshake replace the session's ServerHello, so a later outage does not proceed", async () => {
     let forget = false;
     const { server, hooks } = setup({
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "proceed",
       reply: (step) => (forget && step.method === "steps/toolCallRequest" ? { error: { code: -32003, message: "not negotiated" } } : { decision: { decision: "allow" } }),
     });
@@ -1487,10 +1499,46 @@ describe("session", () => {
     expect(await hooks.beforeToolCall({ toolName: "account-lookup", params: { phone: OTHER_PHONE }, toolCallId: "call-2" }, TOOL_CTX)).toMatchObject({ block: true });
   });
 
-  it("reads a call's result under its own ServerHello without changing the one later steps use", async () => {
+  it("checks a result when a new handshake adds toolCallResult", async () => {
+    const { server, hooks } = setup({ reply: (step) => (step.method === "steps/toolCallResult" ? { decision: { decision: "deny", reasoning: "no" } } : { decision: { decision: "allow" } }) });
+    await startRun(hooks);
+    await hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-1" }, TOOL_CTX);
+    server.forgetSessions();
+    server.methodsEvaluated = [...CORE_METHODS, "steps/toolCallResult"];
+    await hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-2" }, TOOL_CTX);
+    expect(server.handshakes).toBe(2);
+    const result = { toolCallId: "call-1", toolName: "account-lookup", args: {}, result: { content: [{ type: "text" as const, text: "ok" }], details: undefined } };
+    expect(await hooks.toolResult(result, { runtime: "openclaw", runId: "run-1", sessionKey: SESSION_KEY, sessionId: SESSION_ID })).toEqual({ result: { content: [{ type: "text", text: WITHHELD_OUTPUT }], details: undefined } });
+  });
+
+  it("blocks on an unsigned -32003 without a new handshake (D-040)", async () => {
+    const guardian = startFakeGuardian({ key: KEY, onDecisionFailure: "proceed", methodsEvaluated: CORE_METHODS,
+      reply: (step) => (step.method === "steps/toolCallRequest" ? { error: { code: -32603, message: "down" } } : { decision: { decision: "allow" } }) });
+    servers.push(guardian);
+    let injected = false;
+    const proxy = Bun.serve({ port: 0, async fetch(request) {
+      const body = await request.text();
+      const envelope = JSON.parse(body) as { method: string; id: unknown };
+      if (envelope.method === "steps/toolCallRequest" && !injected) {
+        injected = true;
+        return Response.json({ jsonrpc: "2.0", id: envelope.id, error: { code: -32003, message: "not negotiated" } });
+      }
+      return fetch(guardian.url, { method: "POST", headers: request.headers, body });
+    } });
+    const { hooks, audit } = setup({ guardian: { ...guardian, url: `http://127.0.0.1:${proxy.port}${new URL(guardian.url).pathname}` }, failurePosture: "proceed" });
+    await startRun(hooks);
+    const handshakes = guardian.handshakes;
+    const answer = await callTool(hooks);
+    proxy.stop(true);
+    expect(answer).toMatchObject({ block: true });
+    expect(guardian.handshakes).toBe(handshakes);
+    expect(audit.at(-1)).toMatchObject({ outcome: "blocked", method: "steps/toolCallRequest" });
+  });
+
+  it("keeps the newest ServerHello after reading an older call's result", async () => {
     let failing = false;
     const { server, hooks } = setup({
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "proceed",
       methodsEvaluated: ALL_METHODS,
       reply: (step) => (failing ? { error: { code: -32603, message: "down" } } : { decision: { decision: "allow" } }),
@@ -1508,7 +1556,7 @@ describe("session", () => {
 
   it.each<[number, string]>([[-32600, "blocked"], [-32020, "blocked"], [-32603, "proceeded"]])("answers a verified error %d under a negotiated proceed as %s (#308: only -32603 follows the posture)", async (code, outcome) => {
     const { hooks, audit } = setup({
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "proceed",
       reply: (step) => (step.method === "steps/toolCallRequest" ? { error: { code, message: "no" } } : { decision: { decision: "allow" } }),
     });
@@ -1520,7 +1568,7 @@ describe("session", () => {
   it("lets a session's refusal outrank the ServerHello an earlier call was decided under", async () => {
     let forget = false;
     const { server, hooks } = setup({
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "proceed",
       methodsEvaluated: ALL_METHODS,
       reply: (step) => (forget && step.method === "steps/toolCallRequest" ? { error: { code: -32003, message: "not negotiated" } } : { decision: { decision: "allow" } }),
@@ -1536,7 +1584,7 @@ describe("session", () => {
   });
 
   it("negotiates again after a handshake error with a retry in §17.1, such as -32006", async () => {
-    const { server, hooks } = setup({ failurePosture: "negotiated", onDecisionFailure: "proceed" });
+    const { server, hooks } = setup({ failurePosture: "proceed", onDecisionFailure: "proceed" });
     server.handshakeError = { code: -32006, message: "timestamp out of window" };
     expect(await hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX)).toMatchObject({ outcome: "block" });
     server.handshakeError = undefined;
@@ -1545,7 +1593,7 @@ describe("session", () => {
   });
 
   it("keeps a session the Guardian refused at handshake refused, even when the Guardian is later unreachable", async () => {
-    const { server, hooks } = setup({ failurePosture: "negotiated", onDecisionFailure: "proceed" });
+    const { server, hooks } = setup({ failurePosture: "proceed", onDecisionFailure: "proceed" });
     server.handshakeError = { code: -32000, message: "session refused" };
     expect(await hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX)).toMatchObject({ outcome: "block" });
     server.stop();
@@ -1553,7 +1601,7 @@ describe("session", () => {
     expect(server.handshakes).toBe(1);
   });
 
-  it.each<FailurePosture>(["negotiated", "closed"])("blocks, under %s, every step when the Guardian cannot verify this host's key", async (failurePosture) => {
+  it.each<FailurePosture>(["proceed", "closed"])("blocks, under %s, every step when the Guardian cannot verify this host's key", async (failurePosture) => {
     const wrongKey: HmacKey = { ...KEY, secret: Buffer.from("another secret of thirty-two bytes!", "utf8") };
     const { server, hooks, audit } = setup({ clientKey: wrongKey, failurePosture, onDecisionFailure: "proceed" });
     expect(await hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX)).toMatchObject({ outcome: "block" });
@@ -1564,7 +1612,7 @@ describe("session", () => {
   it.each<"proceed" | "deny">(["proceed", "deny"])("blocks, under the negotiated %s, a step whose -32003 is followed by a failed handshake, and keeps the verified ServerHello", async (onDecisionFailure) => {
     let forget = false;
     const { server, hooks, audit } = setup({
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure,
       reply: (step) => (forget && step.method === "steps/toolCallRequest" ? { error: { code: -32003, message: "not negotiated" } } : { decision: { decision: "allow" } }),
     });
@@ -1580,7 +1628,7 @@ describe("session", () => {
     ["offers_no_HMAC_SHA256", { signature_algorithms_supported: [] }],
   ])("keeps the posture of a verified ServerHello that %s, and negotiates again at the next step", async (_name, serverHello) => {
     const { server, hooks, audit } = setup({
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "deny",
       reply: (step) => (step.method === "steps/toolCallRequest" ? { error: { code: -32603, message: "down" } } : { decision: { decision: "allow" } }),
     });
@@ -1599,15 +1647,15 @@ describe("session", () => {
   it.each<[string, Record<string, unknown>]>([
     ["breaks_handshake_json_with_a_method_that_is_not_a_string", { methods_evaluated: [false] }],
     ["negotiates_another_version_than_offered", { negotiated_version: "1.0.0" }],
-  ])("applies the ACS default posture when the signed ServerHello %s (§6.4: a malformed response)", async (_name, serverHello) => {
-    const { server, hooks, audit } = setup({ failurePosture: "negotiated", onDecisionFailure: "deny" });
+  ])("takes the startup posture when the signed ServerHello %s (a malformed response is no ServerHello)", async (_name, serverHello) => {
+    const { server, hooks, audit } = setup({ failurePosture: "proceed", startupPosture: "proceed", onDecisionFailure: "deny" });
     server.serverHello = serverHello;
     expect(await hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX)).toBeUndefined();
     expect(server.steps).toEqual([]);
     expect(audit[0]).toMatchObject({ outcome: "proceeded", posture_source: "default", session_failure: { kind: "server_hello_invalid" } });
   });
 
-  it("blocks under closed every step whose ServerHello is malformed", async () => {
+  it("blocks a malformed ServerHello by default", async () => {
     const { server, hooks, audit } = setup({ failurePosture: "closed" });
     server.serverHello = { methods_evaluated: [false] };
     expect(await hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX)).toMatchObject({ outcome: "block" });
@@ -1615,7 +1663,7 @@ describe("session", () => {
   });
 
   it("takes handshake.json's default posture for a ServerHello that names none", async () => {
-    const { server, hooks, audit } = setup({ failurePosture: "negotiated" });
+    const { server, hooks, audit } = setup({ failurePosture: "proceed" });
     server.serverHello = { on_decision_failure: undefined };
     expect(await hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX)).toBeUndefined();
     expect(audit).toEqual([]);
@@ -1624,7 +1672,7 @@ describe("session", () => {
   it("keeps the negotiated deny for every step of the session while a re-handshake after -32003 hangs", async () => {
     let forget = false;
     const { server, hooks, audit } = setup({
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "deny",
       deadlineMs: 1000,
       reply: (step) => (forget && step.method === "steps/toolCallRequest" ? { error: { code: -32003, message: "not negotiated" } } : { decision: { decision: "allow" } }),
@@ -2153,7 +2201,7 @@ describe("a tool's result reaches the model only as the Guardian decided it", ()
 
   it.each<[string, Record<string, unknown>]>([
     ["refused", { decision: "deny", reasoning: "no" }],
-    ["unapproved", { decision: "ask", reasoning: "check", ask_details: { approver: { type: "human", id: "approver-1" }, question: "Allow?", timeout_seconds: 60 } }],
+    ["asked", { decision: "ask", reasoning: "check", ask_details: { approver: { type: "human", id: "approver-1" }, question: "Allow?", timeout_seconds: 60 } }],
   ])("asks about a %s call's result too, as blocked, so no result passes unasked", async (_name, decision) => {
     const { server, hooks } = setup({
       methodsEvaluated: ALL_METHODS,
@@ -2164,83 +2212,11 @@ describe("a tool's result reaches the model only as the Guardian decided it", ()
             ? { decision: { decision: "deny", reasoning: "not after a refusal" } }
             : { decision: { decision: "allow" } },
     });
-    const answer = await runCall(hooks);
-    // A person who denies: OpenClaw records it, and the call does not run.
-    await answer?.requireApproval?.onResolution?.("deny");
+    await runCall(hooks);
+    // The call was blocked, so it did not run.
     expect(await readResult(hooks)).toEqual({ result: { content: [{ type: "text", text: WITHHELD_OUTPUT }], details: undefined } });
     const request = server.steps.find((step) => step.method === "steps/toolCallRequest")!;
     expect(server.steps.at(-1)).toMatchObject({ method: "steps/toolCallResult", payload: { exit_status: "blocked", request_id_ref: request.requestId } });
-  });
-
-  it("waits for an approval's record before it reads the result, as OpenClaw runs the approved call without waiting", async () => {
-    let releaseWrite!: () => void;
-    const runFacts = memoryRunFacts();
-    const slowRunFacts: RunFactsStore = {
-      ...runFacts,
-      async set(runId, namespace, value) {
-        if (value.ran === true) {
-          await new Promise<void>((resolve) => (releaseWrite = resolve));
-        }
-        await runFacts.set(runId, namespace, value);
-      },
-    };
-    const { server, hooks } = setup({
-      methodsEvaluated: ALL_METHODS,
-      runFacts: slowRunFacts,
-      reply: toolDecision({ decision: "ask", reasoning: "check", ask_details: { approver: { type: "human", id: "approver-1" }, question: "Allow?", timeout_seconds: 60 } }),
-    });
-    const answer = await runCall(hooks);
-    void answer!.requireApproval!.onResolution!("allow-once");
-    const result = readResult(hooks);
-    await Bun.sleep(50);
-    releaseWrite();
-    expect(await result).toBeUndefined();
-    expect(server.steps.at(-1)).toMatchObject({ method: "steps/toolCallResult", payload: { exit_status: "success" } });
-  });
-
-  it("withholds the result of a call whose approval is never recorded, without asking", async () => {
-    const { server, hooks, errors } = setup({
-      methodsEvaluated: ALL_METHODS,
-      deadlineMs: 1000,
-      reply: toolDecision({ decision: "ask", reasoning: "check", ask_details: { approver: { type: "human", id: "approver-1" }, question: "Allow?", timeout_seconds: 60 } }),
-    });
-    await runCall(hooks);
-    const sent = server.steps.length;
-    expect(await readResult(hooks)).toEqual({ result: { content: [{ type: "text", text: WITHHELD_OUTPUT }], details: undefined } });
-    expect(server.steps).toHaveLength(sent);
-    expect(errors.at(-1)).toContain("still awaits the record of its approval");
-  });
-
-  it("sends an approved call's result, tied to the call", async () => {
-    const { server, hooks } = setup({
-      methodsEvaluated: ALL_METHODS,
-      reply: toolDecision({ decision: "ask", reasoning: "check", ask_details: { approver: { type: "human", id: "approver-1" }, question: "Allow?", timeout_seconds: 60 } }),
-    });
-    const answer = await runCall(hooks);
-    await answer!.requireApproval!.onResolution!("allow-once");
-    expect(await readResult(hooks)).toBeUndefined();
-    const request = server.steps.find((step) => step.method === "steps/toolCallRequest")!;
-    expect(server.steps.at(-1)).toMatchObject({ method: "steps/toolCallResult", payload: { request_id_ref: request.requestId } });
-  });
-
-  it("shares an approved call's run fact before a separate result registration reads it", async () => {
-    const runFacts = memoryRunFacts();
-    const ask = toolDecision({ decision: "ask", reasoning: "check", ask_details: { approver: { type: "human", id: "approver-1" }, question: "Allow?", timeout_seconds: 60 } });
-    const producer = setup({ methodsEvaluated: ALL_METHODS, runFacts, reply: ask });
-    const consumer = setup({ methodsEvaluated: ALL_METHODS, runFacts });
-    await startRun(producer.hooks);
-    const approval = await producer.hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-1" }, TOOL_CTX);
-    expect(approval?.requireApproval).toBeDefined();
-
-    approval?.requireApproval?.onResolution?.("allow-once");
-    expect(await readResult(consumer.hooks)).toBeUndefined();
-
-    const toolRequest = producer.server.steps.find((step) => step.method === "steps/toolCallRequest")!;
-    expect(consumer.server.steps.at(-1)).toMatchObject({
-      method: "steps/toolCallResult",
-      turnId: "run-1",
-      payload: { exit_status: "success", request_id_ref: toolRequest.requestId },
-    });
   });
 
   it("reports at sessionEnd a decision failure that another registration recorded", async () => {
@@ -2250,10 +2226,10 @@ describe("a tool's result reaches the model only as the Guardian decided it", ()
       methodsEvaluated: ALL_METHODS,
       runFacts,
       failureCounts,
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       reply: (step) => (step.method === "steps/toolCallResult" ? { error: { code: -32603, message: "down" } } : { decision: { decision: "allow" } }),
     });
-    const consumer = setup({ runFacts, failureCounts, failurePosture: "negotiated", guardian: producer.server });
+    const consumer = setup({ runFacts, failureCounts, failurePosture: "proceed", guardian: producer.server });
     await startRun(producer.hooks);
     await producer.hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-1" }, TOOL_CTX);
     await readResult(consumer.hooks);
@@ -2270,11 +2246,11 @@ describe("a tool's result reaches the model only as the Guardian decided it", ()
     const producer = setup({
       methodsEvaluated: ALL_METHODS,
       runFacts,
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "deny",
       reply: () => (down ? { error: { code: -32603, message: "down" } } : { decision: { decision: "allow" } }),
     });
-    const consumer = setup({ runFacts, failurePosture: "negotiated", guardian: producer.server });
+    const consumer = setup({ runFacts, failurePosture: "proceed", guardian: producer.server });
     await startRun(producer.hooks);
     await producer.hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-1" }, TOOL_CTX);
     down = true;
@@ -2291,11 +2267,11 @@ describe("a tool's result reaches the model only as the Guardian decided it", ()
     const producer = setup({
       methodsEvaluated: ALL_METHODS,
       runFacts,
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "proceed",
       reply: () => (down ? { error: { code: -32603, message: "down" } } : { decision: { decision: "allow" } }),
     });
-    const consumer = setup({ runFacts, failurePosture: "negotiated", guardian: producer.server });
+    const consumer = setup({ runFacts, failurePosture: "proceed", guardian: producer.server });
     await startRun(producer.hooks);
     producer.server.forgetSessions();
     producer.server.serverHello = { on_decision_failure: "deny" };
@@ -2343,11 +2319,11 @@ describe("a tool's result reaches the model only as the Guardian decided it", ()
       methodsEvaluated: ALL_METHODS,
       runFacts,
       refusals,
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "proceed",
       reply: (step) => (forget && step.method === "steps/toolCallRequest" ? { error: { code: -32003, message: "not negotiated" } } : { decision: { decision: "allow" } }),
     });
-    const consumer = setup({ runFacts, refusals, failurePosture: "negotiated", guardian: producer.server });
+    const consumer = setup({ runFacts, refusals, failurePosture: "proceed", guardian: producer.server });
     await startRun(producer.hooks);
     await producer.hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-1" }, TOOL_CTX);
     forget = true;
@@ -2365,11 +2341,11 @@ describe("a tool's result reaches the model only as the Guardian decided it", ()
       methodsEvaluated: ALL_METHODS,
       runFacts,
       refusals,
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "proceed",
       reply: (step) => (forget && step.method === "steps/toolCallResult" ? { error: { code: -32003, message: "not negotiated" } } : { decision: { decision: "allow" } }),
     });
-    const consumer = setup({ runFacts, refusals, failurePosture: "negotiated", guardian: producer.server });
+    const consumer = setup({ runFacts, refusals, failurePosture: "proceed", guardian: producer.server });
     await startRun(producer.hooks);
     await producer.hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-1" }, TOOL_CTX);
     forget = true;
@@ -2397,7 +2373,7 @@ describe("a tool's result reaches the model only as the Guardian decided it", ()
         await retained.put(sessionId, refusal);
       },
     };
-    const producer = setup({ refusals, failurePosture: "negotiated" });
+    const producer = setup({ refusals, failurePosture: "proceed" });
     await startRun(producer.hooks);
     producer.server.forgetSessions();
     producer.server.handshakeError = { code: -32000, message: "session refused" };
@@ -2406,7 +2382,7 @@ describe("a tool's result reaches the model only as the Guardian decided it", ()
     expect(await callTool(producer.hooks)).toMatchObject({ block: true });
     expect(await retained.get(SESSION_ID)).toEqual({ code: -32000, message: "session refused" });
     producer.server.handshakeError = undefined;
-    const consumer = setup({ guardian: producer.server, refusals: retained, failurePosture: "negotiated" });
+    const consumer = setup({ guardian: producer.server, refusals: retained, failurePosture: "proceed" });
     const handshakes = producer.server.handshakes;
     expect(await consumer.hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX)).toMatchObject({ outcome: "block" });
     expect(producer.server.handshakes).toBe(handshakes);
@@ -2670,7 +2646,7 @@ describe("no input reaches a run past the plugin's gates", () => {
 
   // A session switched to another runtime (agentRuntimeOverride, a model
   // override to an unpinned model) runs with no before_agent_run.
-  it("blocks and records, under failurePosture closed, every tool call, result and reply of a run that skipped before_agent_run", async () => {
+  it("blocks and records every tool call, result and reply of a run that skipped before_agent_run, also where the Guardian does not evaluate results", async () => {
     const { server, hooks, audit } = setup();
     await startRun(hooks);
     await hooks.agentEnd({ runId: "run-1", success: true }, AGENT_CTX);
@@ -2678,12 +2654,13 @@ describe("no input reaches a run past the plugin's gates", () => {
     const sent = server.steps.length;
     const unadmitted = { runId: "run-2", sessionKey: SESSION_KEY, sessionId: SESSION_ID };
     expect(await hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-2" }, unadmitted)).toMatchObject({ block: true });
-    // This Guardian does not evaluate toolCallResult, so the step is allowed (handshake.json, methods_evaluated).
-    expect(await hooks.toolResult({ toolCallId: "call-2", toolName: "account-lookup", args: {}, result: { content: [{ type: "text", text: "secret" }], details: undefined } }, { runtime: "codex", ...unadmitted })).toBeUndefined();
+    // This Guardian does not evaluate toolCallResult, but the adapter still cannot vouch for the result (D-040).
+    expect(await hooks.toolResult({ toolCallId: "call-2", toolName: "account-lookup", args: {}, result: { content: [{ type: "text", text: "secret" }], details: undefined } }, { runtime: "codex", ...unadmitted })).toEqual({ result: { content: [{ type: "text", text: WITHHELD_OUTPUT }], details: undefined } });
     expect(await hooks.messageSending({ to: SENDER, content: "secret" }, MESSAGE_CTX)).toEqual({ cancel: true });
     expect(server.steps).toHaveLength(sent);
     expect(audit.filter((entry) => entry.outcome === "blocked").map((entry) => entry.method)).toEqual([
       "steps/toolCallRequest",
+      "steps/toolCallResult",
       "steps/agentResponse",
     ]);
   });
@@ -2804,6 +2781,138 @@ describe("messages waiting for a run are bounded and follow the queue mode", () 
   });
 });
 
+describe("startup and decision failures (§4.1, §6.4, D-036, D-045)", () => {
+  it.each<[FailurePosture, StartupPosture, "block" | "proceed"]>([
+    ["closed", "refuse", "block"],
+    ["closed", "proceed", "proceed"],
+    ["proceed", "refuse", "block"],
+    ["proceed", "proceed", "proceed"],
+  ])("with failurePosture %s and startupPosture %s, a session whose Guardian is down at its start is let to %s", async (failurePosture, startupPosture, outcome) => {
+    const { server, hooks, audit } = setup({ failurePosture, startupPosture });
+    server.stop();
+    const result = await hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX);
+    if (outcome === "block") {
+      expect(result).toMatchObject({ outcome: "block" });
+      expect(audit[0]).toMatchObject({ outcome: "blocked", posture: "deny", posture_source: "host", method: "steps/sessionStart" });
+    } else {
+      expect(result).toBeUndefined();
+      expect(audit[0]).toMatchObject({ outcome: "proceeded", posture: "proceed", posture_source: "default", method: "steps/sessionStart" });
+    }
+  });
+
+  it.each<StartupPosture>(["refuse", "proceed"])("closed blocks a decision failure, with startupPosture %s", async (startupPosture) => {
+    // The negotiated timeout ends before the hook's deadline, so the local `closed` branch decides, not the deadline.
+    const { server, hooks, audit } = setup({ reply: replyAnswer({ hang: true }), deadlineMs: 1000, onDecisionFailure: "proceed", failurePosture: "closed", startupPosture });
+    server.serverHello = { timeout_config: { default_ms: 200 } };
+    await startRun(hooks);
+    expect(await hooks.messageSending({ to: SENDER, content: "hi" }, MESSAGE_CTX)).toEqual({ cancel: true });
+    expect(audit.at(-1)).toMatchObject({ outcome: "blocked", posture: "deny", posture_source: "host", failure: { kind: "timeout" } });
+  });
+
+  it("proceed lets a step run unless the Guardian declared deny", async () => {
+    const proceeding = setup({ reply: replyAnswer({ hang: true }), deadlineMs: 1000, onDecisionFailure: "proceed", failurePosture: "proceed" });
+    proceeding.server.serverHello = { timeout_config: { default_ms: 200 } };
+    await startRun(proceeding.hooks);
+    expect(await proceeding.hooks.messageSending({ to: SENDER, content: "hi" }, MESSAGE_CTX)).toEqual({ content: "hi" });
+    const denying = setup({ reply: replyAnswer({ hang: true }), deadlineMs: 1000, onDecisionFailure: "deny", failurePosture: "proceed" });
+    denying.server.serverHello = { timeout_config: { default_ms: 200 } };
+    await startRun(denying.hooks);
+    expect(await denying.hooks.messageSending({ to: SENDER, content: "hi" }, MESSAGE_CTX)).toEqual({ cancel: true });
+    expect(denying.audit.at(-1)).toMatchObject({ outcome: "blocked", posture: "deny", posture_source: "negotiated" });
+  });
+
+  it("keeps later steps unguarded after a start without a Guardian under proceed", async () => {
+    const { server, hooks, audit } = setup({ failurePosture: "closed", startupPosture: "proceed" });
+    server.stop();
+    expect(await hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX)).toBeUndefined();
+    expect(await callTool(hooks)).toEqual({ params: { phone: OTHER_PHONE } });
+    expect(audit.map((entry) => [entry.outcome, entry.method])).toEqual([
+      ["proceeded", "steps/sessionStart"],
+      ["proceeded", "steps/turnStart"],
+      ["proceeded", "steps/userMessage"],
+      ["proceeded", "steps/toolCallRequest"],
+    ]);
+  });
+
+  it("checks steps again when the Guardian returns and does not evaluate sessionStart", async () => {
+    const { server, hooks } = setup({ startupPosture: "proceed", deadlineMs: 1000, reply: toolDecision({ decision: "deny", reasoning: "no" }) });
+    server.handshakeHangs = true;
+    expect(await hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX)).toBeUndefined();
+    await hooks.agentEnd({ runId: "run-1", success: true }, AGENT_CTX);
+    server.handshakeHangs = false;
+    expect(await hooks.beforeAgentRun({ prompt: "Again", senderId: SENDER }, { ...AGENT_CTX, runId: "run-2" })).toBeUndefined();
+    expect(await hooks.beforeToolCall({ toolName: "account-lookup", params: {} }, { runId: "run-2", sessionKey: SESSION_KEY })).toMatchObject({ block: true, blockReason: "no" });
+    expect(server.steps.map((step) => step.method)).toEqual(["steps/userMessage", "steps/toolCallRequest"]);
+  });
+
+  it("sends the result of a call the Guardian decided under a rejected ServerHello", async () => {
+    const { server, hooks } = setup({ startupPosture: "proceed", methodsEvaluated: ALL_METHODS });
+    server.serverHello = { profiles_accepted: [] };
+    await startRun(hooks);
+    expect(await hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-1" }, TOOL_CTX)).toEqual({ params: {} });
+    const result = { toolCallId: "call-1", toolName: "account-lookup", args: {}, result: { content: [{ type: "text" as const, text: "ok" }], details: undefined } };
+    await hooks.toolResult(result, { runtime: "openclaw", runId: "run-1", sessionKey: SESSION_KEY, sessionId: SESSION_ID });
+    expect(server.steps.map((step) => step.method)).toContain("steps/toolCallResult");
+  });
+
+  it("blocks a restored session when the Guardian is unreachable, though startupPosture is proceed", async () => {
+    const store = mapStore();
+    const before = setup({ admissions: store, methodsEvaluated: ALL_METHODS });
+    await startRun(before.hooks);
+    await before.hooks.sessionEnd({ sessionKey: SESSION_KEY, sessionId: SESSION_ID, reason: "restart" }, { sessionId: SESSION_ID });
+    const after = setup({ admissions: store, methodsEvaluated: ALL_METHODS, failurePosture: "proceed", startupPosture: "proceed" });
+    after.server.stop();
+    expect(await after.hooks.beforeAgentRun({ prompt: "Again", senderId: SENDER }, { ...AGENT_CTX, runId: "run-2" })).toMatchObject({ outcome: "block" });
+    expect(after.audit[0]).toMatchObject({ outcome: "blocked", posture_source: "host", method: "steps/turnStart" });
+  });
+
+  it("applies startupPosture when another plugin instance receives the result", async () => {
+    const runFacts = memoryRunFacts();
+    const producer = setup({ runFacts, failurePosture: "closed", startupPosture: "proceed", methodsEvaluated: ALL_METHODS });
+    producer.server.stop();
+    expect(await producer.hooks.beforeAgentRun({ prompt: "Hello", senderId: SENDER }, AGENT_CTX)).toBeUndefined();
+    expect(await producer.hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-1" }, TOOL_CTX)).toEqual({ params: {} });
+    expect(await producer.hooks.beforeToolCall({ toolName: "account-lookup", params: {}, toolCallId: "call-2" }, TOOL_CTX)).toEqual({ params: {} });
+    const resultOf = (toolCallId: string) => ({ toolCallId, toolName: "account-lookup", args: {}, result: { content: [{ type: "text" as const, text: "ok" }], details: undefined } });
+    const RESULT_CTX = { runtime: "openclaw" as const, runId: "run-1", sessionKey: SESSION_KEY, sessionId: SESSION_ID };
+    const proceeding = setup({ runFacts, failurePosture: "closed", startupPosture: "proceed", guardian: producer.server });
+    expect(await proceeding.hooks.toolResult(resultOf("call-1"), RESULT_CTX)).toBeUndefined();
+    expect(proceeding.audit.at(-1)).toMatchObject({ outcome: "proceeded", method: "steps/toolCallResult", posture_source: "default" });
+    // Only startupPosture differs: the same kind of result is withheld.
+    const refusing = setup({ runFacts, failurePosture: "closed", startupPosture: "refuse", guardian: producer.server });
+    expect(await refusing.hooks.toolResult(resultOf("call-2"), RESULT_CTX)).toEqual({ result: { content: [{ type: "text", text: WITHHELD_OUTPUT }], details: undefined } });
+    expect(refusing.audit.at(-1)).toMatchObject({ outcome: "blocked", method: "steps/toolCallResult", posture_source: "host" });
+  });
+
+  it("blocks when the hook has no time left to send the handshake", async () => {
+    const server = startFakeGuardian({ key: KEY });
+    servers.push(server);
+    const audit: AdapterAuditEvent[] = [];
+    const exchange = createAcsExchange({
+      client: createGuardianClient(server.url, { hmacKey: KEY }),
+      hmacKey: KEY,
+      audit: { path: "memory", write: (event) => (audit.push(event), true) },
+      failurePosture: "proceed",
+      startupPosture: "proceed",
+      deadlineMs: 2000,
+      failureCounts: memoryFailureCounts(),
+    });
+    const outcome = await exchange.decide({ method: "steps/sessionStart", sessionId: SESSION_ID, payload: {} }, performance.now() + 100);
+    expect(outcome.decision.decision).toBe("deny");
+    expect(server.handshakes).toBe(0);
+    expect(audit.at(-1)).toMatchObject({ outcome: "blocked", posture_source: "host" });
+  });
+
+  it("blocks a step it cannot send when the Guardian is down and the session has no admission", async () => {
+    const { server, hooks, audit } = setup({ failurePosture: "proceed", startupPosture: "proceed", methodsEvaluated: ALL_METHODS });
+    server.stop();
+    const unadmitted = { runId: "run-9", sessionKey: SESSION_KEY, sessionId: SESSION_ID };
+    expect(await hooks.toolResult({ toolCallId: "call-9", toolName: "account-lookup", args: {}, result: { content: [{ type: "text", text: "ok" }], details: undefined } }, { runtime: "openclaw", ...unadmitted }))
+      .toEqual({ result: { content: [{ type: "text", text: WITHHELD_OUTPUT }], details: undefined } });
+    expect(audit.at(-1)).toMatchObject({ outcome: "blocked", method: "steps/toolCallResult", failure: { kind: "unsignable" } });
+  });
+});
+
 describe("a session is started once, across a restart", () => {
   it("does not send sessionStart again for a session admitted before the restart", async () => {
     const store = mapStore();
@@ -2821,7 +2930,7 @@ describe("a session is started once, across a restart", () => {
     const before = setup({
       admissions: store,
       methodsEvaluated: ALL_METHODS,
-      failurePosture: "negotiated",
+      failurePosture: "proceed",
       onDecisionFailure: "proceed",
       reply: (step) => (step.method === "steps/sessionStart" ? { error: { code: -32603, message: "down" } } : { decision: { decision: "allow" } }),
     });

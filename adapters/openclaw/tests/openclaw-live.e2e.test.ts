@@ -3,7 +3,7 @@
  * An A2A peer sends a task; the stub model calls `exec`; the reference
  * Guardian applies the stock policy. Tests use the TypeScript Guardian and,
  * when built, the Go Guardian. The container mounts this tree read-only and
- * uses the default `failurePosture`. Tests skip without Docker, except in CI.
+ * uses the default `failurePosture` and `startupPosture`. Tests skip without Docker, except in CI.
  */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -215,48 +215,18 @@ for (const launcher of unavailable === undefined ? [typescript, go] : []) {
       expect(reply).not.toContain("ghp_ABCDEF123456");
     }, 120_000);
 
-    it.if(launcher.asks)("puts an ASK to a person, and runs the call after they approve it once", async () => {
+    it.if(launcher.asks)("blocks ask without an approval prompt", async () => {
       proxy.forwardTo(askingGuardian!.url);
       try {
-        await send("run: pwd", true);
-        let pending: Array<{ id: string; summary: string }> = [];
-        for (let attempt = 0; attempt < 60 && pending.length === 0; attempt += 1) {
-          await Bun.sleep(1000);
-          pending = (JSON.parse(openclaw("approvals", "pending", "--json")) as { approvals: Array<{ id: string; summary: string }> }).approvals;
-        }
-        expect(pending).toHaveLength(1);
-        expect(pending[0]!.summary).toContain("exec");
-        expect(pending[0]!.summary).not.toContain("Call:");
-        openclaw("approvals", "resolve", pending[0]!.id, "allow-once");
-        for (let attempt = 0; attempt < 30 && !audit().some((entry) => entry.outcome === "approval"); attempt += 1) {
-          await Bun.sleep(1000);
-        }
-        expect(audit().find((entry) => entry.outcome === "approval")).toMatchObject({
-          method: "steps/toolCallRequest",
-          approval: { requested_approver: { type: "human", id: GUARDIAN_APPROVER }, resolution: "allow-once", decision: "allow" },
-        });
-        // The approved call ran. The policy still withholds its result.
-        for (let attempt = 0; attempt < 30 && stepsFor("pwd").length < 2; attempt += 1) {
-          await Bun.sleep(1000);
-        }
-        expect(stepsFor("pwd")).toEqual(["steps/toolCallRequest", "steps/toolCallResult"]);
-        expect((envelopesFor("pwd")[1]!.params as { payload: Json }).payload.exit_status).toBe("success");
-
-        // When the person denies the call, OpenClaw does not run it or create the marker.
-        const marker = join(scratch, "work", "denied");
-        await send(`run: touch ${marker}`, true);
-        let denied: Array<{ id: string }> = [];
-        for (let attempt = 0; attempt < 60 && denied.length === 0; attempt += 1) {
-          await Bun.sleep(1000);
-          denied = (JSON.parse(openclaw("approvals", "pending", "--json")) as { approvals: Array<{ id: string }> }).approvals;
-        }
-        expect(denied).toHaveLength(1);
-        openclaw("approvals", "resolve", denied[0]!.id, "deny");
-        for (let attempt = 0; attempt < 30 && audit().filter((entry) => entry.outcome === "approval").length < 2; attempt += 1) {
-          await Bun.sleep(1000);
-        }
-        expect(audit().filter((entry) => entry.outcome === "approval").at(-1)).toMatchObject({ approval: { resolution: "deny", decision: "deny" } });
+        // The marker file exists only if the command runs.
+        const marker = join(scratch, "work", "asked");
+        expect(await send(`run: touch ${marker}`)).toMatchObject({ status: { state: "TASK_STATE_COMPLETED" } });
         expect(existsSync(marker)).toBe(false);
+        expect((JSON.parse(openclaw("approvals", "pending", "--json")) as { approvals: unknown[] }).approvals).toEqual([]);
+        expect(audit().filter((entry) => entry.outcome === "substituted").at(-1)).toMatchObject({
+          method: "steps/toolCallRequest",
+          substituted: { decision: "ask", reason_code: "ask_unsupported" },
+        });
       } finally {
         proxy.forwardTo(stockUrl);
       }
@@ -267,14 +237,16 @@ for (const launcher of unavailable === undefined ? [typescript, go] : []) {
       expect(proxy.envelopes.map(specificationFailure).filter((reason) => reason !== undefined)).toEqual([]);
     });
 
-    it("lets the call run, and records it, when the Guardian is down from the session's start, under the default posture", async () => {
-      // Without a ServerHello, ACS defaults to `proceed` (§6.4); `closed` would block the call.
+    it("refuses by default when the Guardian is down from the start", async () => {
       const marker = join(scratch, "work", "ungoverned");
+      const blockedBefore = audit().filter((entry) => entry.outcome === "blocked" && entry.method === "steps/sessionStart").length;
       proxy.forwardTo("http://127.0.0.1:1/acs");
       try {
-        expect(await send(`run: touch ${marker}`)).toMatchObject({ status: { state: "TASK_STATE_COMPLETED" } });
-        expect(existsSync(marker)).toBe(true);
-        expect(audit().filter((entry) => entry.outcome === "proceeded").at(-1)).toMatchObject({ posture: "proceed", posture_source: "default" });
+        await send(`run: touch ${marker}`);
+        expect(existsSync(marker)).toBe(false);
+        const blocked = audit().filter((entry) => entry.outcome === "blocked" && entry.method === "steps/sessionStart");
+        expect(blocked.length).toBeGreaterThan(blockedBefore);
+        expect(blocked.at(-1)).toMatchObject({ posture: "deny", posture_source: "host" });
       } finally {
         proxy.forwardTo(stockUrl);
       }

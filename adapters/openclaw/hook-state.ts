@@ -106,8 +106,7 @@ export function createHookState({ audit, logger, runFacts, store }: HookStateOpt
   }
 
   /**
-   * Each admission retains its sender until OpenClaw ends the session. A send
-   * without an admission uses the failure posture; see README.md#openclaw-settings.
+   * Each admission keeps its sender until OpenClaw ends the session. A delivery without an admission is blocked.
    */
   const admittedSessions = new Map<string, HeldAdmission>();
   /**
@@ -277,6 +276,16 @@ export function createHookState({ audit, logger, runFacts, store }: HookStateOpt
     });
   }
 
+  /** Records an `ask` or `defer`, which this host never carries out, and says whether it was one. */
+  function recordUnsupported(outcome: StepOutcome, sessionId: string, method: string): boolean {
+    const { decision } = outcome.decision;
+    if (decision !== "ask" && decision !== "defer") {
+      return false;
+    }
+    auditSubstitution(sessionId, method, outcome.requestId, decision, `${decision}_unsupported`);
+    return true;
+  }
+
   /** Passes `allow`; blocks other decisions and audits unsupported outcomes. */
   function isAllowed(outcome: StepOutcome, sessionId: string, method: string): boolean {
     const { decision } = outcome;
@@ -313,6 +322,7 @@ export function createHookState({ audit, logger, runFacts, store }: HookStateOpt
     refuse,
     auditSubstitution,
     isAllowed,
+    recordUnsupported,
     isRestored: () => restoreDone,
     beforeDeadline,
     runFactsUntil,

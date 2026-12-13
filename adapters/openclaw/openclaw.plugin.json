@@ -53,8 +53,16 @@
       "failurePosture": {
         "enum": [
           "closed",
-          "negotiated"
-        ]
+          "proceed"
+        ],
+        "description": "If the Guardian cannot decide a step, closed (the default) blocks it. proceed lets it run and records the failure, unless the Guardian requires deny."
+      },
+      "startupPosture": {
+        "enum": [
+          "refuse",
+          "proceed"
+        ],
+        "description": "If the first handshake gets no answer, refuse (the default) blocks the session. proceed starts it without Guardian checks and records the failure."
       },
       "deadlineMs": {
         "type": "integer",

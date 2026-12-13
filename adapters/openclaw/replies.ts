@@ -73,7 +73,7 @@ function payloadOf(content: unknown, original: ReplyPayload): ReplyPayload | und
 }
 
 export function createReplyGate({ exchange }: CreateHooksOptions, state: HookState): Pick<Hooks, "replyPayloadSending" | "messageSending"> {
-  const { admittedSessions, runs, sessionIdOf, liveRunsOfSession, soleLiveRun, endedRunOfSession, endedRuns, undecidedInbound, refuse, auditSubstitution, isAllowed } = state;
+  const { admittedSessions, runs, sessionIdOf, liveRunsOfSession, soleLiveRun, endedRunOfSession, endedRuns, undecidedInbound, refuse, auditSubstitution, isAllowed, recordUnsupported } = state;
 
   /**
    * OpenClaw delivers final replies after `agent_end`, so a reply may need the last ended run.
@@ -177,6 +177,7 @@ export function createReplyGate({ exchange }: CreateHooksOptions, state: HookSta
     const payload = { content: [...(textContent(content).content as unknown[]), ...mediaUrls.map((url) => ({ type: "file", value: url }))] };
     const outcome = await exchange.decide({ ...step, method: METHODS.agentResponse, payload });
     if (!isCurrent()) {
+      recordUnsupported(outcome, step.sessionId, METHODS.agentResponse);
       return STALE;
     }
     if (outcome.decision.decision === "modify") {
@@ -202,6 +203,7 @@ export function createReplyGate({ exchange }: CreateHooksOptions, state: HookSta
         const { step, isCurrent } = found;
         const outcome = await exchange.decide({ ...step, method: METHODS.agentResponse, payload: { content: payloadContent(event.payload) } });
         if (!isCurrent()) {
+          recordUnsupported(outcome, step.sessionId, METHODS.agentResponse);
           return { cancel: true };
         }
         const { decision } = outcome;
@@ -220,9 +222,8 @@ export function createReplyGate({ exchange }: CreateHooksOptions, state: HookSta
       }
     },
 
-    // Every delivery, including tool sends, uses this hook. OpenClaw sends the
-    // original on timeout, so an unsendable step follows the failure posture
-    // (§6.4) and unexpected failures cancel it.
+    // Every delivery, tool sends included, uses this hook. OpenClaw sends the original if the hook
+    // times out, so the adapter cancels a delivery that lacks required data or meets an error (D-040).
     async messageSending(event, ctx) {
       try {
         const found = stepFor(ctx.sessionKey, ctx.runId);

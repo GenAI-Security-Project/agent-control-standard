@@ -38,11 +38,16 @@ describe("parseConfig", () => {
     const config = parseConfig(VALID, ENV);
     expect(config).toMatchObject({
       guardianUrl: VALID.guardianUrl,
-      failurePosture: "negotiated",
+      failurePosture: "closed", startupPosture: "refuse",
       deadlineMs: 5000,
       auditLog: ".acs/audit.jsonl",
     });
     expect(config.hmacKey).toEqual({ keyId: "example-key", secret: KEY });
+  });
+
+  it("lets the operator enable each proceed setting on its own", () => {
+    expect(parseConfig({ ...VALID, failurePosture: "proceed" }, ENV)).toMatchObject({ failurePosture: "proceed", startupPosture: "refuse" });
+    expect(parseConfig({ ...VALID, startupPosture: "proceed" }, ENV)).toMatchObject({ failurePosture: "closed", startupPosture: "proceed" });
   });
 
   it("decodes a secret file as the Guardians do: base64, a trailing newline ignored", () => {
@@ -64,6 +69,8 @@ describe("parseConfig", () => {
     ["a_removed_hkdf_key", { ...VALID, hkdf: { salt: "" } }, ENV, "unknown keys hkdf"],
     ["an_unknown_key", { ...VALID, roles: ["owner"] }, ENV, "unknown keys roles"],
     ["an_unknown_posture", { ...VALID, failurePosture: "open" }, ENV, "failurePosture"],
+    ["the_removed_negotiated_posture", { ...VALID, failurePosture: "negotiated" }, ENV, '"failurePosture" must be "closed" or "proceed"'],
+    ["an_unknown_startup_posture", { ...VALID, startupPosture: "closed" }, ENV, '"startupPosture" must be "refuse" or "proceed"'],
     ["a_bad_url", { ...VALID, guardianUrl: "not a url" }, ENV, "guardianUrl"],
     ["a_zero_deadline", { ...VALID, deadlineMs: 0 }, ENV, "deadlineMs"],
     ["a_deadline_no_longer_than_the_state_reserve", { ...VALID, deadlineMs: 250 }, ENV, "above 250"],

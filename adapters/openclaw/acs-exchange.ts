@@ -13,6 +13,7 @@ import {
   signEnvelope,
   toSessionUuid,
   validateDecision,
+  verifyResponseSignature,
   type AcsDecision,
   type FailureResolvedAcsDecision,
   type GuardianClient,
@@ -26,7 +27,7 @@ import {
 import { randomUUID } from "node:crypto";
 import type { AdapterAuditSink } from "./audit.ts";
 import { decisionSchemaFailure, responseEnvelopeFailure, serverHelloSchemaFailure } from "./response-schema.ts";
-import { STATE_RESERVE_MS, type FailurePosture } from "./config.ts";
+import { STATE_RESERVE_MS, type FailurePosture, type StartupPosture } from "./config.ts";
 
 export const AGENT_ID = "openclaw";
 const ACS_VERSION = "0.1.0";
@@ -88,8 +89,6 @@ const FAILURE_CLASS_BY_KIND: Readonly<Record<string, string>> = {
   handshake_failure: "handshake_failure",
 };
 
-const GATES_BEFORE_ACTION: ReadonlySet<StepMethod> = new Set([METHODS.toolCallRequest, METHODS.userMessage, METHODS.agentResponse]);
-
 /** `metadata.user_context`: who the step acts for, as the channel names them. */
 export type UserContext = { user_id: string; authentication_method: string };
 
@@ -106,8 +105,7 @@ export type Step = {
   /** The document a `modify` decision's pointers address (§6.3); the payload when absent. */
   modificationDocument?: Record<string, unknown>;
   /**
-   * OpenClaw omitted a required fact. The exchange checks the session's refusal and ServerHello first.
-   * The failure posture then applies instead of sending the step (§6.4).
+   * OpenClaw omitted data the step needs. The adapter blocks the step and records why, whatever the posture (D-040).
    */
   cannotSend?: string;
   /** `metadata.turn_id`: the turn this step belongs to, absent outside one. */
@@ -115,9 +113,14 @@ export type Step = {
   /** `metadata.agent_name`: the host's agent that runs the session, when the host names one. */
   agentName?: string;
   /**
-   * A tool result uses the ServerHello that governed its call, including calls from another registration.
+   * The ServerHello saved with a tool result's call. It is used only when this plugin instance has no newer one.
    */
   serverHello?: SessionConfig;
+  /**
+   * The result's call ran without a Guardian because `startupPosture` was `proceed`. The result may reach
+   * another plugin instance.
+   */
+  decidedUnguarded?: boolean;
 };
 
 /**
@@ -152,9 +155,7 @@ export type AcsExchange = {
   /** Sends `system/ping` (§13); throws when no `status: "ok"` answer arrives within `deadlineMs`. */
   ping(): Promise<void>;
   /**
-   * A missing required fact prevents sending the step; a gate blocks it, a tool result follows the posture.
-   * A known session supplies its refusal and ServerHello through decide with cannotSend.
-   * Without a session, the host's failure posture or the ACS default applies.
+   * Blocks a step that lacks required data, after checking any recorded session refusal (D-040).
    */
   withoutDecision(method: StepMethod, sessionId: string | undefined, why: string, deadlineAt?: number): Promise<StepOutcome>;
 };
@@ -165,13 +166,14 @@ export type CreateAcsExchangeOptions = {
   hmacKey: HmacKey;
   audit: AdapterAuditSink;
   failurePosture: FailurePosture;
+  startupPosture: StartupPosture;
   deadlineMs: number;
   failureCounts: FailureCountStore;
 };
 
 type Answer =
   | { arrived: true; decision: ValidatedAcsDecision; rpcId: string; askedToModify: boolean }
-  | { arrived: false; failure: unknown; rpcId: string | null; stage: "sign" | "delivery" };
+  | { arrived: false; failure: unknown; rpcId: string | null; stage: "sign" | "delivery"; renegotiate?: boolean };
 
 type JsonRpcError = { code: number; message?: unknown };
 
@@ -192,8 +194,10 @@ function isNotNegotiated(failure: unknown): boolean {
  * The adapter blocks because §6.4 permits the failure posture only after the negotiated timeout (#269).
  */
 class HostDeadlineError extends Error {
-  constructor(method: string, waitedMs: number, negotiatedMs: number) {
-    super(`the hook's deadline ended the wait for ${method} after ${waitedMs} ms, before the negotiated ${negotiatedMs} ms`);
+  constructor(method: string, waitedMs: number, negotiatedMs?: number) {
+    super(negotiatedMs === undefined
+      ? `the hook's deadline left no time to send ${method}`
+      : `the hook's deadline ended the wait for ${method} after ${waitedMs} ms, before the negotiated ${negotiatedMs} ms`);
     this.name = "HostDeadlineError";
   }
 }
@@ -206,7 +210,7 @@ class DecisionSchemaError extends Error {
   }
 }
 
-export function createAcsExchange({ client, hmacKey, audit, failurePosture, deadlineMs, failureCounts }: CreateAcsExchangeOptions): AcsExchange {
+export function createAcsExchange({ client, hmacKey, audit, failurePosture, startupPosture, deadlineMs, failureCounts }: CreateAcsExchangeOptions): AcsExchange {
   /** Negotiated ServerHellos and handshakes in flight, by ACS session id. */
   const sessions = new Map<string, Promise<ResolvedSessionConfig>>();
   /**
@@ -229,10 +233,11 @@ export function createAcsExchange({ client, hmacKey, audit, failurePosture, dead
     writeCount(sessionUuid, () => failureCounts.add(sessionUuid, failureClass));
   }
 
-  function remainingMs(deadlineAt: number): number {
-    const remaining = Math.floor(deadlineAt - performance.now());
+  /** The time left for the handshake after reserving time for state writes. Zero means no handshake is sent. */
+  function helloBudgetMs(deadlineAt: number): number {
+    const remaining = Math.floor(deadlineAt - STATE_RESERVE_MS - performance.now());
     if (remaining <= 0) {
-      throw new GuardianTimeoutError(deadlineMs);
+      throw new HostDeadlineError("handshake/hello", 0);
     }
     return remaining;
   }
@@ -261,7 +266,7 @@ export function createAcsExchange({ client, hmacKey, audit, failurePosture, dead
         },
       },
     } satisfies JsonRpcRequest, hmacKey);
-    const response = await client.post(hello, { timeoutMs: remainingMs(deadlineAt) });
+    const response = await client.post(hello, { timeoutMs: helloBudgetMs(deadlineAt) });
     if (response.error !== undefined) {
       // The JSON-RPC error itself, so the posture reads its code: a refusal is
       // the Guardian's decision and blocks the step (§4.1).
@@ -307,10 +312,16 @@ export function createAcsExchange({ client, hmacKey, audit, failurePosture, dead
   const verified = new Map<string, SessionConfig>();
   /** Sessions the Guardian refused at a handshake, with the refusal, until OpenClaw ends them. */
   const refused = new Map<string, SessionRefusal>();
+  /**
+   * Sessions that started without a Guardian under `startupPosture: "proceed"`, with the failure.
+   * The adapter retries the handshake at the session's next `sessionStart` (§4.1).
+   */
+  const unguarded = new Map<string, unknown>();
 
   /** Blocks every later step of the session with `refusal`, whatever ServerHello it had. */
   function holdRefusal(sessionId: string, refusal: SessionRefusal): void {
     verified.delete(sessionId);
+    unguarded.delete(sessionId);
     refused.set(sessionId, refusal);
     sessions.set(sessionId, Promise.resolve({ config: undefined, failure: refusal }));
   }
@@ -401,14 +412,19 @@ export function createAcsExchange({ client, hmacKey, audit, failurePosture, dead
       return { arrived: false, failure: cutShort ? new HostDeadlineError(step.method, timeoutMs, negotiated) : failure, rpcId: requestId, stage: "delivery" };
     }
     if (response.result === undefined) {
-      return { arrived: false, failure: response.error ?? new Error("the Guardian's response carried neither a result nor an error"), rpcId: requestId, stage: "delivery" };
+      const failure = response.error ?? new Error("the Guardian's response carried neither a result nor an error");
+      // Retry the handshake only for a signed -32003; an unsigned error blocks the step (D-040).
+      const renegotiate = isNotNegotiated(failure) && verifyResponseSignature(response as unknown as Record<string, unknown>, hmacKey, sessionId).valid;
+      return { arrived: false, failure, rpcId: requestId, stage: "delivery", renegotiate };
     }
     const malformed = responseEnvelopeFailure(response) ?? decisionSchemaFailure(response.result);
     if (malformed !== undefined) {
       return { arrived: false, failure: new DecisionSchemaError(malformed), rpcId: requestId, stage: "delivery" };
     }
     const sent = response.result as AcsDecision;
-    const decision = validateDecision(sent, {
+    // Keep `ask` and `defer` as sent: the gates block both and record why. The shared validator would turn an
+    // expired `ask` into its `timeout_disposition`, even `allow`, which D-043 forbids.
+    const decision = sent.decision === "ask" || sent.decision === "defer" ? sent : validateDecision(sent, {
       elapsedMs: performance.now() - startedAt,
       modificationDocument: step.modificationDocument ?? { ...step.payload },
     });
@@ -469,8 +485,17 @@ export function createAcsExchange({ client, hmacKey, audit, failurePosture, dead
     if (isJsonRpcError(failure) && failure.code !== INTERNAL_ERROR) {
       return blockByHost(step, session, failure, rpcId, "refused");
     }
-    if (failurePosture === "closed" && stage === "delivery") {
-      return blockByHost(step, session, failure, rpcId, "host");
+    if (stage === "delivery") {
+      const sessionUuid = toSessionUuid(step.sessionId);
+      if (session.config === undefined) {
+        // No ServerHello, so `startupPosture` decides (§4.1). Only `sessionStart` can open a session without
+        // a Guardian. A later step that lost the session's ServerHello (after a gateway restart) blocks.
+        if (startupPosture === "refuse" || (step.method !== METHODS.sessionStart && !unguarded.has(sessionUuid))) {
+          return blockByHost(step, session, failure, rpcId, "host");
+        }
+      } else if (failurePosture === "closed") {
+        return blockByHost(step, session, failure, rpcId, "host");
+      }
     }
     countFailure(toSessionUuid(step.sessionId), stage === "sign" ? "unsignable" : classifyDeliveryFailure(failure).kind);
     const decision = applyFailurePosture({
@@ -483,17 +508,17 @@ export function createAcsExchange({ client, hmacKey, audit, failurePosture, dead
       audit,
       stage,
     });
+    if (session.config === undefined && decision.decision === "allow" && !unguarded.has(toSessionUuid(step.sessionId))) {
+      unguarded.set(toSessionUuid(step.sessionId), session.failure ?? failure);
+    }
     return { stage: "delivery", decision, requestId: rpcId };
   }
 
   /**
-   * A step OpenClaw gives too few facts to send. A gate before the action
-   * blocks it, as for a step that cannot be signed; a tool result follows
-   * the failure posture (README.md#failure-posture).
+   * Blocks and records a step that lacks required data, a tool result included (D-040).
    */
   function unsendable(step: Step, session: ResolvedSessionConfig, why: string): StepOutcome {
-    const failure = new Error(`the step cannot be sent: ${why}`);
-    return GATES_BEFORE_ACTION.has(step.method) ? blockByHost(step, session, failure, null, "unsendable") : resolveByPosture(step, session, failure, null);
+    return blockByHost(step, session, new Error(`the step cannot be sent: ${why}`), null, "unsendable");
   }
 
   /** The ServerHello's `methods_evaluated`, or `undefined` when it carries no list to read. */
@@ -519,13 +544,24 @@ export function createAcsExchange({ client, hmacKey, audit, failurePosture, dead
           // A refused handshake is this step's failure, with its code; the
           // session-level record would only repeat it without one.
           const refused = typeof session.failure === "object" && session.failure !== null && !(session.failure instanceof Error);
+          // A step the adapter cannot send is blocked before any startup posture can let it through.
+          if (step.cannotSend !== undefined && !refused) {
+            return unsendable(step, session, step.cannotSend);
+          }
           return resolveByPosture(step, refused ? { config: undefined, failure: undefined } : session, session.failure, null);
+        }
+        if (step.cannotSend !== undefined) {
+          return unsendable(step, session, step.cannotSend);
         }
         const evaluated = evaluatedMethods(session.config);
         if (evaluated === undefined) {
           return resolveByPosture(step, session, new Error("the ServerHello carries no methods_evaluated list"), null);
         }
         if (!evaluated.includes(step.method)) {
+          // The Guardian accepted the session and does not check `sessionStart`: the session is guarded from now on.
+          if (step.method === METHODS.sessionStart) {
+            unguarded.delete(sessionId);
+          }
           return {
             stage: "unevaluated",
             decision: { decision: "allow", reasoning: `the Guardian does not evaluate ${step.method}` },
@@ -541,19 +577,21 @@ export function createAcsExchange({ client, hmacKey, audit, failurePosture, dead
       if (saved !== undefined && !verified.has(sessionId)) {
         verified.set(sessionId, saved);
       }
-      let session = saved !== undefined ? { config: saved, failure: undefined } : await resolveSession(sessionId, deadlineAt);
+      if (step.decidedUnguarded === true && startupPosture === "proceed" && saved === undefined && !verified.has(sessionId) && !refused.has(sessionId) && !unguarded.has(sessionId)) {
+        unguarded.set(sessionId, new Error("the call was decided before the session had a ServerHello"));
+      }
+      let session = saved !== undefined ? { config: verified.get(sessionId) ?? saved, failure: undefined }
+        : unguarded.has(sessionId) && step.method !== METHODS.sessionStart ? { config: undefined, failure: unguarded.get(sessionId) }
+        : await resolveSession(sessionId, deadlineAt);
       const first = evaluation(session);
       if (first !== "evaluated") {
         return first;
-      }
-      if (step.cannotSend !== undefined) {
-        return unsendable(step, session, step.cannotSend);
       }
       let answer = await send(step, sessionId, session.config!, startedAt, deadlineAt);
 
       // Retry negotiation once after -32003, then resend with a new request_id.
       // A failed handshake preserves the last verified ServerHello and the step's refusal.
-      if (!answer.arrived && isNotNegotiated(answer.failure)) {
+      if (!answer.arrived && answer.renegotiate === true) {
         session = await waitFor(sessionId, startHandshake(sessionId, deadlineAt), deadlineAt);
         if (session.failure !== undefined) {
           return resolveByPosture(step, session, answer.failure, answer.rpcId);
@@ -584,6 +622,10 @@ export function createAcsExchange({ client, hmacKey, audit, failurePosture, dead
       if (step.method === METHODS.sessionStart && answer.decision.decision !== "allow") {
         holdRefusal(sessionId, { code: SESSION_REFUSED, message: `the Guardian refused this session: ${String(answer.decision.reasoning ?? answer.decision.decision)}` });
       }
+      // Keep earlier runs unguarded until the Guardian finishes deciding `sessionStart`.
+      if (step.method === METHODS.sessionStart) {
+        unguarded.delete(sessionId);
+      }
       return { stage: "honoured", decision: answer.decision, requestId: answer.rpcId };
     },
 
@@ -591,6 +633,7 @@ export function createAcsExchange({ client, hmacKey, audit, failurePosture, dead
       sessions.delete(toSessionUuid(sessionId));
       verified.delete(toSessionUuid(sessionId));
       refused.delete(toSessionUuid(sessionId));
+      unguarded.delete(toSessionUuid(sessionId));
       const sessionUuid = toSessionUuid(sessionId);
       writeCount(sessionUuid, () => failureCounts.delete(sessionUuid));
       void countWrites.get(sessionUuid)!.then(() => {

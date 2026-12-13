@@ -1,7 +1,7 @@
 /**
  * Writes shared and adapter-specific audit entries to one JSONL file.
  * `host-adapter` defines entries shared by all hosts. This adapter adds run
- * admission and approval entries, so it writes the same format with one
+ * admission entries, so it writes the same format with one
  * sequence. Its sink implements `AuditSink` for `applyFailurePosture`.
  */
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
@@ -18,18 +18,13 @@ type EntryIdentity = {
 /**
  * Adds entries that `host-adapter` cannot write:
  * - `substituted`: a decision the gate carried out as a block (§6.5);
- * - `approval`: an ASK resolved by a person through OpenClaw;
- * - `blocked`: `posture_source: "host"` when `failurePosture` is `closed`, or
- *   `failure.kind: "decision_invalid"` when a signed decision fails the
- *   response schema. Invalid signed decisions block under either posture (#182).
+ * - `blocked`: a step the adapter stopped. `posture_source: "host"` marks a block by
+ *   the adapter's own rule; `failure.kind: "decision_invalid"` marks a signed decision that
+ *   failed the response schema, which blocks under either posture (#182).
  */
 export type AdapterAuditEvent =
   | AuditEvent
   | (EntryIdentity & { outcome: "substituted"; substituted: { decision: string; reason_code: string } })
-  | (EntryIdentity & {
-      outcome: "approval";
-      approval: { requested_approver: { type: string; id: string }; resolution: string; decision: "allow" | "deny" };
-    })
   | (EntryIdentity & {
       outcome: "blocked";
       posture: "proceed" | "deny";

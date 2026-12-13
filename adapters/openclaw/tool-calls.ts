@@ -1,18 +1,14 @@
 /**
  * Each tool call uses toolCallRequest before execution and toolCallResult before the model reads the result.
- * Human ASK decisions use OpenClaw's plugin approvals.
+ * `ask` blocks the call because ACS v0.1 cannot return a person's answer to the Guardian (#175, D-043).
  */
 import { createHash } from "node:crypto";
 import { METHODS, type UserContext } from "./acs-exchange.ts";
 import { WITHHELD_RESULT, reasoningOf } from "./decisions.ts";
-import { callKey, type DecidedCall, type HookState, type RunFactsStore } from "./hook-state.ts";
-import type { AcsDecision, SessionConfig } from "./host-adapter.ts";
+import { callKey, type DecidedCall, type HookState } from "./hook-state.ts";
+import type { SessionConfig } from "./host-adapter.ts";
 import type { ConfirmDecision, CreateHooksOptions, Hooks } from "./openclaw-hooks.ts";
-import type { ApprovalResolution, BeforeToolCallEvent, BeforeToolCallResult, ToolContext, ToolResultAnswer, ToolResultBlock, ToolResultContext, ToolResultEvent } from "./openclaw-types.ts";
-
-/** OpenClaw's bounds on approval prompt text (docs/plugins/plugin-permission-requests.md). */
-const APPROVAL_TITLE_MAX = 80;
-const APPROVAL_DESCRIPTION_MAX = 512;
+import type { BeforeToolCallEvent, BeforeToolCallResult, ToolContext, ToolResultAnswer, ToolResultBlock, ToolResultContext, ToolResultEvent } from "./openclaw-types.ts";
 
 function callNamespace(toolCallId: string): string {
   return `tool-call-${createHash("sha256").update(toolCallId).digest("hex")}`;
@@ -26,14 +22,10 @@ function toolCallFact(params: {
   toolName: string;
   requestId: string | null;
   ran: boolean;
-/** The approval is pending; OpenClaw may run the call before recording its resolution. */
-  approvalPending?: boolean;
   serverHello: SessionConfig | null;
 }): Record<string, unknown> {
-  return { kind: "tool-call", ...params, approvalPending: params.approvalPending ?? false };
+  return { kind: "tool-call", ...params };
 }
-
-const APPROVAL_RECORD_POLL_MS = 10;
 
 function isAdmittedRunContext(value: unknown, runId: string, ctx: ToolResultContext): value is Record<string, unknown> & {
   runId: string;
@@ -60,7 +52,6 @@ function isAdmittedRunContext(value: unknown, runId: string, ctx: ToolResultCont
 function isToolCallContext(value: unknown, event: ToolResultEvent, runId: string, ctx: ToolResultContext): value is Record<string, unknown> & {
   requestId: string | null;
   ran: boolean;
-  approvalPending: boolean;
 } {
   if (value === null || typeof value !== "object") {
     return false;
@@ -70,7 +61,7 @@ function isToolCallContext(value: unknown, event: ToolResultEvent, runId: string
     candidate.sessionKey === ctx.sessionKey && candidate.sessionId === ctx.sessionId &&
     candidate.toolCallId === event.toolCallId && candidate.toolName === event.toolName &&
     (candidate.requestId === null || typeof candidate.requestId === "string") &&
-    typeof candidate.ran === "boolean" && typeof candidate.approvalPending === "boolean";
+    typeof candidate.ran === "boolean";
 }
 
 /** Maps each result block to one `steps/toolCallResult` output. */
@@ -109,86 +100,12 @@ function contentOf(outputs: unknown): ToolResultBlock[] | undefined {
   return content;
 }
 
-type AskDetails = {
-  approver?: { type?: unknown; id?: unknown };
-  question?: unknown;
-  context?: unknown;
-  timeout_seconds: number;
-};
-
 function wrapArguments(params: Record<string, unknown>): Record<string, { value: unknown }> {
   return Object.fromEntries(Object.entries(params).map(([name, value]) => [name, { value }]));
 }
 
-/**
- * Combines the Guardian's question and optional context for the OpenClaw prompt.
- */
-function approvalDescription(details: AskDetails, decision: AcsDecision): string {
-  const question = typeof details.question === "string" && details.question !== "" ? details.question : reasoningOf(decision);
-  return typeof details.context === "string" && details.context !== "" ? `${question}\n${details.context}` : question;
-}
-
-export function createToolCallGate({ exchange, audit, logger, runFacts }: CreateHooksOptions, state: HookState, confirmDecision: ConfirmDecision) {
-  const { runs, sessionIdOf, decidedCalls, refuse, auditSubstitution, isAllowed, runFactsUntil } = state;
-
-  function approvalFor(
-    toolName: string,
-    params: Record<string, unknown>,
-    decision: AcsDecision,
-    sessionId: string,
-    requestId: string | null,
-    onResolved: (approved: boolean) => Promise<void> | void,
-  ): BeforeToolCallResult {
-    const details = decision.ask_details as AskDetails;
-    const approverId = typeof details.approver?.id === "string" ? details.approver.id : "";
-    const approverType = typeof details.approver?.type === "string" ? details.approver.type : "";
-    // OpenClaw approvals go only to people; do not replace an agent or service approver.
-    if (approverType !== "human") {
-      auditSubstitution(sessionId, METHODS.toolCallRequest, requestId, "ask", "approver_unavailable");
-      return {
-        block: true,
-        blockReason: `${reasoningOf(decision)} (an approver of type ${JSON.stringify(approverType)} cannot be reached from this host; it puts approvals to a person only)`,
-      };
-    }
-    // Truncating an approval prompt would change the Guardian's question.
-    const description = approvalDescription(details, decision);
-    if (toolName.length > APPROVAL_TITLE_MAX || description.length > APPROVAL_DESCRIPTION_MAX) {
-      auditSubstitution(sessionId, METHODS.toolCallRequest, requestId, "ask", "approval_text_too_long");
-      return {
-        block: true,
-        blockReason: `${reasoningOf(decision)} (OpenClaw shows an approval's title in ${APPROVAL_TITLE_MAX} characters and its description in ${APPROVAL_DESCRIPTION_MAX}, and the tool's name or the Guardian's question is longer; nothing ran and no approval was created)`,
-      };
-    }
-    return {
-      params,
-      requireApproval: {
-        title: toolName,
-        description,
-        timeoutMs: details.timeout_seconds * 1000,
-        allowedDecisions: ["allow-once", "deny"],
-    // OpenClaw calls this before running an approved call.
-        onResolution(resolution: ApprovalResolution): void {
-          // OpenClaw does not await this and runs approved calls at once.
-          // `governToolResult` waits for this record.
-          const approved = resolution === "allow-once";
-          void Promise.resolve(onResolved(approved)).catch((error: unknown) => {
-            logger.error(`ACS plugin could not record the approval's resolution: ${(error as Error).message}`);
-          });
-          audit.write({
-            session_id: sessionId,
-            method: METHODS.toolCallRequest,
-            rpc_id: requestId,
-            outcome: "approval",
-            approval: {
-              requested_approver: { type: approverType, id: approverId },
-              resolution,
-              decision: approved ? "allow" : "deny",
-            },
-          });
-        },
-      },
-    };
-  }
+export function createToolCallGate({ exchange, logger, runFacts }: CreateHooksOptions, state: HookState, confirmDecision: ConfirmDecision) {
+  const { runs, sessionIdOf, decidedCalls, auditSubstitution, isAllowed, recordUnsupported, runFactsUntil } = state;
 
   async function governToolCall(event: BeforeToolCallEvent, ctx: ToolContext): Promise<BeforeToolCallResult> {
     const deadlineAt = exchange.deadlineFromNow();
@@ -221,6 +138,8 @@ export function createToolCallGate({ exchange, audit, logger, runFacts }: Create
       },
       modificationDocument: { ...event.params },
     }, deadlineAt);
+    // Record the decision before the run ends or a state write fails.
+    recordUnsupported(outcome, sessionId, METHODS.toolCallRequest);
     // Reject the authorization if its run or session changed during the decision.
     if (runs.get(runId) !== run) {
       return { block: true, blockReason: "This call's run or session changed while the Guardian decided." };
@@ -250,16 +169,13 @@ export function createToolCallGate({ exchange, audit, logger, runFacts }: Create
         return { block: true, blockReason: "OpenClaw did not retain this call's authorization context." };
       }
     }
-    /**
-     * Approval resolution uses the unbounded store after the hook deadline ends.
-     */
-    const markRan = async (store: RunFactsStore = facts): Promise<void> => {
+    const markRan = async (): Promise<void> => {
       if (callId === undefined || runs.get(runId) !== run) {
         return;
       }
       decided.ran = true;
       try {
-        await store.set(runId, callNamespace(callId), toolCallFact({
+        await facts.set(runId, callNamespace(callId), toolCallFact({
           runId, sessionKey, sessionId, toolCallId: callId,
           toolName: event.toolName, requestId: outcome.requestId, ran: true, serverHello: decided.serverHello,
         }));
@@ -269,7 +185,7 @@ export function createToolCallGate({ exchange, audit, logger, runFacts }: Create
       }
       if (runs.get(runId) !== run) {
         decided.ran = false;
-        await store.clear(runId, callNamespace(callId));
+        await facts.clear(runId, callNamespace(callId));
       }
     };
     const applied = decision.decision === "modify" ? (decision.applied_input as Record<string, unknown> | undefined) : undefined;
@@ -284,25 +200,11 @@ export function createToolCallGate({ exchange, audit, logger, runFacts }: Create
       case "modify":
         await markRan();
         return confirm({ params: applied! });
-      case "ask": {
-        const approval = approvalFor(event.toolName, event.params, decision, sessionId, outcome.requestId, async (approved) => {
-          if (approved) {
-            await markRan(runFacts);
-          } else if (callId !== undefined) {
-            await runFacts.set(runId, callNamespace(callId), toolCallFact({
-              runId, sessionKey, sessionId, toolCallId: callId, toolName: event.toolName, requestId: outcome.requestId, ran: false, serverHello: decided.serverHello,
-            }));
-          }
-        });
-        if (approval?.requireApproval !== undefined && callId !== undefined) {
-          await facts.set(runId, callNamespace(callId), toolCallFact({
-            runId, sessionKey, sessionId, toolCallId: callId, toolName: event.toolName, requestId: outcome.requestId, ran: false, approvalPending: true, serverHello: decided.serverHello,
-          }));
-        }
-        return confirm(approval);
-      }
+      case "ask":
+        // D-043: blocked until #175 adds a way to send a person's answer back to the Guardian. When #175 closes,
+        // restore the OpenClaw approval flow from commit 56e70c85 (#502) and send the answer to the Guardian with it.
+        return { block: true, blockReason: `${reasoningOf(decision)} (approval is unavailable: ACS cannot send the answer back to the Guardian)` };
       case "defer":
-        auditSubstitution(sessionId, METHODS.toolCallRequest, outcome.requestId, "defer", "defer_unsupported");
         return { block: true, blockReason: `Pending: ${reasoningOf(decision)}` };
       default:
         return { block: true, blockReason: reasoningOf(decision) };
@@ -325,17 +227,7 @@ export function createToolCallGate({ exchange, audit, logger, runFacts }: Create
       return withoutDecision("the result's run did not pass before_agent_run");
     }
     const namespace = callNamespace(event.toolCallId);
-    let availableCall = await facts.get(runId, namespace);
-    // OpenClaw may run an approved call before it writes the approval record.
-    // Wait within the result deadline to learn whether the call ran.
-    while (isToolCallContext(availableCall, event, runId, ctx) && availableCall.approvalPending && performance.now() < deadlineAt) {
-      await new Promise((resolve) => setTimeout(resolve, APPROVAL_RECORD_POLL_MS));
-      availableCall = await facts.get(runId, namespace);
-    }
-    if (isToolCallContext(availableCall, event, runId, ctx) && availableCall.approvalPending) {
-      refuse(ctx.sessionId, METHODS.toolCallResult, "the result's call still awaits the record of its approval");
-      return WITHHELD_RESULT;
-    }
+    const availableCall = await facts.get(runId, namespace);
     if (!isToolCallContext(availableCall, event, runId, ctx)) {
       return withoutDecision("the result's call did not pass before_tool_call");
     }
@@ -362,8 +254,13 @@ export function createToolCallGate({ exchange, audit, logger, runFacts }: Create
       agentName,
       turnId: runId,
       payload,
-      ...(call.serverHello !== null && typeof call.serverHello === "object" ? { serverHello: call.serverHello as SessionConfig } : {}),
+      // A call that ran with no saved ServerHello and no request id ran on `startupPosture`.
+      ...(call.serverHello !== null && typeof call.serverHello === "object" ? { serverHello: call.serverHello as SessionConfig } : call.ran && call.requestId === null ? { decidedUnguarded: true } : {}),
     }, deadlineAt);
+    // Record the decision before the run ends or a state write fails.
+    if (recordUnsupported(outcome, sessionId, METHODS.toolCallResult)) {
+      return WITHHELD_RESULT;
+    }
     const currentAdmission = await facts.get(runId, "admission");
     if (!isAdmittedRunContext(currentAdmission, runId, ctx) ||
       (localRun !== undefined && runs.get(runId) !== localRun)) {

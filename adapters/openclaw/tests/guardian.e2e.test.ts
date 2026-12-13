@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { createAcsExchange } from "../acs-exchange.ts";
 import { GUARDIAN_APPROVER, writeManifest } from "../demo/guardian.ts";
 import type { AdapterAuditEvent } from "../audit.ts";
-import type { FailurePosture } from "../config.ts";
+import type { FailurePosture, StartupPosture } from "../config.ts";
 import { createGuardianClient, toSessionUuid, type HmacKey } from "../host-adapter.ts";
 import { createHooks } from "../openclaw-hooks.ts";
 import { memoryFailureCounts } from "./memory-failure-counts.ts";
@@ -26,14 +26,14 @@ const KEY: HmacKey = { keyId: "e2e", secret: randomBytes(32) };
 const SENDER = "+15550100";
 const SESSION_KEY = `agent:main:signal:direct:${SENDER}`;
 
-function governed(url: string, failurePosture: FailurePosture = "negotiated") {
+function governed(url: string, failurePosture: FailurePosture = "proceed", startupPosture: StartupPosture = "proceed") {
   const sessionId = crypto.randomUUID();
   const audit: AdapterAuditEvent[] = [];
   const sink = { path: "memory", write: (event: AdapterAuditEvent) => (audit.push(event), true) };
   const errors: string[] = [];
   const hooks = createHooks({
     config: { maxUndecidedMessages: 20, maxAttachmentBytes: 524_288 },
-    exchange: createAcsExchange({ client: createGuardianClient(url, { hmacKey: KEY }), hmacKey: KEY, audit: sink, failurePosture, deadlineMs: 8000, failureCounts: memoryFailureCounts() }),
+    exchange: createAcsExchange({ client: createGuardianClient(url, { hmacKey: KEY }), hmacKey: KEY, audit: sink, failurePosture, startupPosture, deadlineMs: 8000, failureCounts: memoryFailureCounts() }),
     audit: sink,
     logger: { error: (message) => errors.push(message) },
     runFacts: memoryRunFacts(),
@@ -93,7 +93,7 @@ for (const launcher of [typescript, go]) {
     });
 
     it("gets an answer to system/ping, unsigned, as §13 allows", async () => {
-      const exchange = createAcsExchange({ client: createGuardianClient(proxy.url, { hmacKey: KEY }), hmacKey: KEY, audit: { path: "memory", write: () => true }, failurePosture: "negotiated", deadlineMs: 8000, failureCounts: memoryFailureCounts() });
+      const exchange = createAcsExchange({ client: createGuardianClient(proxy.url, { hmacKey: KEY }), hmacKey: KEY, audit: { path: "memory", write: () => true }, failurePosture: "proceed", startupPosture: "proceed", deadlineMs: 8000, failureCounts: memoryFailureCounts() });
       await exchange.ping();
       expect(proxy.envelopes.some((envelope) => envelope.method === "system/ping")).toBe(true);
     });
@@ -142,8 +142,8 @@ for (const launcher of [typescript, go]) {
       expect(audit.at(-1)).toMatchObject({ outcome: "blocked", posture: "proceed", failure: { kind: "signature_invalid" } });
     });
 
-    it("blocks under failurePosture closed when the Guardian is unreachable, recorded as the host's posture", async () => {
-      const { admit, audit } = governed("http://127.0.0.1:1/acs", "closed");
+    it("blocks by default when the Guardian is unreachable at the start", async () => {
+      const { admit, audit } = governed("http://127.0.0.1:1/acs", "closed", "refuse");
       expect(await admit()).toMatchObject({ outcome: "block" });
       expect(audit[0]).toMatchObject({ outcome: "blocked", posture: "deny", posture_source: "host" });
     });
@@ -175,22 +175,13 @@ for (const launcher of [typescript, go]) {
           expect(askingProxy.envelopes.map(specificationFailure).filter((reason) => reason !== undefined)).toEqual([]);
         });
 
-        it.each<["allow-once" | "deny", "allow" | "deny"]>([
-          ["allow-once", "allow"],
-          ["deny", "deny"],
-        ])("puts the call to a person, and applies and records %s", async (resolution, decision) => {
+        it("blocks ask and records ask_unsupported, with no approval prompt", async () => {
           const { admit, call, audit } = governed(askingProxy.url);
           await admit();
           const answer = await call("call-5", "ls");
-          expect(answer).toMatchObject({ params: { command: "ls" }, requireApproval: { title: "exec", allowedDecisions: ["allow-once", "deny"] } });
-          expect(answer?.requireApproval?.description).toEqual(expect.any(String));
-          expect(answer?.requireApproval?.description).not.toContain("Call:");
-          await answer!.requireApproval!.onResolution!(resolution);
-          expect(audit.at(-1)).toMatchObject({
-            outcome: "approval",
-            method: "steps/toolCallRequest",
-            approval: { requested_approver: { type: "human", id: GUARDIAN_APPROVER }, resolution, decision },
-          });
+          expect(answer).toMatchObject({ block: true, blockReason: expect.stringContaining("approval is unavailable") });
+          expect(answer).not.toHaveProperty("requireApproval");
+          expect(audit.at(-1)).toMatchObject({ outcome: "substituted", method: "steps/toolCallRequest", substituted: { decision: "ask", reason_code: "ask_unsupported" } });
         });
       });
     }

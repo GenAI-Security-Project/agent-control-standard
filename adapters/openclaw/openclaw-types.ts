@@ -38,8 +38,6 @@ export type ReplyDispatchResult = Awaited<ReturnType<ReplyDispatch>>;
 export type BeforeToolCallEvent = Pick<Parameters<BeforeToolCall>[0], "toolName" | "params" | "runId" | "toolCallId">;
 export type ToolContext = Pick<Parameters<BeforeToolCall>[1], "runId" | "sessionKey" | "sessionId" | "toolCallId">;
 export type BeforeToolCallResult = Awaited<ReturnType<BeforeToolCall>>;
-export type RequireApproval = NonNullable<Exclude<BeforeToolCallResult, void | undefined>["requireApproval"]>;
-export type ApprovalResolution = Parameters<NonNullable<RequireApproval["onResolution"]>>[0];
 
 export type AfterToolCallEvent = Pick<Parameters<AfterToolCall>[0], "toolName" | "runId" | "toolCallId"> & Partial<Pick<Parameters<AfterToolCall>[0], "result">>;
 export type AfterToolCallContext = Pick<Parameters<AfterToolCall>[1], "runId" | "toolCallId">;

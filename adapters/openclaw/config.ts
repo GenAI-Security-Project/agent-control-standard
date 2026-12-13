@@ -9,12 +9,17 @@ import { DEFAULT_TIMEOUT_MS, type HmacKey } from "./host-adapter.ts";
 /** Time reserved from each hook deadline to record the Guardian's answer in OpenClaw state. */
 export const STATE_RESERVE_MS = 250;
 
-export type FailurePosture = "closed" | "negotiated";
+/** How to handle a missing decision after the handshake (§6.4). */
+export type FailurePosture = "closed" | "proceed";
+
+/** How to handle a failed first handshake (§4.1). */
+export type StartupPosture = "refuse" | "proceed";
 
 export type PluginConfig = {
   guardianUrl: string;
   hmacKey: HmacKey;
   failurePosture: FailurePosture;
+  startupPosture: StartupPosture;
   /** Maximum time for a hook's Guardian requests, including handshakes. */
   deadlineMs: number;
   /** Timeout requested from OpenClaw for each hook; longer than `deadlineMs`. */
@@ -32,8 +37,9 @@ export type PluginConfig = {
 export const MIN_SECRET_BYTES = 32;
 
 const DEFAULTS = {
-  // ACS's own default: the posture the Guardian negotiates applies.
-  failurePosture: "negotiated",
+  // Block by default; only the operator can choose `proceed` (D-036, D-045).
+  failurePosture: "closed",
+  startupPosture: "refuse",
   // OpenClaw's own default for its modifying hooks (src/plugins/hooks.ts).
   hookTimeoutMs: 15_000,
   pingIntervalMs: 30_000,
@@ -49,6 +55,7 @@ const KNOWN_KEYS = new Set([
   "hmacSecretFile",
   "hmacSecretEnv",
   "failurePosture",
+  "startupPosture",
   "deadlineMs",
   "hookTimeoutMs",
   "pingIntervalMs",
@@ -141,8 +148,12 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env):
   const secret = readSecret(raw, env, problems);
 
   const failurePosture = raw.failurePosture ?? DEFAULTS.failurePosture;
-  if (failurePosture !== "closed" && failurePosture !== "negotiated") {
-    problems.push('"failurePosture" must be "closed" or "negotiated"');
+  if (failurePosture !== "closed" && failurePosture !== "proceed") {
+    problems.push('"failurePosture" must be "closed" or "proceed"');
+  }
+  const startupPosture = raw.startupPosture ?? DEFAULTS.startupPosture;
+  if (startupPosture !== "refuse" && startupPosture !== "proceed") {
+    problems.push('"startupPosture" must be "refuse" or "proceed"');
   }
   const deadlineMs = raw.deadlineMs ?? DEFAULT_TIMEOUT_MS;
   if (typeof deadlineMs !== "number" || !Number.isInteger(deadlineMs) || deadlineMs <= STATE_RESERVE_MS) {
@@ -178,6 +189,7 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env):
     guardianUrl: raw.guardianUrl as string,
     hmacKey: { keyId: raw.hmacKeyId as string, secret },
     failurePosture: failurePosture as FailurePosture,
+    startupPosture: startupPosture as StartupPosture,
     deadlineMs: deadlineMs as number,
     hookTimeoutMs: hookTimeoutMs as number,
     pingIntervalMs: pingIntervalMs as number,

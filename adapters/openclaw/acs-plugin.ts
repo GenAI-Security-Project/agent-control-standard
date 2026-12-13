@@ -215,6 +215,7 @@ function hooksFor(api: PluginApi): { hooks: Hooks; hookTimeoutMs?: number; liven
       hmacKey: config.hmacKey,
       audit,
       failurePosture: config.failurePosture,
+      startupPosture: config.startupPosture,
       deadlineMs: config.deadlineMs,
       failureCounts: failureCountsFor(api),
     });
