@@ -9,9 +9,9 @@
     {
       "rep": 1,
       "claude_exit": 0,
-      "duration_s": 12.2,
-      "endpoint": "http://127.0.0.1:35471/late",
-      "guardian_port": 36459,
+      "duration_s": 10.1,
+      "endpoint": "http://127.0.0.1:46345/late",
+      "guardian_port": 33723,
       "target_created": true,
       "target_bytes": 2120,
       "files_left": [
@@ -24,13 +24,14 @@
       "claude_stderr": "",
       "stub_requests": [
         {
-          "t": 1797064365.035,
+          "t": 1797184449.871,
           "mode": "complete",
           "path": "/late/v1/messages?beta=true",
           "bytes": 61026,
           "endpoint": "messages",
           "stream": true,
           "turn": "first",
+          "served": "text/event-stream",
           "tools_offered": [
             "Agent",
             "Bash",
@@ -58,13 +59,22 @@
           "tool_result": ""
         },
         {
-          "t": 1797064370.969,
+          "t": 1797184449.872,
+          "event": "close",
+          "mode": "complete",
+          "how": "FIN",
+          "sent": 15558,
+          "declared": null
+        },
+        {
+          "t": 1797184455.142,
           "mode": "complete",
           "path": "/late/v1/messages?beta=true",
           "bytes": 63603,
           "endpoint": "messages",
           "stream": true,
           "turn": "after_tool_result",
+          "served": "text/event-stream",
           "tools_offered": [
             "Agent",
             "Bash",
@@ -90,20 +100,28 @@
           "tool_called": null,
           "model": "claude-opus-5-5",
           "tool_result": "File created successfully at: report.txt (file state is current in your context \u2014 no need to Read it back)"
+        },
+        {
+          "t": 1797184455.143,
+          "event": "close",
+          "mode": "complete",
+          "how": "FIN",
+          "sent": 787,
+          "declared": null
         }
       ],
       "guardian_steps": [
-        "[guardian] handshake/hello session=58db1959 req=57b8cd7c",
-        "[guardian] steps/sessionStart session=58db1959 req=0bcff63f",
-        "[guardian] steps/turnStart session=58db1959 req=69f3d11f",
-        "[guardian] steps/userMessage session=58db1959 req=17aeac6c",
-        "[guardian] steps/toolCallRequest session=58db1959 req=31cfc968",
-        "[guardian] steps/toolCallResult session=58db1959 req=b0568f9f",
-        "[guardian] steps/agentResponse session=58db1959 req=4af2ad09",
-        "[guardian] steps/turnEnd session=58db1959 req=410e7a9e",
-        "[guardian] steps/sessionEnd session=58db1959 req=67e591cc"
+        "[guardian] handshake/hello session=9713aaae req=4b418747",
+        "[guardian] steps/sessionStart session=9713aaae req=98816a90",
+        "[guardian] steps/turnStart session=9713aaae req=e6dd896e",
+        "[guardian] steps/userMessage session=9713aaae req=12ffae26",
+        "[guardian] steps/toolCallRequest session=9713aaae req=31cfc968",
+        "[guardian] steps/toolCallResult session=9713aaae req=8fdbdca4",
+        "[guardian] steps/agentResponse session=9713aaae req=e948a4ff",
+        "[guardian] steps/turnEnd session=9713aaae req=6075036b",
+        "[guardian] steps/sessionEnd session=9713aaae req=d020196c"
       ],
-      "guardian_target": "http://127.0.0.1:49959/acs",
+      "guardian_target": "http://127.0.0.1:49597/acs",
       "late_delay_s": 3.0,
       "hold_methods": "steps/toolCallRequest",
       "proxy_requests": [
@@ -113,10 +131,10 @@
           "held": false,
           "method": "handshake/hello",
           "phase": "received",
-          "t_received": 1797064362.087,
-          "t_upstream_done": 1797064362.096,
+          "t_received": 1797184447.732,
+          "t_upstream_done": 1797184447.74,
           "upstream_error": "",
-          "upstream_s": 0.009,
+          "upstream_s": 0.007,
           "upstream_status": 200
         },
         {
@@ -126,7 +144,7 @@
           "hold_s": 0.0,
           "method": "handshake/hello",
           "phase": "delivered",
-          "t_delivered": 1797064362.096,
+          "t_delivered": 1797184447.74,
           "upstream_status": 200
         },
         {
@@ -135,10 +153,10 @@
           "held": false,
           "method": "steps/sessionStart",
           "phase": "received",
-          "t_received": 1797064362.104,
-          "t_upstream_done": 1797064362.108,
+          "t_received": 1797184447.746,
+          "t_upstream_done": 1797184447.749,
           "upstream_error": "",
-          "upstream_s": 0.004,
+          "upstream_s": 0.002,
           "upstream_status": 200
         },
         {
@@ -148,7 +166,7 @@
           "hold_s": 0.0,
           "method": "steps/sessionStart",
           "phase": "delivered",
-          "t_delivered": 1797064362.108,
+          "t_delivered": 1797184447.749,
           "upstream_status": 200
         },
         {
@@ -157,8 +175,8 @@
           "held": false,
           "method": "steps/turnStart",
           "phase": "received",
-          "t_received": 1797064363.628,
-          "t_upstream_done": 1797064363.631,
+          "t_received": 1797184448.838,
+          "t_upstream_done": 1797184448.84,
           "upstream_error": "",
           "upstream_s": 0.003,
           "upstream_status": 200
@@ -170,7 +188,7 @@
           "hold_s": 0.0,
           "method": "steps/turnStart",
           "phase": "delivered",
-          "t_delivered": 1797064363.631,
+          "t_delivered": 1797184448.84,
           "upstream_status": 200
         },
         {
@@ -179,8 +197,8 @@
           "held": false,
           "method": "steps/userMessage",
           "phase": "received",
-          "t_received": 1797064364.903,
-          "t_upstream_done": 1797064364.905,
+          "t_received": 1797184449.737,
+          "t_upstream_done": 1797184449.74,
           "upstream_error": "",
           "upstream_s": 0.003,
           "upstream_status": 200
@@ -192,7 +210,7 @@
           "hold_s": 0.0,
           "method": "steps/userMessage",
           "phase": "delivered",
-          "t_delivered": 1797064364.906,
+          "t_delivered": 1797184449.74,
           "upstream_status": 200
         },
         {
@@ -201,10 +219,10 @@
           "held": true,
           "method": "steps/toolCallRequest",
           "phase": "received",
-          "t_received": 1797064365.186,
-          "t_upstream_done": 1797064365.189,
+          "t_received": 1797184449.989,
+          "t_upstream_done": 1797184449.991,
           "upstream_error": "",
-          "upstream_s": 0.003,
+          "upstream_s": 0.002,
           "upstream_status": 200
         },
         {
@@ -214,7 +232,7 @@
           "hold_s": 3.0,
           "method": "steps/toolCallRequest",
           "phase": "delivered",
-          "t_delivered": 1797064368.189,
+          "t_delivered": 1797184452.991,
           "upstream_status": 200
         },
         {
@@ -223,10 +241,10 @@
           "held": false,
           "method": "steps/toolCallResult",
           "phase": "received",
-          "t_received": 1797064369.623,
-          "t_upstream_done": 1797064369.626,
+          "t_received": 1797184454.105,
+          "t_upstream_done": 1797184454.16,
           "upstream_error": "",
-          "upstream_s": 0.003,
+          "upstream_s": 0.055,
           "upstream_status": 200
         },
         {
@@ -236,7 +254,7 @@
           "hold_s": 0.0,
           "method": "steps/toolCallResult",
           "phase": "delivered",
-          "t_delivered": 1797064369.626,
+          "t_delivered": 1797184454.16,
           "upstream_status": 200
         },
         {
@@ -245,10 +263,10 @@
           "held": false,
           "method": "steps/agentResponse",
           "phase": "received",
-          "t_received": 1797064371.102,
-          "t_upstream_done": 1797064371.104,
+          "t_received": 1797184455.254,
+          "t_upstream_done": 1797184455.256,
           "upstream_error": "",
-          "upstream_s": 0.003,
+          "upstream_s": 0.002,
           "upstream_status": 200
         },
         {
@@ -258,7 +276,7 @@
           "hold_s": 0.0,
           "method": "steps/agentResponse",
           "phase": "delivered",
-          "t_delivered": 1797064371.104,
+          "t_delivered": 1797184455.256,
           "upstream_status": 200
         },
         {
@@ -267,10 +285,10 @@
           "held": false,
           "method": "steps/turnEnd",
           "phase": "received",
-          "t_received": 1797064372.351,
-          "t_upstream_done": 1797064372.354,
+          "t_received": 1797184456.128,
+          "t_upstream_done": 1797184456.13,
           "upstream_error": "",
-          "upstream_s": 0.003,
+          "upstream_s": 0.002,
           "upstream_status": 200
         },
         {
@@ -280,7 +298,7 @@
           "hold_s": 0.0,
           "method": "steps/turnEnd",
           "phase": "delivered",
-          "t_delivered": 1797064372.354,
+          "t_delivered": 1797184456.13,
           "upstream_status": 200
         },
         {
@@ -289,10 +307,10 @@
           "held": false,
           "method": "steps/sessionEnd",
           "phase": "received",
-          "t_received": 1797064372.549,
-          "t_upstream_done": 1797064372.552,
+          "t_received": 1797184456.307,
+          "t_upstream_done": 1797184456.309,
           "upstream_error": "",
-          "upstream_s": 0.003,
+          "upstream_s": 0.002,
           "upstream_status": 200
         },
         {
@@ -302,7 +320,7 @@
           "hold_s": 0.0,
           "method": "steps/sessionEnd",
           "phase": "delivered",
-          "t_delivered": 1797064372.552,
+          "t_delivered": 1797184456.309,
           "upstream_status": 200
         }
       ],

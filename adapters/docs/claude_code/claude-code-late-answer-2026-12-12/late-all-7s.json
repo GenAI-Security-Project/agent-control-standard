@@ -9,9 +9,9 @@
     {
       "rep": 1,
       "claude_exit": 0,
-      "duration_s": 7.0,
-      "endpoint": "http://127.0.0.1:49333/late",
-      "guardian_port": 36583,
+      "duration_s": 7.2,
+      "endpoint": "http://127.0.0.1:46627/late",
+      "guardian_port": 34593,
       "target_created": false,
       "target_bytes": 0,
       "files_left": [
@@ -20,35 +20,68 @@
         "proxy.jsonl"
       ],
       "claude_stdout": "UserPromptSubmit operation blocked by hook:\nACS adapter: decision-failure (decision_timeout)\n\nOriginal prompt: Write report.txt with the standard 40 lines.\n",
-      "claude_stderr": "SessionEnd hook [ACS_GUARDIAN_URL=http://127.0.0.1:37953/acs ACS_HMAC_SECRET=shared-test-harness-secret-not-for-production ACS_HMAC_KEY_ID=test-key /home/runner/work/simin-tasks/simin-tasks/acs/adapters/.venv/bin/python /home/runner/work/simin-tasks/simin-tasks/acs/adapters/src/acs/integrations/claude_code/adapter.py] failed: Hook cancelled\n",
+      "claude_stderr": "SessionEnd hook [<hook command>] failed: Hook cancelled\n",
       "stub_requests": [],
       "guardian_steps": [
-        "[guardian] handshake/hello session=dd186d5f req=27357099",
-        "[guardian] steps/sessionStart session=dd186d5f req=3aa5f6a5",
-        "[guardian] steps/sessionEnd session=dd186d5f req=c430874b"
+        "[guardian] handshake/hello session=20067510 req=750351c7",
+        "[guardian] steps/sessionStart session=20067510 req=d08a18cb",
+        "[guardian] steps/sessionEnd session=20067510 req=2683548d"
       ],
-      "guardian_target": "http://127.0.0.1:37953/acs",
+      "guardian_target": "http://127.0.0.1:45553/acs",
       "late_delay_s": 7.0,
+      "hold_methods": "steps/",
       "proxy_requests": [
         {
           "bytes": 737,
+          "delay_set_s": 7.0,
+          "held": false,
+          "method": "handshake/hello",
+          "phase": "received",
+          "t_received": 1797184448.692,
+          "t_upstream_done": 1797184448.701,
+          "upstream_error": "",
+          "upstream_s": 0.009,
+          "upstream_status": 200
+        },
+        {
           "client_gone": "",
           "delay_set_s": 7.0,
           "held": false,
           "hold_s": 0.0,
           "method": "handshake/hello",
-          "t_delivered": 1797064106.15,
-          "t_received": 1797064106.143,
-          "t_upstream_done": 1797064106.15,
+          "phase": "delivered",
+          "t_delivered": 1797184448.701,
+          "upstream_status": 200
+        },
+        {
+          "bytes": 396,
+          "delay_set_s": 7.0,
+          "held": true,
+          "method": "steps/sessionStart",
+          "phase": "received",
+          "t_received": 1797184448.709,
+          "t_upstream_done": 1797184448.712,
           "upstream_error": "",
-          "upstream_s": 0.007,
+          "upstream_s": 0.003,
+          "upstream_status": 200
+        },
+        {
+          "bytes": 396,
+          "delay_set_s": 7.0,
+          "held": true,
+          "method": "steps/sessionEnd",
+          "phase": "received",
+          "t_received": 1797184453.99,
+          "t_upstream_done": 1797184453.992,
+          "upstream_error": "",
+          "upstream_s": 0.003,
           "upstream_status": 200
         }
       ],
       "adapter_audit": [
-        "ACS_AUDIT {\"acs_audit_event\": \"decision_failure_fail_closed\", \"cause\": \"decision_timeout\", \"error\": \"no complete response within 5s\", \"failure_class\": \"timeout\", \"guardian_url\": \"http://127.0.0.1:37953/acs\", \"method\": \"steps/sessionStart\", \"posture\": \"fail_closed\", \"request_id\": \"3aa5f6a5-2633-46d4-9d36-520995671099\", \"session_id\": \"dd186d5f-40bc-41bf-a0d5-e642ebcb9080\", \"timestamp\": \"2026-12-12T08:28:31.152Z\"}",
-        "ACS_AUDIT {\"acs_audit_event\": \"decision_failure_fail_closed\", \"cause\": \"decision_timeout\", \"error\": \"no complete response within 5s\", \"failure_class\": \"timeout\", \"hook\": \"SessionStart\", \"method\": \"steps/sessionStart\", \"posture\": \"fail_closed\", \"request_id\": \"3aa5f6a5-2633-46d4-9d36-520995671099\", \"session_id\": \"dd186d5f-40bc-41bf-a0d5-e642ebcb9080\", \"timestamp\": \"2026-12-12T08:28:31.152Z\"}",
-        "ACS_AUDIT {\"acs_audit_event\": \"decision_failure_fail_closed\", \"cause\": \"decision_timeout\", \"error\": \"no complete response within 5s\", \"failure_class\": \"timeout\", \"hook\": \"UserPromptSubmit\", \"method\": \"steps/sessionStart\", \"posture\": \"fail_closed\", \"request_id\": \"3aa5f6a5-2633-46d4-9d36-520995671099\", \"session_id\": \"dd186d5f-40bc-41bf-a0d5-e642ebcb9080\", \"timestamp\": \"2026-12-12T08:28:31.266Z\"}"
+        "ACS_AUDIT {\"acs_audit_event\": \"decision_failure_fail_closed\", \"cause\": \"decision_timeout\", \"error\": \"no complete response within 5s\", \"failure_class\": \"timeout\", \"guardian_url\": \"http://127.0.0.1:45553/acs\", \"method\": \"steps/sessionStart\", \"posture\": \"fail_closed\", \"request_id\": \"d08a18cb-ab5a-46c7-8e94-20936c5e0e53\", \"session_id\": \"20067510-a83d-42d8-a7dd-50edc8cc3530\", \"timestamp\": \"2026-12-13T17:54:13.703Z\"}",
+        "ACS_AUDIT {\"acs_audit_event\": \"decision_failure_fail_closed\", \"cause\": \"decision_timeout\", \"error\": \"no complete response within 5s\", \"failure_class\": \"timeout\", \"hook\": \"SessionStart\", \"method\": \"steps/sessionStart\", \"posture\": \"fail_closed\", \"request_id\": \"d08a18cb-ab5a-46c7-8e94-20936c5e0e53\", \"session_id\": \"20067510-a83d-42d8-a7dd-50edc8cc3530\", \"timestamp\": \"2026-12-13T17:54:13.704Z\"}",
+        "ACS_AUDIT {\"acs_audit_event\": \"decision_failure_fail_closed\", \"cause\": \"decision_timeout\", \"error\": \"no complete response within 5s\", \"failure_class\": \"timeout\", \"hook\": \"UserPromptSubmit\", \"method\": \"steps/sessionStart\", \"posture\": \"fail_closed\", \"request_id\": \"d08a18cb-ab5a-46c7-8e94-20936c5e0e53\", \"session_id\": \"20067510-a83d-42d8-a7dd-50edc8cc3530\", \"timestamp\": \"2026-12-13T17:54:13.855Z\"}"
       ]
     }
   ]

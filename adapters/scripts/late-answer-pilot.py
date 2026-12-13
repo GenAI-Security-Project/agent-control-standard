@@ -1,7 +1,7 @@
 """One conformance run against a real client, without touching the ACS tree.
 
     real Claude Code  ->  ACS claude_code adapter (hook)  ->  example Guardian
-                      ->  a controlled Anthropic /v1/messages endpoint (late-answer-stub-endpoint.py)
+                      ->  a controlled Anthropic /v1/messages endpoint (stub-anthropic-endpoint.py)
 
 The ACS checkout under --acs is used as-is: it is imported from, never patched, so the version
 under test is exactly the commit named in the output. The endpoint is the only thing that fakes
@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -51,6 +52,21 @@ def _wait_listening(line_reader, timeout: float) -> None:
     raise RuntimeError("stub endpoint did not announce itself")
 
 
+def _redact(text: str, acs: Path, signing: dict[str, str]) -> str:
+    """Strip the hook's secret and this checkout's paths from what the client echoes back.
+
+    The hook command carries its environment as arguments, and the client prints that command when
+    a hook fails. That makes stderr the one place a capture can pick up the test secret and the
+    runner's paths. Neither is needed to read a run, so the whole bracketed command is replaced.
+    """
+    for value in sorted((v for k, v in signing.items() if "SECRET" in k and v), key=len, reverse=True):
+        text = text.replace(value, "<redacted>")
+    text = re.sub(r"\[[^\]]*ACS_[^\]]*\]", "[<hook command>]", text)
+    for root in (str(Path(acs).resolve()), str(Path(sys.executable).parent.parent)):
+        text = text.replace(root, "<acs>")
+    return text
+
+
 def _git(path: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True).stdout.strip()
 
@@ -58,7 +74,7 @@ def _git(path: Path, *args: str) -> str:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--acs", required=True, help="path to the ACS adapters/ directory")
-    ap.add_argument("--stub", required=True, help="path to late-answer-stub-endpoint.py")
+    ap.add_argument("--stub", required=True, help="path to stub-anthropic-endpoint.py")
     ap.add_argument("--mode", default="complete",
                     choices=("complete", "length", "drop", "reset", "loop", "late"))
     ap.add_argument("--reps", type=int, default=3)
@@ -166,8 +182,8 @@ def main(argv: list[str]) -> int:
             "target_created": target.exists(),
             "target_bytes": target.stat().st_size if target.exists() else 0,
             "files_left": sorted(str(p.relative_to(work)) for p in work.rglob("*") if p.is_file()),
-            "claude_stdout": (out or "")[-2000:],
-            "claude_stderr": (err or "")[-800:],
+            "claude_stdout": _redact(out or "", acs, signing)[-2000:],
+            "claude_stderr": _redact(err or "", acs, signing)[-800:],
             "stub_requests": [json.loads(ln) for ln in stub_log.read_text().splitlines()] if stub_log.exists() else [],
             "guardian_steps": steps,
             "guardian_target": guardian_target,

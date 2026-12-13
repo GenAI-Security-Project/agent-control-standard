@@ -10,7 +10,7 @@ The upstream call is made immediately, so the decision exists before the client 
 what is delayed is delivery, not computation. That is the shape #434 item 3 asks about — a
 decision that arrives after the shim has given up on it.
 
-    python late_proxy.py <port> <upstream_url> <delay_seconds>
+    python late-answer-proxy.py <port> <upstream_url> <delay_seconds> [hold_prefixes]
 
 Writes one JSON line per request to $BENCH_LOG when that is set.
 """
