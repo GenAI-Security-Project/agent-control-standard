@@ -177,31 +177,39 @@ const legacy = { bomFormat: 'CycloneDX', specVersion: '1.6' };
 const model = { type: 'machine-learning-model', name: 'Model', version: '1', 'bom-ref': 'model' };
 const writeJson = (directory, name, value) => writeFile(join(directory, name), JSON.stringify(value));
 
-test('capture indexes report invalid series and unavailable captures with their paths', async (t) => {
+test('capture indexes accept standalone exports and report invalid series and unavailable captures', async (t) => {
   const directory = await temporaryInventory(t);
   await mkdir(join(directory, 'nested'));
   await writeJson(directory, 'capture-index.json', {});
   await writeJson(directory, 'nested/capture-index.json', {series: [{captures: [
     {file: 'available.acs.json', label: 'Available capture'},
     {file: 'mistyped.acs.json'}, {file: 'oversized.acs.json'},
+    {file: 'standalone.cdx.json'},
   ]}]});
   await writeJson(directory, 'nested/available.acs.json', capture);
+  await writeJson(directory, 'nested/standalone.cdx.json', draft);
   await writeFile(join(directory, 'nested/oversized.acs.json'), JSON.stringify(capture).padEnd(1024 * 1024 + 1));
   const { inventories, notices } = await discover([['inventory', directory]]);
   assert.equal(inventories[0].label, 'Available capture');
+  assert.equal(inventories[1].cdxFile, 'inventory/nested/standalone.cdx.json');
+  assert.ok(notices.every((notice) => !notice.includes('standalone.cdx.json')));
   assert.ok(notices.includes('inventory/capture-index.json · Expected a series array.'));
   assert.ok(notices.includes('inventory/nested/capture-index.json · $.series[0].captures[1] has an unavailable capture inventory/nested/mistyped.acs.json.'));
   assert.ok(notices.includes('inventory/nested/capture-index.json · $.series[0].captures[2] has an unavailable capture inventory/nested/oversized.acs.json. It was skipped because of the 1 MiB per-file limit.'));
 });
 
 test('CycloneDX standalone agent IDs are scoped to inventory subjects', async (t) => {
-  const roots = await inventoryRoot(t, {'agents.cdx.json': {...draft, inventories: [
-    {subject: {refId: 'first'}, components: [{refId: 'second', type: 'application'}]},
-    {subject: {refId: 'second'}},
-    {subject: {refId: 'duplicate'}}, {subject: {refId: 'duplicate'}},
-  ]}});
+  const roots = await inventoryRoot(t, {
+    'agents.cdx.json': {...draft, inventories: [
+      {subject: {refId: 'first'}, components: [{refId: 'second', type: 'application'}]},
+      {subject: {refId: 'second'}},
+      {subject: {refId: 'duplicate'}}, {subject: {refId: 'duplicate'}},
+    ]},
+    'other.cdx.json': {...draft, inventories: [{subject: {refId: 'second'}}]},
+  });
   const {inventories, notices} = await discover(roots);
-  assert.deepEqual(inventories.map(({inventoryIndex}) => inventoryIndex), [0, 1]);
+  assert.deepEqual(inventories.map(({id}) => id),
+    ['inventory/agents.cdx.json#inventory-0', 'inventory/agents.cdx.json#inventory-1', 'inventory/other.cdx.json#inventory-0']);
   assert.equal(notices.length, 2);
   assert.ok(notices.every((notice) => notice.includes('ambiguous inventory subject refId "duplicate"')));
 });

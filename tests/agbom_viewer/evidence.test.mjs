@@ -312,13 +312,14 @@ test('a percent-encoded BOM-Link fragment identifies the same model component as
   const conflicting = { ...aibom, components: [spelled('abc1234', 'a%20b'), spelled('fff9999', 'a b')] };
   assert.equal(inspectModelIdentity(model, { record: {}, aibom: conflicting, aibomFile: 'model.aibom.json' },
     [{ ...parseBomLink(document + '#a%20b'), path: '$' }]).detail, 'Model entries share a BOM reference but record different identity fields.');
-  // A subject repeated in the other encoding stays its own entry, so a
-  // reference only the subject carries still finds it.
+  // The subject and listed copy collapse, keeping the subject's extra alias.
   const subject = { ...aibom, metadata: { component: { ...spelled('abc1234', 'a%20b'), refId: 'subject-only' } },
     components: [spelled('abc1234', 'a b')] };
-  assert.equal(modelEntries(subject).length, 2);
+  assert.deepEqual(modelEntries(subject), [{entry: subject.metadata.component, path: ['metadata', 'component']}]);
   assert.equal(inspectModelIdentity(model, { record: { aibom: 'model.aibom.json', aibomComponentRef: 'subject-only' }, aibom: subject })
     .entry, subject.metadata.component);
+  assert.equal(inspectModelIdentity(model, { record: { aibom: 'model.aibom.json' }, aibom: subject },
+    [parseBomLink(document + '#a b')]).entry, subject.metadata.component);
   // A malformed escape rejects the component fragment and matches nothing, without throwing.
   const malformed = parseBomLink(document + '#pkg%E0%A4%A');
   assert.equal(malformed.fragment, null);
@@ -470,6 +471,22 @@ test('one non-empty BOM reference deduplicates a model repeated across both loca
   }
 });
 
+test('a duplicate model keeps its extra refId while conflicting aliases stay distinct', () => {
+  const subject = {...entry, refId: 'subject-alias'};
+  const aibom = {metadata: {component: subject}, components: [entry]};
+  for (const selector of [undefined, componentRef, subject.refId]) {
+    const result = identity(aibom, selector);
+    assert.equal(result.status, matching);
+    assert.deepEqual(result.path, ['metadata', 'component']);
+  }
+  const distinct = {...aibom, components: [{...entry, refId: 'listed-alias'}]};
+  assert.equal(identity(distinct).status, 'Insufficient evidence');
+  assert.deepEqual(identity(distinct, subject.refId).path, ['metadata', 'component']);
+  assert.deepEqual(identity(distinct, 'listed-alias').path, ['components', 0]);
+  const conflicting = {...aibom, components: [{...entry, version: 'abc1235'}]};
+  assert.equal(identity(conflicting, subject.refId).status, 'Mismatch');
+});
+
 test('a shared BOM reference preserves different model identity fields with their source paths', () => {
   const entryWithCommit = {
     ...entry,
@@ -579,6 +596,16 @@ test('a plain association selector finds the fragment recorded in a whole BOM-Li
     assert.equal(outcome.status, matching);
     assert.equal(outcome.entry, selected);
   }
+});
+
+test('a plain selector prefers all exact model references before looking at whole-link fragments', () => {
+  const exact = {...entry, 'bom-ref': 'Model'};
+  const whole = linkedModel.components[0];
+  assert.equal(identity({components: [whole, exact]}, 'Model').entry, exact);
+  assert.equal(identity(linkedModel, 'Model').entry, whole);
+  assert.equal(identity({components: [whole, exact, {...entry, refId: 'Model'}]}, 'Model').status, 'Insufficient evidence');
+  assert.equal(identity({components: [whole, {...whole, 'bom-ref': bomLink.replace('/1', '/2') + '#Model'}]},
+    'Model').status, 'Insufficient evidence');
 });
 
 test('metadata and listed model copies collapse when whole BOM-Links differ only in encoding', () => {

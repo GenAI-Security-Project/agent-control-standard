@@ -1,6 +1,6 @@
 # Checking a Transcript With acs-verify
 
-`acs-verify` checks a Guardian session after the fact, with nothing but the transcript and the Guardian's key document. It recomputes the audit chain, verifies every decision signature, checks that each answer belongs to the request before it, and checks that the signing key was valid when the request was made. It names the first line that fails. It ships in release 0.1.5.
+`acs-verify` checks a Guardian session after the fact, with nothing but the transcript and the Guardian's key document. It recomputes the audit chain, verifies every decision signature, checks that each answer belongs to the request before it, and checks that the signing key was valid when the request was made. It names the first line that fails. It ships in release 0.1.6.
 
 Before it, only the example Guardian computed its chain (`compute_entry_hash` in `acs/guardian/example_guardian.py`). `acs-verify` lets someone other than the Guardian that wrote a log check it.
 

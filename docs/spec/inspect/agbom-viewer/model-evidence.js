@@ -22,9 +22,16 @@ const agbomModelEvidence = (() => {
     ];
     if (subject?.type !== 'machine-learning-model') return listed;
     const duplicates = listed.filter(({entry}) => shareModelReference(subject, entry));
-    return duplicates.some(({entry}) => modelReferences(subject).every((reference) => hasModelReference(entry, reference))) &&
-      duplicates.every(({entry}) => sameModelIdentity(subject, entry))
-      ? listed : [{entry: subject, path: subjectPath}, ...listed];
+    const subjectEntry = {entry: subject, path: subjectPath};
+    const references = modelReferences(subject);
+    if (duplicates.every(({entry}) => sameModelIdentity(subject, entry))) {
+      if (duplicates.some(({entry}) => references.every((reference) => hasModelReference(entry, reference)))) return listed;
+      // Keep the subject's source path when it carries the extra refId.
+      const copy = references.length === 2 && duplicates.find(({entry}) =>
+        modelReferences(entry).length === 1 && hasModelReference(entry, subject['bom-ref']));
+      if (copy) return [subjectEntry, ...listed.filter((candidate) => candidate !== copy)];
+    }
+    return [subjectEntry, ...listed];
   }
 
   const uuidPattern = '[\\da-f]{8}(?:-[\\da-f]{4}){3}-[\\da-f]{12}';
@@ -138,12 +145,16 @@ const agbomModelEvidence = (() => {
   // two entries the decoded link could mean surface as ambiguous. In this
   // document the raw fragment is a last resort, read only when nothing
   // decoded matched, for a producer that wrote a literal "%" into a bom-ref.
-  // A plain selector can also match the decoded fragment of a recorded whole link.
+  // A plain selector falls back to decoded fragments of recorded whole links
+  // only when no model reference matches it exactly.
   function resolveReference(entries, reference, document) {
     if (typeof reference !== 'string' && !isParsedLink(reference)) return [];
     const link = typeof reference === 'string' ? parseBomLink(reference) : reference;
-    if (!link) return entries.filter(({entry}) => modelReferences(entry).some((value) =>
-      sameBomReference(value, reference) || parseBomLink(value)?.fragment === reference));
+    if (!link) {
+      const exact = entries.filter(({entry}) => modelReferences(entry).some((value) => sameBomReference(value, reference)));
+      return exact.length ? exact : entries.filter(({entry}) => modelReferences(entry).some((value) =>
+        parseBomLink(value)?.fragment === reference));
+    }
     // A link with no fragment, or an empty one, names a document, never a component.
     if (!link.fragment) return [];
     const inDocument = sameBomReference(link.document, document);
