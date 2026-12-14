@@ -25,7 +25,15 @@
  * mode this module must never have. Observability degrades; governance does
  * not.
  */
-import { appendFileSync, closeSync, fchmodSync, fstatSync, mkdirSync, openSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  constants as fsConstants,
+  fchmodSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+} from "node:fs";
 import { dirname } from "node:path";
 
 /**
@@ -95,14 +103,19 @@ export function extractRpcId(envelope: unknown): string | number | null {
   return null;
 }
 
+const APPEND_PRIVATE_FLAGS =
+  fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | (fsConstants.O_NOFOLLOW ?? 0);
+
 /**
- * Appends to a file only its owner can read. The mode on `openSync` applies
- * only when this call creates the file, so a log left by an older version
- * keeps its 0644. `fchmodSync` tightens that log too. Windows has no such
- * bits, and a device such as /dev/null is not ours to change.
+ * Appends to a file only its owner can read. `O_NOFOLLOW` (where the platform
+ * provides it) refuses a symbolic link at `path`, so a link cannot redirect a
+ * write or a chmod onto another file. The mode on `openSync` applies only when
+ * this call creates the file, so a log left by an older version keeps its 0644;
+ * `fchmodSync` tightens that log too. Windows has no such bits, and a device
+ * such as /dev/null is not ours to change.
  */
 export function appendPrivate(path: string, text: string): void {
-  const fd = openSync(path, "a", 0o600);
+  const fd = openSync(path, APPEND_PRIVATE_FLAGS, 0o600);
   try {
     if (process.platform !== "win32" && fstatSync(fd).isFile()) {
       fchmodSync(fd, 0o600);

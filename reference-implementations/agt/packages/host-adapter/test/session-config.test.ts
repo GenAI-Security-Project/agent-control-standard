@@ -1,5 +1,16 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmdirSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -50,6 +61,33 @@ describe("createFileSessionConfigStore — the session config store across proce
       process.umask(previous);
       unlinkSync(path);
       rmdirSync(dir);
+    }
+  });
+
+  it("does not reuse a leftover 0644 .tmp-<pid> file as the session config (#71)", () => {
+    const dir = scratch();
+    const path = sessionConfigPath(dir, "sess-1");
+    const staleTemp = `${path}.tmp-${process.pid}`;
+    const previous = process.platform === "win32" ? undefined : process.umask(0);
+    try {
+      writeFileSync(staleTemp, "stale\n", { mode: 0o644 });
+      if (process.platform !== "win32") {
+        chmodSync(staleTemp, 0o644);
+      }
+
+      const store = createFileSessionConfigStore({ dir, sessionId: "sess-1" });
+      store.set(HELLO);
+
+      expect(store.get()).toEqual(HELLO);
+      expect(readFileSync(staleTemp, "utf8")).toBe("stale\n");
+      if (process.platform !== "win32") {
+        expect((statSync(path).mode & 0o777).toString(8)).toBe("600");
+        expect((statSync(staleTemp).mode & 0o777).toString(8)).toBe("644");
+      }
+    } finally {
+      if (previous !== undefined) {
+        process.umask(previous);
+      }
     }
   });
 

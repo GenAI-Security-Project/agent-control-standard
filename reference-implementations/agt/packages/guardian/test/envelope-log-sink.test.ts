@@ -1,5 +1,15 @@
 import { describe, expect, it } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmdirSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -200,6 +210,42 @@ describe("createEnvelopeLogSink -- the envelope log's JSONL format", () => {
   it.skipIf(process.platform === "win32")("writes to a device without changing its mode (#71)", () => {
     expect(createEnvelopeLogSink({ path: "/dev/null" }).write("request", REQUEST, "steps/toolCallRequest")).toBe(true);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "refuses a symbolic link at the log path and leaves its target's contents and mode untouched (#71)",
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), "acs-envelope-log-symlink-"));
+      const target = join(dir, "target.txt");
+      const link = join(dir, "envelopes.jsonl");
+      const errors: unknown[] = [];
+      const previous = process.umask(0);
+      try {
+        writeFileSync(target, "original\n", { mode: 0o644 });
+        chmodSync(target, 0o644);
+        symlinkSync(target, link);
+
+        const sink = createEnvelopeLogSink({ path: link, onError: (error) => errors.push(error) });
+        expect(sink.write("request", REQUEST, "steps/toolCallRequest")).toBe(false);
+        expect(errors).toHaveLength(1);
+        expect((errors[0] as NodeJS.ErrnoException).code).toBe("ELOOP");
+        expect(readFileSync(target, "utf8")).toBe("original\n");
+        expect((statSync(target).mode & 0o777).toString(8)).toBe("644");
+      } finally {
+        process.umask(previous);
+        try {
+          unlinkSync(link);
+        } catch {
+          // ignore
+        }
+        try {
+          unlinkSync(target);
+        } catch {
+          // ignore
+        }
+        rmdirSync(dir);
+      }
+    },
+  );
 });
 
 describe("extractRpcId", () => {

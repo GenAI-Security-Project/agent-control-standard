@@ -19,8 +19,37 @@
  * assertions.
  */
 
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+  closeSync,
+  constants as fsConstants,
+  fchmodSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
+
+const CREATE_TEMP_FLAGS = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL;
+
+function createPrivateTempFile(prefix: string): { path: string; fd: number } {
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const candidate = `${prefix}${randomBytes(8).toString("hex")}`;
+    try {
+      const fd = openSync(candidate, CREATE_TEMP_FLAGS, 0o600);
+      return { path: candidate, fd };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST" && attempt < 15) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error(`could not create exclusive temporary file for ${prefix}`);
+}
 
 /** The two fields of the Guardian's answer this host actually reads, which is
  * what makes this the stored config rather than a claim about the wire message.
@@ -164,15 +193,30 @@ export function createFileSessionConfigStore({
 
     set(config: SessionConfig): void {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
-      const temp = `${path}.tmp-${process.pid}`;
+      const payload = `${JSON.stringify(config)}\n`;
+      const created = createPrivateTempFile(`${path}.tmp-${process.pid}-`);
+      let fd: number | undefined = created.fd;
       try {
-        writeFileSync(temp, `${JSON.stringify(config)}\n`, { mode: 0o600 });
-        renameSync(temp, path);
+        if (process.platform !== "win32") {
+          fchmodSync(fd, 0o600);
+        }
+        writeFileSync(fd, payload);
+        const toClose = fd;
+        fd = undefined;
+        closeSync(toClose);
+        renameSync(created.path, path);
       } catch (error) {
+        if (fd !== undefined) {
+          try {
+            closeSync(fd);
+          } catch {
+            // Ignore close failures while unwinding a write failure.
+          }
+        }
         try {
-          unlinkSync(temp);
+          unlinkSync(created.path);
         } catch {
-          // The temp file may not exist; nothing to clean up.
+          // The temp file may already be gone; nothing to clean up.
         }
         throw error;
       }

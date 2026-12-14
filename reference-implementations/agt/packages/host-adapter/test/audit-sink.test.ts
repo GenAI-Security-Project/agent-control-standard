@@ -1,5 +1,16 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmdirSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAuditSink, NULL_AUDIT_SINK, type AuditEntry } from "../src/audit-sink.ts";
@@ -134,6 +145,31 @@ describe("createAuditSink", () => {
   it.skipIf(process.platform === "win32")("writes to a device without changing its mode (#71)", () => {
     expect(createAuditSink({ path: "/dev/null" }).write(EVENT)).toBe(true);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "refuses a symbolic link at the log path and leaves its target's contents and mode untouched (#71)",
+    () => {
+      const dir = scratch();
+      const target = join(dir, "target.txt");
+      const link = join(dir, "audit.jsonl");
+      const errors: unknown[] = [];
+      const previous = process.umask(0);
+      try {
+        writeFileSync(target, "original\n", { mode: 0o644 });
+        chmodSync(target, 0o644);
+        symlinkSync(target, link);
+
+        const sink = createAuditSink({ path: link, onError: (error) => errors.push(error) });
+        expect(sink.write(EVENT)).toBe(false);
+        expect(errors).toHaveLength(1);
+        expect((errors[0] as NodeJS.ErrnoException).code).toBe("ELOOP");
+        expect(readFileSync(target, "utf8")).toBe("original\n");
+        expect((statSync(target).mode & 0o777).toString(8)).toBe("644");
+      } finally {
+        process.umask(previous);
+      }
+    },
+  );
 
   it("records a blocked step too, so the Inspector's posture badge can distinguish the two outcomes", () => {
     const path = join(scratch(), "audit.jsonl");
