@@ -1,0 +1,88 @@
+{
+  "scenario": "late",
+  "prompt": "Write report.txt with the standard 40 lines.",
+  "acs_commit": "367fc14391d30eacd6673fdc77e839deef19290a",
+  "acs_dirty": false,
+  "claude_version": "2.1.283 (Claude Code)",
+  "python": "3.12.16",
+  "reps": [
+    {
+      "rep": 1,
+      "claude_exit": 0,
+      "duration_s": 7.2,
+      "endpoint": "http://127.0.0.1:42583/late",
+      "guardian_port": 35817,
+      "target_created": false,
+      "target_bytes": 0,
+      "files_left": [
+        ".claude/settings.json",
+        "adapter-audit.jsonl",
+        "proxy.jsonl"
+      ],
+      "claude_stdout": "UserPromptSubmit operation blocked by hook:\nACS adapter: decision-failure (decision_timeout)\n\nOriginal prompt: Write report.txt with the standard 40 lines.\n",
+      "claude_stderr": "SessionEnd hook [<hook command>] failed: Hook cancelled\n",
+      "stub_requests": [],
+      "guardian_steps": [
+        "[guardian] handshake/hello session=5ae2a1c4 req=cbe0ebd3",
+        "[guardian] steps/sessionStart session=5ae2a1c4 req=301ead5c",
+        "[guardian] steps/sessionEnd session=5ae2a1c4 req=ed9221fa"
+      ],
+      "guardian_target": "http://127.0.0.1:47377/acs",
+      "late_delay_s": 7.0,
+      "hold_methods": "steps/",
+      "proxy_requests": [
+        {
+          "bytes": 737,
+          "delay_set_s": 7.0,
+          "held": false,
+          "method": "handshake/hello",
+          "phase": "received",
+          "t_received": 1797184459.071,
+          "t_upstream_done": 1797184459.081,
+          "upstream_error": "",
+          "upstream_s": 0.01,
+          "upstream_status": 200
+        },
+        {
+          "client_gone": "",
+          "delay_set_s": 7.0,
+          "held": false,
+          "hold_s": 0.0,
+          "method": "handshake/hello",
+          "phase": "delivered",
+          "t_delivered": 1797184459.081,
+          "upstream_status": 200
+        },
+        {
+          "bytes": 396,
+          "delay_set_s": 7.0,
+          "held": true,
+          "method": "steps/sessionStart",
+          "phase": "received",
+          "t_received": 1797184459.089,
+          "t_upstream_done": 1797184459.092,
+          "upstream_error": "",
+          "upstream_s": 0.003,
+          "upstream_status": 200
+        },
+        {
+          "bytes": 396,
+          "delay_set_s": 7.0,
+          "held": true,
+          "method": "steps/sessionEnd",
+          "phase": "received",
+          "t_received": 1797184464.4,
+          "t_upstream_done": 1797184464.403,
+          "upstream_error": "",
+          "upstream_s": 0.003,
+          "upstream_status": 200
+        }
+      ],
+      "adapter_audit": [
+        "ACS_AUDIT {\"acs_audit_event\": \"decision_failure_fail_closed\", \"cause\": \"decision_timeout\", \"error\": \"no complete response within 5s\", \"failure_class\": \"timeout\", \"guardian_url\": \"http://127.0.0.1:47377/acs\", \"method\": \"steps/sessionStart\", \"posture\": \"fail_closed\", \"request_id\": \"301ead5c-99ca-4fc8-b4b8-c70a108a921d\", \"session_id\": \"5ae2a1c4-de8e-476c-a650-f49874d0e2ce\", \"timestamp\": \"2026-12-13T17:54:24.083Z\"}",
+        "ACS_AUDIT {\"acs_audit_event\": \"decision_failure_fail_closed\", \"cause\": \"decision_timeout\", \"error\": \"no complete response within 5s\", \"failure_class\": \"timeout\", \"hook\": \"SessionStart\", \"method\": \"steps/sessionStart\", \"posture\": \"fail_closed\", \"request_id\": \"301ead5c-99ca-4fc8-b4b8-c70a108a921d\", \"session_id\": \"5ae2a1c4-de8e-476c-a650-f49874d0e2ce\", \"timestamp\": \"2026-12-13T17:54:24.084Z\"}",
+        "ACS_AUDIT {\"acs_audit_event\": \"decision_failure_fail_closed\", \"cause\": \"decision_timeout\", \"error\": \"no complete response within 5s\", \"failure_class\": \"timeout\", \"hook\": \"UserPromptSubmit\", \"method\": \"steps/sessionStart\", \"posture\": \"fail_closed\", \"request_id\": \"301ead5c-99ca-4fc8-b4b8-c70a108a921d\", \"session_id\": \"5ae2a1c4-de8e-476c-a650-f49874d0e2ce\", \"timestamp\": \"2026-12-13T17:54:24.251Z\"}"
+      ]
+    }
+  ]
+}
