@@ -7,8 +7,9 @@
 # CLI inside a container, `docker compose run --rm lab <verb>`, so no container ever gets the Docker socket.
 #
 # Command table:
-#   init                          lab init in the container: secrets, Guardian keys, key document, .env, state/
-#   up                            pull the images (build them locally when the pull fails), then start and wait
+#   init                          fetch the images the first time, then lab init in the container: secrets, Guardian
+#                                 keys, key document, .env, state/
+#   up                            start the lab and wait, fetching the images first if init hasn't
 #   down                          stop the lab, keeping state/
 #   reset [--delete-model-key]    stop the lab, drop FinBot's data, then wipe state/ in the container. Your model key
 #                                 stays unless you confirm at the prompt or pass --delete-model-key
@@ -111,18 +112,51 @@ lab() {
     compose run --rm lab "$@"
 }
 
+image_inputs_match() {
+    # The published images hold this checkout's lab code only when its image inputs hash to the value recorded
+    # beside the pinned digests. A checkout past that build, or one with no git, builds its own images instead.
+    pinned=$(cat images/pinned-inputs 2>/dev/null || true)
+    [ -n "$pinned" ] && [ "$(sh images/inputs-hash.sh 2>/dev/null || true)" = "$pinned" ]
+}
+
+pinned_image() {
+    # The default compose.yaml gives the variable, read from the file so the check costs one docker call.
+    sed -n "s/.*\${$1:-\([^}]*\)}.*/\1/p" compose.yaml | head -n 1
+}
+
+images_present() {
+    docker image inspect "${LAB_RUNTIME_IMAGE:-$(pinned_image LAB_RUNTIME_IMAGE)}" \
+        "${LAB_FINBOT_IMAGE:-$(pinned_image LAB_FINBOT_IMAGE)}" >/dev/null 2>&1
+}
+
+build_local_images() {
+    # compose can't build under a digest name, so a local build always goes to the :local tags.
+    use_local_images
+    compose --profile cli build
+    say built > state/image-source
+}
+
 ensure_images() {
     # Rock 2026-11-17: ghcr first, a local build when the pull fails (missing, not public, or offline). The choice is
     # recorded so every later command uses the same images, and lab doctor reports it.
-    [ ! -f state/image-source ] || return 0
     mkdir -p state
-    if compose --profile cli pull; then
+    case $(cat state/image-source 2>/dev/null) in
+        built) return 0 ;;
+        pulled)
+            # A git pull can move the lab code past the published build, and a prune can delete the images. Either
+            # way the lab builds its own, so it never runs old code or tries to build under the digest name.
+            if image_inputs_match && { images_present || compose --profile cli pull; }; then
+                return 0
+            fi
+            say "The published images don't match this checkout or can't be pulled. Building them locally, which takes a few minutes."
+            build_local_images
+            return 0 ;;
+    esac
+    if image_inputs_match && compose --profile cli pull; then
         say pulled > state/image-source
     else
-        say "The published images can't be pulled. Building them locally, which takes a few minutes."
-        use_local_images
-        compose --profile cli build
-        say built > state/image-source
+        say "The published images can't be used here. Building them locally, which takes a few minutes."
+        build_local_images
     fi
 }
 
@@ -202,14 +236,23 @@ doctor() {
                [ "$status" -ne 0 ] || status=1 ;;
         esac
     done
+    next=init
+    [ ! -f state/image-source ] || next=up
     for image in $(compose --profile traces --profile cli config --images 2>/dev/null | sort -u); do
+        case $image in
+            *acs-lab-*@*)
+                if [ "$(cat state/image-source 2>/dev/null)" != built ] && ! image_inputs_match; then
+                    say "DONE: image $image is older than this checkout's lab code, so ./lab.sh $next builds it locally"
+                    continue
+                fi ;;
+        esac
         if docker image inspect "$image" >/dev/null 2>&1; then
             say "DONE: image $image is here"
         elif docker manifest inspect "$image" >/dev/null 2>&1; then
             say "DONE: image $image can be pulled"
         else
             case $image in
-                *acs-lab-*) say "DONE: image $image will be built locally by ./lab.sh up" ;;
+                *acs-lab-*) say "DONE: image $image will be built locally by ./lab.sh $next" ;;
                 *) say "NOT YET: image $image can't be found or pulled. Check the network, then rerun."
                    [ "$status" -ne 0 ] || status=1 ;;
             esac
@@ -218,7 +261,7 @@ doctor() {
     if [ -f state/image-source ]; then
         say "DONE: images came from $(cat state/image-source) (pulled from ghcr, or built locally)"
     else
-        say "DONE: images not fetched yet. ./lab.sh up pulls them, or builds them when the pull fails"
+        say "DONE: images not fetched yet. ./lab.sh init pulls them, or builds them when the pull fails"
     fi
     exit "$status"
 }
