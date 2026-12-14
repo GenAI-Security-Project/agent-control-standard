@@ -1096,7 +1096,13 @@ def _normalize_ruleset(detail: dict) -> dict:
     }
 
 
-FETCH_LIMIT = 500
+# The most rows one `gh ... list` call may return. gh pages through the API itself up
+# to this number, so it is a ceiling, not a page size. It was 500 until the board
+# passed 500 items in November 2026: from then on every nightly run stopped at
+# _reject_truncated and the board went unreconciled for 17 days. The repository held
+# 326 issues and 392 pull requests on 2026-12-03. 5000 leaves years of headroom, and
+# _reject_truncated still stops the run if the board ever reaches it.
+FETCH_LIMIT = 5000
 
 
 def _reject_truncated(rows: list, what: str) -> list:

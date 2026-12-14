@@ -331,6 +331,14 @@ def _git(git, args: list[str], what: str, ok: tuple[int, ...] = (0,)) -> str:
     return out
 
 
+def full_branch_for_tip(git) -> str:
+    """The branch tools/promote_pr.py --full builds for integration as it stands now."""
+    tip = _git(git, ["rev-parse", INTEGRATION_REF], "git rev-parse").strip()
+    if len(tip) < 12:
+        raise SyncError("git did not report the integration tip")
+    return f"promote/full-{tip[:12]}"
+
+
 def promotion_pending(git) -> tuple[str, int] | None:
     """The committer date of the oldest commit integration holds that main lacks, and how
     many there are. None when every integration commit is already on main.
@@ -660,17 +668,23 @@ def _snapshot(gh: GitHub, git, today: date, failed: list[str]) -> dict:
             # A full promotion comes from integration itself or from a promote/full-*
             # branch that tools/promote_pr.py --full builds when the plain merge conflicts.
             pulls = gh.get(f"{base}/pulls?state=open&base=main&per_page=100")
-            # A deleted fork comes back as `"repo": null`, so every level falls back to empty.
-            found = sorted(
-                (int(pull["number"]), str((pull.get("head") or {}).get("ref") or "").startswith("promote/full-"))
-                for pull in pulls
-                if isinstance(pull, dict) and "number" in pull
-                and str(((pull.get("head") or {}).get("repo") or {}).get("full_name") or "").casefold()
-                == model.REPO.casefold()
-                and ((pull.get("head") or {}).get("ref") == "integration"
-                     or str((pull.get("head") or {}).get("ref") or "").startswith("promote/full-"))
-            )
-            number, built = found[0] if found else (None, False)
+            # --full names its branch after the integration tip it copied, so only the
+            # replacement built from today's tip can promote what is pending. One built from an
+            # older tip is stale, and naming it would drop the --full advice the lead still needs.
+            current = full_branch_for_tip(git)
+            found = []
+            for pull in pulls:
+                head = (pull.get("head") or {}) if isinstance(pull, dict) else {}
+                ref = str(head.get("ref") or "")
+                # A deleted fork comes back as `"repo": null`, so every level falls back to empty.
+                ours = str((head.get("repo") or {}).get("full_name") or "").casefold() == model.REPO.casefold()
+                if isinstance(pull, dict) and "number" in pull and ours and ref in ("integration", current):
+                    found.append((int(pull["number"]), ref == current))
+            # The original integration pull request may stay open while the current replacement
+            # is reviewed. Name the replacement, so the report doesn't send the lead to build
+            # another one. Otherwise name the lowest-numbered integration pull request.
+            built_first = sorted(found, key=lambda item: (not item[1], item[0]))
+            number, built = built_first[0] if built_first else (None, False)
             snapshot["promotion"] = [pending[0], pending[1], number, built]
     except (SyncError, ValueError, TypeError):
         failed.append("promotion")

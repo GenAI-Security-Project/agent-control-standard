@@ -312,9 +312,80 @@ def test_a_deleted_fork_does_not_break_the_promotion_read(monkeypatch):
     monkeypatch.setattr(roadmap_sync.fetch_roadmap, "fetch", lambda *a: {"status": "ok", "milestones": []})
     monkeypatch.setattr(roadmap_sync.fetch_roadmap, "attach_facts", lambda fetched, *a: fetched)
     monkeypatch.setattr(roadmap_sync, "promotion_pending", lambda git: ["2026-09-28", 2])
+    monkeypatch.setattr(roadmap_sync, "full_branch_for_tip", lambda git: "promote/full-abc")
     monkeypatch.setattr(roadmap_sync, "bypasses", lambda gh, git, today: [])
     monkeypatch.setattr(roadmap_sync, "site_monitor_failure", lambda gh: [])
     failed = []
     snapshot = roadmap_sync._snapshot(Pulls(), None, roadmap_sync.date(2026, 11, 1), failed)
     assert "promotion" not in failed
     assert snapshot["promotion"] == ["2026-09-28", 2, 9, True]
+
+
+def test_an_open_replacement_outranks_the_original_promotion(monkeypatch):
+    """While the --full replacement is reviewed, the original integration pull request may stay
+    open with a lower number. The report names the replacement and drops the --full advice."""
+    import roadmap_sync
+
+    repo = {"full_name": "GenAI-Security-Project/agent-control-standard"}
+
+    class Pulls:
+        call_list = None
+
+        def get(self, path):
+            return [
+                {"number": 9, "head": {"repo": repo, "ref": "integration"}},
+                {"number": 12, "head": {"repo": repo, "ref": "promote/full-abc"}},
+            ]
+
+        def paginate(self, path):
+            return []
+
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "fetch", lambda *a: {"status": "ok", "milestones": []})
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "attach_facts", lambda fetched, *a: fetched)
+    monkeypatch.setattr(roadmap_sync, "promotion_pending", lambda git: ["2026-09-28", 2])
+    monkeypatch.setattr(roadmap_sync, "full_branch_for_tip", lambda git: "promote/full-abc")
+    monkeypatch.setattr(roadmap_sync, "bypasses", lambda gh, git, today: [])
+    monkeypatch.setattr(roadmap_sync, "site_monitor_failure", lambda gh: [])
+    snapshot = roadmap_sync._snapshot(Pulls(), None, roadmap_sync.date(2026, 11, 1), [])
+    assert snapshot["promotion"] == ["2026-09-28", 2, 12, True]
+    body = health({"promotion": snapshot["promotion"]})
+    assert "Promotion pull request #12 is open." in body and "promote_pr.py --full" not in body
+
+
+def _promotion_snapshot(monkeypatch, heads):
+    import roadmap_sync
+
+    repo = {"full_name": "GenAI-Security-Project/agent-control-standard"}
+
+    class Pulls:
+        call_list = None
+
+        def get(self, path):
+            return [{"number": number, "head": {"repo": repo, "ref": ref}} for number, ref in heads]
+
+        def paginate(self, path):
+            return []
+
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "fetch", lambda *a: {"status": "ok", "milestones": []})
+    monkeypatch.setattr(roadmap_sync.fetch_roadmap, "attach_facts", lambda fetched, *a: fetched)
+    monkeypatch.setattr(roadmap_sync, "promotion_pending", lambda git: ["2026-09-28", 2])
+    monkeypatch.setattr(roadmap_sync, "full_branch_for_tip", lambda git: "promote/full-0123456789ab")
+    monkeypatch.setattr(roadmap_sync, "bypasses", lambda gh, git, today: [])
+    monkeypatch.setattr(roadmap_sync, "site_monitor_failure", lambda gh: [])
+    return roadmap_sync._snapshot(Pulls(), None, roadmap_sync.date(2026, 11, 1), [])["promotion"]
+
+
+def test_a_replacement_built_from_an_older_tip_does_not_count(monkeypatch):
+    """integration moved after the lead ran --full, so the replacement no longer promotes what is
+    pending. The report names the integration pull request and keeps the --full advice."""
+    snapshot = _promotion_snapshot(monkeypatch, [(9, "integration"), (12, "promote/full-ffffffffffff")])
+    assert snapshot == ["2026-09-28", 2, 9, False]
+    assert "promote_pr.py --full" in health({"promotion": snapshot})
+
+
+def test_the_current_replacement_outranks_a_stale_one(monkeypatch):
+    """Two replacements can be open at once, because each tip gets its own branch name."""
+    snapshot = _promotion_snapshot(
+        monkeypatch, [(12, "promote/full-ffffffffffff"), (14, "promote/full-0123456789ab"), (9, "integration")]
+    )
+    assert snapshot == ["2026-09-28", 2, 14, True]

@@ -36,7 +36,7 @@ def test_monitor_pages_jobs_that_read_site_files_check_out_main():
     runs = [step["run"].strip() for step in jobs["navigation"]["steps"] if "run" in step]
     assert runs == ['python3 tools/verify_site_nav.py "$PAGE_URL"']
     verify = next(step for step in jobs["navigation"]["steps"] if "run" in step)
-    assert verify["env"] == {"PAGE_URL": "https://owaspacs.org/"}
+    assert verify["env"] == {"PAGE_URL": "https://owasp-genai-acs.org/"}
     assert "continue-on-error" not in verify
     schemas = next(step for step in jobs["check"]["steps"] if "run" in step)
     # The $id URIs stay on github.io. Moving this to the domain fails every schema.

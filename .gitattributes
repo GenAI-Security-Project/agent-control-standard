@@ -1,0 +1,3 @@
+# Preserve the Museum fixture bytes across Git checkouts.
+/tests/agbom_viewer/fixtures/museum-collections-hf-bert/**/*.json -text
+/tests/agbom_viewer/fixtures/museum-collections-hf-bert/models/*.aibom.json whitespace=cr-at-eol
