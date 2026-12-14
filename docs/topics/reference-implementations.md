@@ -86,7 +86,7 @@ The TypeScript and Go Guardians run **AGT's Rego** policies, pinned to one upstr
 
 ## Know what happens when the Guardian fails
 
-A Guardian can crash, hang, or answer with something the agent can't verify. Every component in 0.1.6 fails closed by default, except the TypeScript AGT Guardian and its shims: a step with no usable decision is blocked. The Go example hooks follow whatever the ServerHello declares.
+A Guardian can crash, hang, or answer with something the agent can't verify. Every component in 0.1.6 fails closed by default, so a step with no usable decision is blocked. The TypeScript AGT Guardian and its shims are the exception. The Go example hooks follow whatever the ServerHello declares.
 
 The specification makes deny the default ([§6.4](../spec/instrument/specification.md#64-honoring-decisions-normative), [§4.1](../spec/instrument/specification.md#41-handshake-failure-normative)), and only the agent's own configuration may opt into `proceed`. The shipped code predates parts of it, and the note "In release 0.1.6" in §6.4 names the main differences.
 

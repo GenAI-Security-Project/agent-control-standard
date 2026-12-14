@@ -14,6 +14,14 @@ This log leaves out private vulnerability reports and anything about an unfixed 
 
 ## Decisions
 
+### D-061: Settle a step when its timeout elapses and discard a late answer
+
+**Date:** 2026-11-18 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0
+
+A decision that arrives after the negotiated timeout changes nothing. The step settles when the timeout elapses, blocked if it was refused and under the posture otherwise, and the Observed Agent keeps that outcome and discards the late answer, for that request and for any other. Under `proceed`, the action runs even when a `DENY` arrives after the timeout but before the action has started, so no race between the answer and the action decides the outcome. The Guardian still records its late decision under the step's `request_id`, which joins it to the Observed Agent's decision-failure record. The negotiated timeout should be shorter than the host framework's own hook timeout, so that the Observed Agent settles the step and writes that record.
+
+**Source:** [Issue #435](https://github.com/GenAI-Security-Project/agent-control-standard/issues/435#issuecomment-6981945423), carried out in [PR #603](https://github.com/GenAI-Security-Project/agent-control-standard/pull/603).
+
 ### D-060: Settle the steps that have nothing to block, the batching fallback and retries
 
 **Date:** 2026-11-30 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0
@@ -26,7 +34,9 @@ At a hook that takes no `DENY`, and for a method outside `methods_evaluated` tha
 
 **Date:** 2026-11-30 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0
 
-Any HTTP status other than `2xx`, `408` and `5xx` is a refusal whatever its body, a `3xx` included, and the Observed Agent never follows a redirect. Under `408` or `5xx`, a JSON-RPC response is judged as it would be under `2xx`, and any other body, such as an HTML error page, counts as no JSON-RPC body, so the step follows the posture. A `1xx` is interim. This extends [D-040](#d-040-split-decision-failures-from-refusals), which named the `4xx` refusals and a `408` or `5xx` with no body, and left the other statuses and a `5xx` with a JSON-RPC body open.
+Any HTTP status other than `2xx`, `408` and `5xx` is a refusal whatever its body, a `3xx` included, and the Observed Agent never follows a redirect. Under `408` or `5xx`, a JSON-RPC response is judged as it would be under `2xx`, and any other body, such as an HTML error page, counts as no JSON-RPC body, so the step follows the posture. A `1xx` is interim. A response that fails `response-envelope.json` is a refusal, an `allow` included.
+
+This corrects and extends [D-040](#d-040-split-decision-failures-from-refusals). Its summary let any HTTP error with no JSON-RPC body follow the posture and left out the schema rule. [Its source](https://github.com/GenAI-Security-Project/agent-control-standard/issues/32#issuecomment-6639119175) has only a `408`, `429` or `5xx` with no JSON-RPC body follow the posture, and makes any other `4xx` and a response that fails `response-envelope.json` a refusal. It left the other statuses and a `5xx` with a JSON-RPC body open.
 
 **Source:** [PR #603](https://github.com/GenAI-Security-Project/agent-control-standard/pull/603).
 
@@ -177,11 +187,9 @@ A pull request gets reviewed when it references an issue carrying `status:accept
 
 ### D-040: Split decision failures from refusals
 
-**Date:** 2026-11-04 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0. Partly superseded by D-045 and D-046, extended by D-059.
+**Date:** 2026-11-04 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0. Partly superseded by D-045 and D-046, corrected and extended by D-059.
 
-A step ends one of three ways. A verified decision is honored. A step with no usable answer follows `on_decision_failure`: the Guardian is silent past the timeout, the connection or TLS handshake fails, an HTTP `408`, `429` or `5xx` arrives with no JSON-RPC body, or the Guardian answers with a signed `-32603`. A refusal or an integrity failure blocks the step whatever the posture: any other HTTP `4xx`, any unsigned error, any other signed error, a bad signature, an unknown `key_id`, a mismatched id, or a response that fails `response-envelope.json`, an `allow` included.
-
-This summary was corrected on 2026-11-29 to match [its source](https://github.com/GenAI-Security-Project/agent-control-standard/issues/32#issuecomment-6639119175). The first version let any HTTP error with no JSON-RPC body follow the posture and left out the schema rule.
+A step ends one of three ways. A verified decision is honored. A step with no usable answer follows `on_decision_failure`: the Guardian is silent past the timeout, the connection or TLS handshake fails, an HTTP error arrives with no JSON-RPC body, or the Guardian answers with a signed `-32603`. A refusal or an integrity failure blocks the step whatever the posture: any unsigned error, any other signed error, a bad signature, an unknown `key_id`, or a mismatched id.
 
 **Source:** [Issue #32](https://github.com/GenAI-Security-Project/agent-control-standard/issues/32), building on [issue #308](https://github.com/GenAI-Security-Project/agent-control-standard/issues/308).
 

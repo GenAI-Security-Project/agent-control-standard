@@ -49,7 +49,7 @@ def test_a_decision_failure_follows_the_posture_and_a_refusal_never_does():
     assert "The Observed Agent MUST NOT follow a redirect." in honoring
     assert "which covers every §17.1 code and any code added later" in honoring
     assert "fails `response-envelope.json`, an `allow` included" in honoring
-    assert "The Observed Agent MUST block the step whatever the posture." in honoring
+    assert "The Observed Agent MUST block the step whatever the posture, unless the step has nothing to block (below)." in honoring
     assert "it runs within the time left of the step's negotiated timeout" in honoring, "a recovery has no time bound"
     assert "Otherwise a refused step stays blocked" in honoring, "a recovery that times out could release a refused step"
 
@@ -74,15 +74,14 @@ def test_a_handshake_with_no_usable_answer_refuses_the_session_by_default():
 
 def test_no_page_still_says_the_default_is_proceed():
     stale = re.compile(r"default(?:s|ing)? (?:to |is )?`proceed`|`proceed` by default|'proceed' \(default\)|\"default\": \"proceed\""
-                       r"|defaults \([^)]*: proceed|time(?:s|d)? out to `?allow|`proceed`, the specification's default|not yet in the spec text|still names `proceed`|fail-open with audit|proceeds by default|does not reflect that decision yet|which the specification text does not reflect yet")
-    pages = [*(ROOT / "docs" / "spec").rglob("*.md"), ROOT / "docs" / "topics" / "faq.md",
-             ROOT / "docs" / "topics" / "reference-implementations.md", *(ROOT / "docs" / "identity").rglob("*.md"),
-             ROOT / "README.md", ROOT / "CONTRIBUTING.md",
-             # The TypeScript AGT docs still describe its proceed default; issue #722 tracks them.
-             *(page for page in (ROOT / "reference-implementations").rglob("*.md")
-               if not any(part.startswith(".") or part in ("node_modules", "agt") for part in page.relative_to(ROOT / "reference-implementations").parts)),
-             *(page for page in (ROOT / "adapters").rglob("*.md")
-               if not any(part.startswith(".") or part == "node_modules" for part in page.relative_to(ROOT).parts)),
+                       r"|defaults \([^)]*: proceed|time(?:s|d)? out to `?allow|`proceed`, the specification's default|not yet in the spec text|still names `proceed`|fail-open with audit|proceeds by default|does not reflect that decision yet|which the specification text does not reflect yet"
+                       r"|still defaults? to `?proceed|default is still `?proceed")
+    # The decision log keeps superseded entries such as D-009 as they were, and the TypeScript AGT
+    # docs still describe its own proceed default, which issue #722 tracks.
+    kept = (ROOT / "docs" / "decisions" / "index.md", ROOT / "reference-implementations" / "agt")
+    pages = [*(page for page in ROOT.rglob("*.md")
+               if not any(part.startswith(".") or part in ("node_modules", "site") for part in page.relative_to(ROOT).parts)
+               and not any(page == path or path in page.parents for path in kept)),
              *SPEC.rglob("*.json")]
     found = [f"{page.relative_to(ROOT)}: {match.group(0)}"
              for page in pages for match in stale.finditer(page.read_text(encoding="utf-8"))]
@@ -90,7 +89,7 @@ def test_no_page_still_says_the_default_is_proceed():
 
 
 def test_no_pending_note_names_a_decision_the_text_carries():
-    carried = ("D-036", "D-040", "D-043", "D-045", "D-046", "D-057", "D-058", "D-059", "D-060")
+    carried = ("D-036", "D-040", "D-043", "D-045", "D-046", "D-057", "D-058", "D-059", "D-060", "D-061")
     found = []
     for page in (ROOT / "docs").rglob("*.md"):
         lines = page.read_text(encoding="utf-8").splitlines()
@@ -157,7 +156,9 @@ def test_trace_records_the_posture_the_agent_applied():
     mapping = json.loads((SPEC / "trace" / "otel-mapping.json").read_text(encoding="utf-8"))
     values = mapping["properties"]["decision_failure_event"]["properties"]["attribute_values"]["description"]
     assert "the posture the Observed Agent applied" in values
-    assert "A refusal is always fail_closed" in values
+    assert "At a step with something to block, a refusal is always fail_closed" in values
+    assert "A refusal or decision failure at a step with nothing to block (Specification §6.4)" in values
+    assert "is fail_open, because the step's effect stands" in values, "the step ran, so a search for fail_open events must find it"
     assert "fail_open for on_decision_failure proceed" not in values, "the Guardian's proceed no longer sets the posture"
     record = "MUST record every decision failure and every refusal, under either posture"
     assert record in mapping["properties"]["decision_failure_event"]["description"]
@@ -168,12 +169,13 @@ def test_a_guardian_reports_only_the_posture_it_can_know():
     mapping = json.loads((SPEC / "trace" / "otel-mapping.json").read_text(encoding="utf-8"))
     failure = mapping["properties"]["decision_failure_event"]["properties"]["attribute_values"]
     assert "unknown" in failure["default"]["acs.failure.posture"]
-    assert "sets fail_closed in that case or when the error it returned is a refusal, and unknown otherwise" in failure["description"]
+    assert "on an event it emits for any other step it sets fail_closed in that case or when the error it returned is a refusal, and unknown otherwise" in failure["description"]
     assert "A refused handshake is fail_closed." in failure["description"], "a refused handshake never ran, so it cannot be fail_open"
 
     late = json.loads((SPEC / "trace" / "ocsf-mapping.json").read_text(encoding="utf-8"))["properties"]["decision_class"]["properties"]["late_decision"]
-    assert late["properties"]["finding_types"]["default"] == ["late_decision_fail_closed", "late_decision_posture_unknown"]
-    assert "true for any verdict other than allow when the posture is unknown" in late["description"]
+    assert late["properties"]["finding_types"]["default"] == ["late_decision_fail_closed", "late_decision_posture_unknown", "late_decision_fail_open"]
+    assert "late_decision_fail_open at a step with nothing to block (Specification §6.4)" in late["description"], "that step ran, so its late decision is never fail_closed"
+    assert "true for any verdict other than allow under late_decision_fail_open or late_decision_posture_unknown" in late["description"]
 
 
 def test_a_blocked_step_says_why_it_was_blocked():

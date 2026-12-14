@@ -127,7 +127,7 @@
         "on_decision_failure": {
           "type": "string",
           "enum": ["proceed", "deny"],
-          "description": "A failure posture the Guardian requires (Specification 6.4). 'deny' makes the Observed Agent fail closed on a decision failure even when its own deployment opted into 'proceed'. 'proceed', like an absent field, leaves the Observed Agent's own posture in force, which is 'deny' unless its deployment opts into 'proceed': the Guardian can make the posture stricter, never looser. A refusal blocks the step whatever the posture, and a decision that arrives within the timeout MUST be honored."
+          "description": "A failure posture the Guardian requires (Specification 6.4). 'deny' makes the Observed Agent fail closed on a decision failure even when its own deployment opted into 'proceed'. 'proceed', like an absent field, leaves the Observed Agent's own posture in force, which is 'deny' unless its deployment opts into 'proceed': the Guardian can make the posture stricter, never looser. A refusal blocks the step whatever the posture, unless the step has nothing to block (Specification 6.4), and a decision that arrives within the timeout MUST be honored."
         },
         "approver_types_supported": {
           "type": "array",

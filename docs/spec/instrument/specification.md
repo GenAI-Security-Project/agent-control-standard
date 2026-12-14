@@ -111,7 +111,7 @@ sequenceDiagram
 
 ### 4.1 Handshake failure (normative)
 
-`on_decision_failure` is negotiated in the handshake, so it cannot govern a handshake that never completes. When `handshake/hello` gets no usable answer within the deployment's own handshake timeout, since none is negotiated yet (a decision failure, §6.4), the Observed Agent applies its **startup posture**, set in its own deployment configuration: `refuse` does not start the session, and `proceed` starts it unguarded. The default is `refuse`, so a session that never reached a Guardian runs nothing ungoverned.
+The Guardian declares `on_decision_failure` in the ServerHello, so it cannot govern a handshake that never completes. When `handshake/hello` gets no usable answer within the deployment's own handshake timeout, since none is negotiated yet (a decision failure, §6.4), the Observed Agent applies its **startup posture**, set in its own deployment configuration: `refuse` does not start the session, and `proceed` starts it unguarded. The default is `refuse`, so a session that never reached a Guardian runs nothing ungoverned.
 
 A Guardian that answers with a refusal (§6.4), such as `SESSION_REFUSED`, `UNSUPPORTED_VERSION` or `PROVENANCE_REQUIRED`, has decided, and the session does not start whatever the startup posture. A §17.1 recovery, such as retrying with a version from `data.supported_versions`, is a new handshake, and the session starts if it gets a valid ServerHello within that timeout. A failed or refused handshake MUST be recorded in the deployment's own audit log under either posture, and SHOULD be surfaced on Trace as an `acs.decision.failure` event with class `handshake_failure` and the posture applied, on the session span, when the deployment claims ACS-Trace. The Observed Agent SHOULD retry the handshake for subsequent sessions.
 
@@ -217,11 +217,11 @@ A step ends in one of three ways:
 
 - **A verified decision.** The Observed Agent honors it as above, whatever the failure posture.
 - **A decision failure.** No usable answer arrives within the negotiated timeout: either the Guardian stays silent, the connection fails, the TLS handshake fails (including alerts, since they cannot be differentiated from outages), an HTTP `408` or `5xx` arrives with no JSON-RPC body, or the Guardian answers with a signed `-32603` `Internal error`. A decision failure follows the failure posture below.
-- **A refusal or an integrity failure.** The Guardian answered, but not with a decision the agent may carry out. The Observed Agent MUST block the step whatever the posture. These answers are:
+- **A refusal or an integrity failure.** The Guardian answered, but not with a decision the agent may carry out. The Observed Agent MUST block the step whatever the posture, unless the step has nothing to block (below). These answers are:
     - any HTTP status other than `2xx`, `408` and `5xx`, whatever its body, such as a `3xx`, a `401` or a `429`;
     - a JSON-RPC error with no valid signature;
     - a signed error other than `-32603`, which covers every §17.1 code and any code added later;
-    - a decision with no signature, or a response whose signature fails verification or whose `key_id` does not resolve;
+    - a decision with no signature, except the answer to `system/ping` (§13), or a response whose signature fails verification or whose `key_id` does not resolve;
     - a response whose JSON-RPC `id` or `result.request_id` does not match the request;
     - a response that fails `response-envelope.json`, an `allow` included.
 
@@ -237,7 +237,7 @@ A §17.1 recovery is a new request with a new `request_id`, judged on its own, a
 
 A blocked step leaves the session running, except at the session's start: a refused `handshake/hello` (§4.1) and a blocked `sessionStart` or `agbom/snapshot` end the session, as a `DENY` there does ([Hooks](hooks.md#sessionstart)).
 
-Two kinds of step have nothing to block: a step at a hook that takes no `DENY`, which [Hooks](hooks.md) marks audit only or not decision-eligible, and a method outside the ServerHello's `methods_evaluated`, which the Observed Agent MAY send for audit only (§4). For these, the Observed Agent records any refusal or decision failure, and the step's effect stands. The fail-closed rules for a contradictory `modifications` object (§6.3) and for a MODIFY the client cannot apply (§6.5) are this rule applied to a decision the agent cannot carry out as sent, with §6.5's `postCompact` exception.
+Two kinds of step have nothing to block: a step at a hook that takes no `DENY`, which [Hooks](hooks.md) marks audit only or not decision-eligible, and a method outside the ServerHello's `methods_evaluated`, which the Observed Agent MAY send for audit only (§4). For these, the Observed Agent records any refusal or decision failure, and the step's effect stands. The fail-closed rules for a contradictory `modifications` object (§6.3) and for a MODIFY the client cannot apply (§6.5) are the refusal rule above applied to a decision the agent cannot carry out as sent, with §6.5's `postCompact` exception.
 
 Every decision failure and every refusal MUST be recorded as an audit event, under either posture, with its failure class and its cause, such as the JSON-RPC error code, the HTTP status, the timeout that elapsed, or the check that failed. The Observed Agent MUST record them in the deployment's own audit log, including handshake failures (§4.1). When the deployment claims ACS-Trace, it SHOULD also emit an `acs.decision.failure` event ([Trace Events](../trace/events.md)). At `sessionEnd`, the Observed Agent SHOULD report how many it recorded in each failure class, in `summary.decision_failures`, and a reader treats a session that ends without that count as unmeasurable.
 
