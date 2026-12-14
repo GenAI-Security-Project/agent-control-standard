@@ -19,7 +19,7 @@
     "request_id_ref": {
       "type": "string",
       "format": "uuid",
-      "description": "The request_id of the originating toolCallRequest. How a Guardian resolves it, and what it records when it cannot, is in hooks.md, toolCallResult."
+      "description": "The request_id of the toolCallRequest whose decision the host applied to this call or, when it proceeded without a decision, the last request it sent for this call. A host that asked about one call more than once names that request, never an earlier one. How a Guardian resolves it, and what it records when it cannot, is in hooks.md, toolCallResult."
     },
     "exit_status": {
       "type": "string",
