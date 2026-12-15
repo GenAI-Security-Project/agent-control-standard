@@ -55,8 +55,16 @@ export type HookmapTimeoutSignal = {
   contains: string;
 };
 
+/**
+ * How to withhold a result whose `from` leaf is absent, chosen by the value at
+ * `discriminator`: each case names the one field inside `within` that carries
+ * that variant's content, and the value that replaces it -- see
+ * `withheldOutput`.
+ */
+export type HookmapWithhold = { discriminator: string; cases: Record<string, { from: string; replacement: unknown }> };
+
 /** One tool's own output paths under `HookmapOutputs.by_tool` -- see `outputsFor`. */
-export type HookmapToolOutputs = { from: string; within: string };
+export type HookmapToolOutputs = { from: string; within: string; withhold?: HookmapWithhold };
 
 /** Where a result-gate hook's output lives in the raw hook payload. */
 export type HookmapOutputs = {
@@ -101,6 +109,12 @@ export type HookmapOutputs = {
   companions?: string[];
   /** Output paths for tools whose result has another shape -- see `outputsFor`. */
   by_tool?: Record<string, HookmapToolOutputs>;
+  /**
+   * A result with no `from` leaf can still be withheld in its own shape when
+   * this names one for its variant. Declared under a `by_tool` entry; here so
+   * the entry `outputsFor` returns carries it to the gate.
+   */
+  withhold?: HookmapWithhold;
 };
 
 /**
@@ -569,10 +583,11 @@ function assertCompanionsWellFormed(hookmap: Hookmap, path: string): void {
 
 /**
  * Refuses, at load, an `outputs.by_tool` that `outputsFor` could hand to the
- * gate in a shape the gate cannot use. Each entry is a map of exactly `from`
- * and `within`, with `from` a field inside `within`, the relation the default
- * pair has. Anything else in an entry (`mirrors`, a nested `by_tool`, any
- * other key) is refused rather than ignored: the replacement path reads keys
+ * gate in a shape the gate cannot use. Each entry is a map of `from` and
+ * `within`, with `from` a field inside `within`, the relation the default pair
+ * has, plus an optional `withhold` that `assertWithholdWellFormed` checks. Anything
+ * else in an entry (`mirrors`, a nested `by_tool`, any other key) is refused
+ * rather than ignored: the replacement path reads keys
  * such as `mirrors` off whatever `outputsFor` returns, so a key written here
  * would apply at the gate while nothing at load had checked it.
  */
@@ -581,6 +596,12 @@ function assertByToolWellFormed(hookmap: Hookmap, path: string): void {
     const outputs = isPlainObject(entry) ? (entry as { outputs?: unknown }).outputs : undefined;
     if (!isPlainObject(outputs)) {
       continue;
+    }
+    if ((outputs.withhold ?? undefined) !== undefined) {
+      throw new Error(
+        `loadHookmap: ${path}'s "hooks.${hookEventName}.outputs.withhold" is declared on the default pair -- ` +
+          `only a "by_tool" entry may declare one, for the tool whose result shape was measured`,
+      );
     }
     const byTool = outputs.by_tool ?? undefined;
     if (byTool === undefined) {
@@ -597,11 +618,11 @@ function assertByToolWellFormed(hookmap: Hookmap, path: string): void {
           `loadHookmap: ${path}'s ${toolAt} is ${JSON.stringify(toolOutputs)} -- it must be a map of "from" and "within"`,
         );
       }
-      const extra = Object.keys(toolOutputs).filter((key) => key !== "from" && key !== "within");
+      const extra = Object.keys(toolOutputs).filter((key) => key !== "from" && key !== "within" && key !== "withhold");
       if (extra.length > 0) {
         throw new Error(
           `loadHookmap: ${path}'s ${toolAt} declares ${JSON.stringify(extra)} -- an entry holds only "from" and ` +
-            `"within", and inherits nothing from the default`,
+            `"within", plus an optional "withhold", and inherits nothing from the default`,
         );
       }
       const { from, within } = toolOutputs;
@@ -618,6 +639,58 @@ function assertByToolWellFormed(hookmap: Hookmap, path: string): void {
             `patched into must sit inside the object that is cloned`,
         );
       }
+      assertWithholdWellFormed(toolOutputs, `"hooks.${hookEventName}.outputs.by_tool.${tool}.withhold"`, path);
+    }
+  }
+}
+
+/**
+ * Refuses, at load, a `withhold` that is not exactly `discriminator` and
+ * `cases`, with at least one case, each case exactly `from` and `replacement`,
+ * and the discriminator and every case's `from` a field inside the entry's own
+ * `within`. Only a `by_tool` entry may declare one; `assertByToolWellFormed`
+ * refuses it on the default pair.
+ */
+function assertWithholdWellFormed(outputs: Record<string, unknown>, at: string, path: string): void {
+  const withhold = outputs.withhold ?? undefined;
+  if (withhold === undefined) {
+    return;
+  }
+  const within = outputs.within;
+  const inside = (candidate: unknown): boolean =>
+    typeof candidate === "string" &&
+    typeof within === "string" &&
+    within.length > 0 &&
+    candidate.startsWith(`${within}.`) &&
+    candidate.length > within.length + 1;
+  const reject = (why: string): never => {
+    throw new Error(`loadHookmap: ${path}'s ${at} ${why}`);
+  };
+  if (!isPlainObject(withhold)) {
+    reject(`is ${JSON.stringify(withhold)} -- it must be a map of "discriminator" and "cases"`);
+  }
+  const { discriminator, cases, ...extra } = withhold as Record<string, unknown>;
+  if (Object.keys(extra).length > 0) {
+    reject(`declares ${JSON.stringify(Object.keys(extra))} -- it holds only "discriminator" and "cases"`);
+  }
+  if (!inside(discriminator)) {
+    reject(`"discriminator" ${JSON.stringify(discriminator)} is not a field inside "within" ${JSON.stringify(within)}`);
+  }
+  if (!isPlainObject(cases) || Object.keys(cases).length === 0) {
+    reject(`"cases" is ${JSON.stringify(cases)} -- it must name at least one variant`);
+  }
+  for (const [variant, withholding] of Object.entries(cases as Record<string, unknown>)) {
+    const { from, replacement, ...rest } = isPlainObject(withholding) ? withholding : {};
+    // A `replacement:` written with nothing after it parses to null, which
+    // `replacingOutput`'s kind checks would let through against a map.
+    if (Object.keys(rest).length > 0 || replacement === undefined || replacement === null) {
+      reject(`case ${JSON.stringify(variant)} is ${JSON.stringify(withholding)} -- it must hold exactly "from" and "replacement"`);
+    }
+    if (!inside(from)) {
+      reject(
+        `case ${JSON.stringify(variant)} "from" ${JSON.stringify(from)} is not a field inside "within" ` +
+          `${JSON.stringify(within)} -- the field a withholding replaces must sit inside the object that is cloned`,
+      );
     }
   }
 }
@@ -912,8 +985,10 @@ function normalizeTools(hookmap: Hookmap): Hookmap {
  * assertMirrorsWellFormed. Also throws if any entry's `outputs.companions` is
  * malformed or names a field outside `outputs.within` -- see
  * assertCompanionsWellFormed. Also throws if any entry's `outputs.by_tool` holds
- * anything but `from` and `within`, or a `from` outside its own `within` --
- * see assertByToolWellFormed. Also throws if any entry's `tools` is malformed --
+ * anything but `from`, `within` and an optional `withhold`, or a `from` outside
+ * its own `within`, or if `outputs.withhold` sits on the default pair -- see
+ * assertByToolWellFormed. Also throws if a `withhold` is malformed -- see
+ * assertWithholdWellFormed. Also throws if any entry's `tools` is malformed --
  * see assertToolsWellFormed. Also throws if any entry's `exit_status`
  * declares both `literal` and `from` -- see assertExitStatusNotBothForms --
  * or a malformed `timeout_when` -- see assertExitStatusTimeoutWellFormed.
@@ -1335,7 +1410,7 @@ export function toInvocationRequestId(sessionUuid: string, invocationId: string)
  * governable, the same reasoning `raw_command` follows in buildPayload. A
  * declared path that is not a string is a hookmap fault and does throw.
  */
-function invocationIdOf(event: string, entry: HookmapHookEntry, payload: Record<string, unknown>): string | undefined {
+export function invocationIdOf(event: string, entry: HookmapHookEntry, payload: Record<string, unknown>): string | undefined {
   const path = entry.call_id ?? undefined;
   if (path === undefined) {
     return undefined;

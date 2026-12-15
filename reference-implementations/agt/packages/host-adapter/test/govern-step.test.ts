@@ -1364,15 +1364,18 @@ describe("governStep — re-handshakes once when the Guardian has no handshake o
   });
 });
 
+// A hookmap whose `call_id` path names the host's call, and a payload that
+// carries one. Shared by the two suites below.
+const paired: Hookmap = { host: "test-host", hooks: { OnStep: { ...ON_STEP, call_id: "$.call" } } };
+const pairedPayload = { ...payload, call: "call-1" };
+const ALLOW = { decisionArrived: true, decision: { type: "decision", decision: "allow" } } as unknown as DecisionOrFailure;
+
 describe("governStep: a request id derived from the host's call id", () => {
   // buildEnvelope derives a request's id from the host's call id, so a host
   // that asks twice about one call sends the same id twice. A Guardian
   // enforcing Specification §10.3 answers the repeat with REPLAY_DETECTED,
   // which carries no decision and would otherwise go to the posture.
-  const paired: Hookmap = { host: "test-host", hooks: { OnStep: { ...ON_STEP, call_id: "$.call" } } };
-  const pairedPayload = { ...payload, call: "call-1" };
   const REPLAY = { decisionArrived: false, failure: { code: -32005, message: "duplicate request_id" } } as const;
-  const ALLOW = { decisionArrived: true, decision: { type: "decision", decision: "allow" } } as unknown as DecisionOrFailure;
 
   function scripted(answers: DecisionOrFailure[]): { guardian: GuardianClient; sent: string[] } {
     const sent: string[] = [];
@@ -1598,5 +1601,94 @@ describe("governStep: a request id derived from the host's call id", () => {
     })());
 
     expect(result.params.payload.request_id_ref).toBe(request);
+  });
+});
+
+/**
+ * A `blocked` entry at stage "request" has nothing to pair it by: no request
+ * was built, so `method`, `rpc_id` and `request_id` are null (#568). The
+ * payload still names the call, and the entry carries those names.
+ */
+describe("governStep: a blocked step whose request was never built", () => {
+  // No `session_id`: `buildEnvelope` throws, so the posture answers at stage "request".
+  const unbuildable = { ...pairedPayload, session_id: undefined };
+  const DENY: ResolvedSessionConfig = { config: NEGOTIATED("deny"), failure: undefined };
+
+  it("names the tool and the host's call id on the audit entry", async () => {
+    const { sink, events } = recordingSink();
+
+    const governed = await govern(answering(ALLOW), sink, DENY, { hookmap: paired, payload: unbuildable });
+
+    expect({ stage: governed.stage, decision: governed.decision.decision }).toEqual({
+      stage: "request",
+      decision: "deny",
+    });
+    expect(events).toEqual([
+      {
+        session_id: "sess-1",
+        method: null,
+        rpc_id: null,
+        request_id: null,
+        posture: "deny",
+        posture_source: "negotiated",
+        failure: { kind: "host_configuration", message: expect.stringContaining("session_id") },
+        outcome: "blocked",
+        tool: "Bash",
+        call_id: "call-1",
+      },
+    ]);
+  });
+
+  // Every posture entry names the call the same way. A step that proceeded,
+  // and one blocked after its request was built, pair with the host's record
+  // by the same two fields (#568).
+  it("names the tool and the call id on a step that proceeded, and on one blocked after its request was built", async () => {
+    const proceeded = recordingSink();
+    await govern(answering(ALLOW), proceeded.sink, undefined, { hookmap: paired, payload: unbuildable });
+
+    const built = recordingSink();
+    await govern(answering({ decisionArrived: false, failure: new GuardianTimeoutError(120) }), built.sink, DENY, {
+      hookmap: paired,
+      payload: pairedPayload,
+    });
+
+    expect(
+      [...proceeded.events, ...built.events].map((event) => ({
+        outcome: event.outcome,
+        method: event.method,
+        tool: "tool" in event ? event.tool : undefined,
+        call_id: "call_id" in event ? event.call_id : undefined,
+      })),
+    ).toEqual([
+      { outcome: "proceeded", method: null, tool: "Bash", call_id: "call-1" },
+      { outcome: "blocked", method: "steps/toolCallRequest", tool: "Bash", call_id: "call-1" },
+    ]);
+  });
+
+  // A call id that cannot be read, or a tool that is not a string, is recorded
+  // as null, and the entry is still written. A throw while reading the id
+  // would lose the record of the block. Every hookmap here is built by hand.
+  // The last two declare a `call_id` that makes `invocationIdOf` throw.
+  const declaring = (call_id: unknown): Hookmap => ({
+    host: "test-host",
+    hooks: { OnStep: { ...ON_STEP, call_id: call_id as string } },
+  });
+  it.each([
+    ["the hookmap declares no call_id", hookmap, unbuildable, { tool: "Bash", call_id: null }],
+    ["the payload carries no id", paired, { ...unbuildable, call: undefined }, { tool: "Bash", call_id: null }],
+    ["the id is not a string", paired, { ...unbuildable, call: 42 }, { tool: "Bash", call_id: null }],
+    ["the id is empty", paired, { ...unbuildable, call: "" }, { tool: "Bash", call_id: null }],
+    ["the tool is not a string", paired, { ...unbuildable, tool_name: 42 }, { tool: null, call_id: "call-1" }],
+    ["call_id is not a path", declaring(42), unbuildable, { tool: "Bash", call_id: null }],
+    ["call_id names a reserved segment", declaring("$.__proto__"), unbuildable, { tool: "Bash", call_id: null }],
+  ])("records null and still blocks when %s", async (_case, map, step, expected) => {
+    const { sink, events } = recordingSink();
+
+    const governed = await govern(answering(ALLOW), sink, DENY, { hookmap: map, payload: step });
+
+    expect(governed.decision.decision).toBe("deny");
+    expect(events).toHaveLength(1);
+    const { outcome, tool, call_id } = postureEventAt(events, 0);
+    expect({ outcome, tool, call_id }).toEqual({ outcome: "blocked", ...expected });
   });
 });

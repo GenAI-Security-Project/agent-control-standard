@@ -157,6 +157,20 @@ type PostureResolvedAuditEntry = AuditEntryIdentity & {
    * that happened without saying why.
    */
   session_failure?: { kind: SessionFailureKind; message: string };
+  /**
+   * The host's own names for the call this entry is about (#568). Nothing
+   * else on the entry pairs it with the host's record: `request_id` is null
+   * when no request was built, and at the result gate it is the entry's own.
+   * The shim writes `blocked` before the host applies a replacement, so a
+   * reader uses these two to find the call and see what the host did.
+   *
+   * `tool` comes from the hookmap's `tool_name` path, and is null when that
+   * path does not resolve to a string. `call_id` comes from its `call_id`
+   * path, and is null when the hookmap declares none, or when that path
+   * cannot be read or does not resolve to a non-empty string.
+   */
+  tool?: string | null;
+  call_id?: string | null;
 };
 
 /**
@@ -166,10 +180,10 @@ type PostureResolvedAuditEntry = AuditEntryIdentity & {
  * blocked, so writing `blocked` would put a block that never happened in the
  * one log an incident review reads.
  *
- * The posture arm's fields, because the posture did answer, plus the tool:
- * no request was built, so `method` is null, and the failure names a hookmap
- * path, not the tool whose output the agent received. Only a host that
- * declares its stop does not withhold
+ * The posture arm's fields, because the posture did answer, with `tool`
+ * required: no request was built, so `method` is null, and the failure
+ * names a hookmap path, not the tool whose output the agent received. Only a
+ * host that declares its stop does not withhold
  * (`GovernStepInput.resultGateStopWithholds: false`) writes this arm.
  */
 type UnenforcedAuditEntry = Omit<PostureResolvedAuditEntry, "outcome"> & {
