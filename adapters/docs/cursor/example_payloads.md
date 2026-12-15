@@ -140,7 +140,7 @@ Fields not in the public skill docs but present in real payloads: `cursor_versio
 }
 ```
 
-Built from Cursor's hooks docs (common fields plus the hook's own), not a capture. `tool_use_id` is not in the public docs, but live Cursor sends it with the same value as the `preToolUse` for the same `Read` call, so the adapter gives `beforeReadFile` its own `request_id`.
+Built from Cursor's hooks docs (common fields plus the hook's own), not a capture. `tool_use_id` is not in the public docs, but live Cursor sends it with the same value as the `preToolUse` for the same `Read` call. So the adapter gives `beforeReadFile` its own `request_id` and sets `request_id_ref` to the `preToolUse` request's.
 
 ---
 
