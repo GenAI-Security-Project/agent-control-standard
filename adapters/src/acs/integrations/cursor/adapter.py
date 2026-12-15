@@ -69,8 +69,9 @@ HOOK_MAP: dict[str, str] = {
     "afterShellExecution":  "steps/toolCallResult",
     "beforeMCPExecution":   "steps/toolCallRequest",
     "afterMCPExecution":    "steps/toolCallResult",
-    "beforeReadFile":       "steps/toolCallRequest",
-    "beforeTabFileRead":    "steps/toolCallRequest",
+    # Cursor has read the file and the agent has not seen it yet, so the read is a toolCallResult that can still deny.
+    "beforeReadFile":       "steps/toolCallResult",
+    "beforeTabFileRead":    "steps/toolCallResult",
     "afterFileEdit":        "steps/toolCallResult",
     "beforeSubmitPrompt":   "steps/userMessage",
     "preCompact":           "steps/preCompact",
@@ -239,19 +240,29 @@ _MAX_INLINE_CONTENT_BYTES = 512 * 1024
 
 
 def _payload_before_read(event: dict[str, Any], *, tool_name: str = "Read") -> dict[str, Any]:
-    args: dict[str, Any] = {"file_path": event.get("file_path", "")}
+    """One output carries the read, so a rule finds read content where Claude Code's Read result puts it."""
+    output: dict[str, Any] = {"file_path": event.get("file_path", "")}
     content = event.get("content")
     if content is not None:
         encoded = json.dumps(content).encode("utf-8")
         if len(encoded) <= _MAX_INLINE_CONTENT_BYTES:
-            args["content"] = content
+            output["content"] = content
         else:
             raw = content.encode("utf-8", "surrogatepass") if isinstance(content, str) else encoded
-            args["content_length"] = len(raw)
-            args["content_sha256"] = hashlib.sha256(raw).hexdigest()
+            output["content_length"] = len(raw)
+            output["content_sha256"] = hashlib.sha256(raw).hexdigest()
     if isinstance(event.get("attachments"), list):
-        args["attachments"] = event["attachments"]
-    return {"tool": {"name": tool_name}, "arguments": _wrap_arguments(args)}
+        output["attachments"] = event["attachments"]
+    payload: dict[str, Any] = {
+        "tool": {"name": tool_name},
+        "exit_status": "success",
+        "outputs": _outputs_list(output),
+    }
+    # A Tab read has no preToolUse and no tool_use_id, so it goes without request_id_ref (D-016).
+    ref = _tool_use_request_id(event.get("tool_use_id"))
+    if ref:
+        payload["request_id_ref"] = ref
+    return payload
 
 
 def _payload_before_tab_read(event: dict[str, Any]) -> dict[str, Any]:

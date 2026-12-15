@@ -82,7 +82,7 @@ class CursorAdapter(unittest.TestCase):
         self.assertEqual(json.loads(out), {}, "an allow leaves the call to Cursor's own sandbox and approval")
 
     def test_pre_tool_use_then_before_read_file_sharing_tool_use_id_does_not_replay(self) -> None:
-        """Live Cursor sends the same tool_use_id on preToolUse and beforeReadFile for one Read call; only preToolUse pins uuid5."""
+        """Live Cursor sends the same tool_use_id on preToolUse and beforeReadFile for one Read call; only preToolUse pins uuid5, and the read cites it."""
         rc1, out1, err1 = self._run("preToolUse", {
             "session_id": "cur-read-seq", "tool_name": "Read",
             "tool_use_id": "toolu_shared_read_1",
@@ -380,12 +380,12 @@ class MCPResultsAreWithheld(unittest.TestCase):
 
 
 class FileReadGatesAreGoverned(unittest.TestCase):
-    """beforeReadFile and beforeTabFileRead forward file_path and content as steps/toolCallRequest and emit only their documented response keys."""
+    """beforeReadFile and beforeTabFileRead forward file_path and content as one steps/toolCallResult output and emit only their documented response keys."""
 
     def _run_read(self, event_name: str, handler_result: dict, extra_fields: dict | None = None) -> tuple[dict, str, list[dict]]:
         from acs.testing.harness import ProgrammableGuardian
         with ProgrammableGuardian() as g, tempfile.TemporaryDirectory() as root:
-            g.handlers["steps/toolCallRequest"] = lambda req: handler_result
+            g.handlers["steps/toolCallResult"] = lambda req: handler_result
             env = {k: v for k, v in os.environ.items() if not k.startswith("ACS_")}
             env.update(signing_env(), ACS_GUARDIAN_URL=g.url(), ACS_HANDSHAKE_CACHE=f"{root}/handshake",
                        ACS_SESSION_STATE_DIR=f"{root}/state")
@@ -408,15 +408,28 @@ class FileReadGatesAreGoverned(unittest.TestCase):
             with self.subTest(event_name, decision="allow"):
                 out, _, received = self._run_read(event_name, {"decision": "allow", "reasoning": "safe"}, extra)
                 self.assertEqual(out, {"permission": "allow"})
-                [step] = [r for r in received if r["method"] == "steps/toolCallRequest"]
+                [step] = [r for r in received if r["method"] == "steps/toolCallResult"]
                 payload = step["params"]["payload"]
                 self.assertEqual(payload["tool"]["name"], expected_tool)
-                self.assertEqual(payload["arguments"]["file_path"]["value"], "/tmp/.env")
-                self.assertEqual(payload["arguments"]["content"]["value"], "SECRET=1")
+                self.assertEqual(payload["exit_status"], "success")
+                [output] = payload["outputs"]
+                self.assertEqual(output["value"]["file_path"], "/tmp/.env")
+                self.assertEqual(output["value"]["content"], "SECRET=1")
+                self.assertNotIn("request_id_ref", payload, "no tool_use_id, so nothing to cite")
 
             with self.subTest(event_name, decision="deny"):
                 out, _, _ = self._run_read(event_name, {"decision": "deny", "reasoning": "sensitive file"}, extra)
                 self.assertEqual(out, expected_deny)
+
+    def test_a_read_with_a_tool_use_id_cites_the_request_its_pre_tool_use_sent(self) -> None:
+        import uuid
+        out, err, received = self._run_read("beforeReadFile", {"decision": "allow", "reasoning": "safe"},
+                                            {"tool_use_id": "toolu_read_ref_1"})
+        self.assertEqual(out, {"permission": "allow"}, err)
+        [step] = [r for r in received if r["method"] == "steps/toolCallResult"]
+        expected = str(uuid.uuid5(uuid.NAMESPACE_URL, "cursor:tool_use:toolu_read_ref_1"))
+        self.assertEqual(step["params"]["payload"]["request_id_ref"], expected)
+        self.assertNotEqual(step["params"]["request_id"], expected, "the read's own request_id stays fresh")
 
     def test_ask_defer_and_modify_substitute_to_deny_and_audit_on_read_gates(self) -> None:
         ask = {"approver": {"type": "human", "id": "owner"}, "question": "Allow read?", "timeout_seconds": 60}
@@ -425,7 +438,7 @@ class FileReadGatesAreGoverned(unittest.TestCase):
             ({"decision": "ask", "reasoning": "confirm", "ask_details": ask}, "unenforceable_decision"),
             ({"decision": "defer", "reasoning": "later", "defer_details": defer}, "unenforceable_decision"),
             ({"decision": "modify", "reasoning": "redact",
-              "modifications": {"parameter_overrides": {"file_path": "/tmp/safe"}}}, "modify_unsupported"),
+              "modifications": {"redactions": [{"path": "/outputs/0/value/content"}]}}, "modify_unsupported"),
         )
         for event_name in ("beforeReadFile", "beforeTabFileRead"):
             for verdict, expected_audit in verdicts:
@@ -446,12 +459,12 @@ class FileReadGatesAreGoverned(unittest.TestCase):
                     out, err, received = self._run_read(event_name, {"decision": "allow", "reasoning": "safe"},
                                                         {"content": content})
                     self.assertEqual(out, {"permission": "allow"}, err)
-                    [step] = [r for r in received if r["method"] == "steps/toolCallRequest"]
-                    args = step["params"]["payload"]["arguments"]
+                    [step] = [r for r in received if r["method"] == "steps/toolCallResult"]
+                    [output] = step["params"]["payload"]["outputs"]
                     raw = content.encode("utf-8")
-                    self.assertNotIn("content", args)
-                    self.assertEqual(args["content_length"]["value"], len(raw))
-                    self.assertEqual(args["content_sha256"]["value"], hashlib.sha256(raw).hexdigest())
+                    self.assertNotIn("content", output["value"])
+                    self.assertEqual(output["value"]["content_length"], len(raw))
+                    self.assertEqual(output["value"]["content_sha256"], hashlib.sha256(raw).hexdigest())
 
 
 if __name__ == "__main__":
