@@ -12,8 +12,11 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/internal/jcs"
 )
@@ -24,6 +27,35 @@ const Protocol = "MCP"
 
 // ToolsCall is the MCP method a tool call travels in.
 const ToolsCall = "tools/call"
+
+// NotificationsCancelled is the MCP method that cancels a request the client
+// issued.
+const NotificationsCancelled = "notifications/cancelled"
+
+// TasksResult (MCP 2025-11-25) and TasksGet (the MCP Tasks extension) are the
+// MCP methods whose responses carry the output of a tool that ran as a task.
+// NotificationsTasks (the MCP Tasks extension) is the notification in which a
+// server pushes the same task, its output included.
+const (
+	TasksResult        = "tasks/result"
+	TasksGet           = "tasks/get"
+	NotificationsTasks = "notifications/tasks"
+)
+
+// cancelNamesOnlyClientRequestsFrom is the first MCP version in which a
+// notifications/cancelled can name only a request the client issued: a server
+// may cancel only its subscriptions/listen stream. Before it, the server too
+// could cancel a request it issued, so an id in a cancellation could name a
+// request of the server.
+const cancelNamesOnlyClientRequestsFrom = "2026-07-28"
+
+// CancelNamesOnlyClientRequests reports whether, at an MCP version, a cancellation
+// names only a request the client issued: a version that is a date from
+// cancelNamesOnlyClientRequestsFrom on. A version that is no date, as draft, is not.
+func CancelNamesOnlyClientRequests(version string) bool {
+	_, err := time.Parse(time.DateOnly, version)
+	return err == nil && version >= cancelNamesOnlyClientRequestsFrom
+}
 
 // methodName is the form every MCP method name takes: slash-separated
 // segments of letters, digits and underscores (initialize,
@@ -132,21 +164,92 @@ func ReadToolCall(payload json.RawMessage) (ToolCall, error) {
 	if m.IsResponse() {
 		return ToolCall{ID: id, Response: true}, nil
 	}
+	if id == "" {
+		return ToolCall{}, errors.New("a wrapped tools/call request must carry an id")
+	}
 	var params struct {
-		Name string `json:"name"`
+		Name      *string        `json:"name"`
+		Arguments jsontext.Value `json:"arguments"`
 	}
-	if len(m.Params) > 0 {
-		if err := jsonv2.Unmarshal(m.Params, &params); err != nil {
-			return ToolCall{}, fmt.Errorf("the wrapped tools/call's params cannot be read: %w", err)
-		}
+	if err := jsonv2.Unmarshal(m.Params, &params); err != nil || params.Name == nil {
+		return ToolCall{}, errors.New("the wrapped tools/call has no tool name that is a string")
 	}
-	return ToolCall{ID: id, Tool: params.Name}, nil
+	if k := params.Arguments.Kind(); len(params.Arguments) > 0 && k != '{' && k != 'n' {
+		return ToolCall{}, errors.New("the wrapped tools/call's arguments are neither an object nor null")
+	}
+	return ToolCall{ID: id, Tool: *params.Name}, nil
 }
 
-// CorrelationID is the canonical JSON of an MCP id, empty for none.
+// ReadCancelledID returns the canonical id of the request that a wrapped
+// notifications/cancelled message cancels. It is empty when the message names
+// no id.
+func ReadCancelledID(payload json.RawMessage) (string, error) {
+	m, err := Read(NotificationsCancelled, payload)
+	if err != nil {
+		return "", err
+	}
+	if len(m.ID) > 0 {
+		return "", errors.New("a wrapped notifications/cancelled is a notification and carries no id")
+	}
+	var params struct {
+		RequestID jsontext.Value `json:"requestId"`
+		Reason    jsontext.Value `json:"reason"`
+	}
+	// Read has checked that params is an object when present, and any member
+	// reads as a jsontext.Value, so this fails only for absent params.
+	_ = jsonv2.Unmarshal(m.Params, &params)
+	if k := params.RequestID.Kind(); len(params.RequestID) > 0 && k != '"' && k != '0' {
+		return "", errors.New("the requestId of a wrapped notifications/cancelled must be a string or a number")
+	}
+	if len(params.Reason) > 0 && params.Reason.Kind() != '"' {
+		return "", errors.New("the reason of a wrapped notifications/cancelled must be a string")
+	}
+	return CorrelationID(params.RequestID)
+}
+
+// safeIntegerLimit is 2^53. Below it in magnitude every integer is a safe
+// integer: a double holds it and its neighbours exactly, so no two of them
+// canonicalize to one.
+const safeIntegerLimit = 1 << 53
+
+// maxNumberIDLength and maxNumberIDExponent bound a number id, so that
+// reading it as an exact rational stays cheap.
+const (
+	maxNumberIDLength   = 64
+	maxNumberIDExponent = 64
+)
+
+// exponentBeyondBound reports whether a JSON number has an exponent larger
+// than maxNumberIDExponent in magnitude. It also refuses a few odd spellings
+// of a small integer: 10^9 written as "0.", 55 zeros, then "1e65".
+func exponentBeyondBound(number string) bool {
+	i := strings.IndexAny(number, "eE")
+	if i < 0 {
+		return false
+	}
+	exponent, err := strconv.Atoi(strings.TrimPrefix(number[i+1:], "+"))
+	return err != nil || exponent > maxNumberIDExponent || exponent < -maxNumberIDExponent
+}
+
+// CorrelationID is the canonical JSON of an MCP id, empty for none. It
+// refuses a number that is not an integer, or is 2^53 or more in magnitude:
+// RFC 8785 writes numbers as doubles, so two such ids could canonicalize to
+// one and share a call. RFC 7493 §2.2, the I-JSON that RFC 8785 reads, sets
+// the same bound: a receiver cannot be expected to treat an integer beyond
+// 2^53 - 1 as exact.
+// Equivalent spellings of an integer, as 3 and 3.0, stay equal.
 func CorrelationID(id jsontext.Value) (string, error) {
 	if len(id) == 0 {
 		return "", nil
+	}
+	if id.Kind() == '0' {
+		if len(id) > maxNumberIDLength || exponentBeyondBound(string(id)) {
+			return "", fmt.Errorf("an MCP id that is a number must be at most %d characters long, with an exponent of at most %d in magnitude", maxNumberIDLength, maxNumberIDExponent)
+		}
+		n, ok := new(big.Rat).SetString(string(id))
+		if !ok || !n.IsInt() || n.Abs(n).Cmp(new(big.Rat).SetInt64(safeIntegerLimit)) >= 0 {
+			return "", errors.New("an MCP id that is a number must be an integer below 2^53 in magnitude, or two ids could not be told apart")
+		}
 	}
 	canonical, err := jcs.Canonicalize(id)
 	if err != nil {
@@ -157,10 +260,6 @@ func CorrelationID(id jsontext.Value) (string, error) {
 
 // Check implements method.WrappedHandler.
 func (Handler) Check(method string, payload json.RawMessage) error {
-	if method == ToolsCall {
-		_, err := ReadToolCall(payload)
-		return err
-	}
 	_, err := Read(method, payload)
 	return err
 }
