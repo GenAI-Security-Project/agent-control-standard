@@ -180,7 +180,7 @@ the declared prefixes fails the guards, which the deploy runs before it builds.
 
 Every pull request targets `integration`, documentation included, except 0.2 specification
 work, which goes to `release/0.2` (below). `integration` is the default branch, so a pull request opened from the GitHub interface already targets it.
-`main` publishes the site and all 44 schema `$id` URIs on merge, so it takes promotions
+`main` publishes the site and all 46 schema `$id` URIs on merge, so it takes promotions
 only, and a guard rejects anything else:
 
 - A full promotion merges all of `integration` into `main`. A project lead opens it with

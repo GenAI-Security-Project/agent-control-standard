@@ -50,6 +50,7 @@ var payloadSchemas = map[string]string{
 	acs.MethodSystemPing:           "hooks/system-ping.json",
 	acs.MethodAgBOMSnapshot:        "hooks/agbom-snapshot.json",
 	acs.MethodAgBOMChanged:         "hooks/agbom-changed.json",
+	acs.MethodDeferSubscribe:       "hooks/defer-subscribe.json",
 	acs.StepSessionStart:           "hooks/session-start.json",
 	acs.StepAgentTrigger:           "hooks/agent-trigger.json",
 	acs.StepTurnStart:              "hooks/turn-start.json",
