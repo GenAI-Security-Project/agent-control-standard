@@ -320,8 +320,8 @@ session gets at most `MaxDeferrals` DEFER answers, 3 by default; the next one is
   - A replica with a different configuration applies it to new sessions only.
 - Once a step is authenticated and names a negotiated method, every store, engine and
   internal failure is answered with a signed DENY.
-  - An error would leave the Observed Agent to its failure posture, which proceeds by
-    default.
+  - A signed internal error would leave the step to the failure posture, which
+    proceeds wherever the agent opted into `proceed`.
   - The failure's detail goes to the `AuditLog` as a `failure` event; the wire carries a
     fixed message.
   - If the `Signer` itself cannot sign, the Guardian can only return an unsigned internal
