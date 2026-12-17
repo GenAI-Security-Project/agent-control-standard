@@ -19,14 +19,18 @@ from acs.client._audit import audit_event
 from acs.client._config import Config, Resolution
 from acs.client._exchange import (
     GuardianHTTPError,
+    MalformedResponseError,
     OnWire,
     claims_json_rpc_answer,
+    envelope_problem,
+    http_decision_failure,
     key_id_rejected,
     post,
     ON_WIRE_FAILED,
     OnWireFailed,
     report_on_wire,
     response_verified,
+    server_hello_schema_problem,
     wire_body,
 )
 from acs.client._outcome import Decided, Handshake, Negotiated, NoAnswer, SessionRefused, Undecided
@@ -44,7 +48,6 @@ from acs.core import (
     derive_session_key,
     guardian_error_cause,
     is_guardian_refusal,
-    is_session_refusal,
     iso8601_now,
     jcs_canonicalize,
     normalize_decision,
@@ -319,7 +322,7 @@ def _hello(*, guardian_url: str, session_id: str, agent_id: str, platform: str,
     except Exception as e:  # noqa: BLE001
         # post() used to raise these from inside its own call, which ended the same way.
         return NoAnswer("adapter_exception", {"error": str(e)})
-    reported = False
+    reported, http_status = False, None
     try:
         response = post(body, guardian_url=guardian_url, timeout_s=timeout)
     except GuardianHTTPError as e:
@@ -330,13 +333,15 @@ def _hello(*, guardian_url: str, session_id: str, agent_id: str, platform: str,
             if failed is not None:
                 return SessionRefused(ON_WIRE_FAILED, {"dir": "resp", "error": failed["error"]})
         if response_shape_problem(e.body) is not None:
-            return NoAnswer(f"http_{e.status}_error", {"http_status": e.status})
-        response = e.body
+            if http_decision_failure(e.status):
+                return NoAnswer(f"http_{e.status}_error", {"http_status": e.status})
+            return SessionRefused(f"http_{e.status}_refusal", {"http_status": e.status})
+        response, http_status = e.body, e.status
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         timed_out = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
         return NoAnswer("handshake_timeout" if timed_out else "transport_failure", {"error": str(e)})
-    except (json.JSONDecodeError, UnicodeDecodeError) as e:
-        return NoAnswer("malformed_response", {"error": str(e)})
+    except MalformedResponseError as e:
+        return SessionRefused("malformed_response", {"error": str(e)})
     except Exception as e:  # noqa: BLE001
         return NoAnswer("adapter_exception", {"error": str(e)})
     if not reported:
@@ -344,22 +349,25 @@ def _hello(*, guardian_url: str, session_id: str, agent_id: str, platform: str,
         if failed is not None:
             return SessionRefused(ON_WIRE_FAILED, {"dir": "resp", "error": failed["error"]})
     try:
-        return _classify_hello(client_hello, response, session_id, response_keys)
+        decision = _classify_hello(client_hello, response, session_id, response_keys)
     except Exception as e:  # noqa: BLE001
         return SessionRefused("response_unverifiable", {"error": str(e)})
+    if http_status is not None and not http_decision_failure(http_status) and not isinstance(decision, SessionRefused):
+        return SessionRefused(f"http_{http_status}_refusal", {"http_status": http_status})
+    return decision
 
 
 def _classify_hello(client_hello: Mapping[str, Any], response: Any, session_id: str,
                     response_keys: ResponseKeys | None = None) -> Handshake:
-    """An answer that fails its checks refuses the session; a verified error that is not a refusal, or a ServerHello that does not answer the ClientHello, is no answer (§4.1)."""
-    # The one binding rule decides. A malformed response is no answer, so the fail posture
-    # applies, as for a transport failure. A request or id problem refuses the session.
+    """A signed -32603 is no answer, and anything else but a ServerHello that answers the ClientHello refuses the session (§4.1, §6.4)."""
+    # The one binding rule decides. A malformed response, a request problem and an id problem
+    # each refuse the session.
     binding = response_binding_problem(client_hello, response)
     if binding == BINDING_SHAPE:
         # As in a step: a JSON-RPC answer rejected only for its members may be a signed answer someone altered.
         if claims_json_rpc_answer(response):
             return SessionRefused("response_shape_invalid")
-        return NoAnswer("malformed_response")
+        return SessionRefused("malformed_response")
     # A request problem can come with any response at all, so read the claimed code defensively.
     error = response.get("error") if isinstance(response, Mapping) else None
     code = error.get("code") if isinstance(error, Mapping) else None
@@ -383,23 +391,29 @@ def _classify_hello(client_hello: Mapping[str, Any], response: Any, session_id: 
                 return SessionRefused("key_id_rejected", {"claimed_error_code": code})
             return SessionRefused("error_signature_invalid",
                                   {"claimed_error_code": code, "claimed_cause": guardian_error_cause(code)})
+        problem = envelope_problem(response)
+        if problem is not None:
+            return SessionRefused("malformed_response", {"problem": problem})
         fields = {"error_code": code, "error_message": error.get("message")}
         reason = error.get("data", {}).get("reason") if isinstance(error.get("data"), Mapping) else None
         if response_keys is not None and isinstance(reason, str):
             # Verified under the key document, so the Guardian's stated reason is trusted (issue #316).
             fields["reason"] = reason
-        # §4.1 names three session refusals; the step-level refusal codes are refused too.
-        if is_session_refusal(code) or is_guardian_refusal(code):
+        if is_guardian_refusal(code):
             return SessionRefused(guardian_error_cause(code), fields)
         return NoAnswer(guardian_error_cause(code), fields)
     if not verified:
         return SessionRefused("server_hello_signature_invalid")
+    problem = envelope_problem(response)
+    if problem is not None:
+        return SessionRefused("malformed_response", {"problem": problem})
     server_hello = response["result"]
     if "negotiated_version" not in server_hello:
-        return NoAnswer("invalid_server_hello")
-    problem = server_hello_problem(server_hello, client_hello["params"]["payload"])
+        return SessionRefused("invalid_server_hello")
+    problem = (server_hello_problem(server_hello, client_hello["params"]["payload"])
+               or server_hello_schema_problem(server_hello))
     if problem is not None:
-        return NoAnswer("invalid_server_hello", {"problem": problem})
+        return SessionRefused("invalid_server_hello", {"problem": problem})
     if response_keys is not None:
         # Lab convention until issue #316. A Guardian that verified but didn't select the offered algorithm
         # would sign this session's decisions some other way, so the session is refused before any step.
