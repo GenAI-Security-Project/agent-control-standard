@@ -18,7 +18,7 @@ ACS (OWASP GenAI Security Project Agent Control Standard) is a runtime governanc
    │ Runtime hooks + dispositions     │  │ Deterministic event emission     │  │ Agent Bill of Materials          │
    │                                  │  │                                  │  │                                  │
    │ • 19 lifecycle hooks (steps/*)   │  │ • OTel semconv mappings,         │  │ • Canonical AgBOM schema         │
-   │ • Disposition vocabulary         │  │   one per step                   │  │ • CycloneDX 1.6 serialization    │
+   │ • Disposition vocabulary         │  │   one per step                   │  │ • CycloneDX 2.0-dev output       │
    │   (allow / deny / modify /       │  │ • OCSF event-class mappings,     │  │ • SPDX 3.0 serialization         │
    │    ask / defer)                  │  │   one per step                   │  │ • SWID serialization             │
    │ • Two-layer Guardian             │  │ • Deployment emits at least      │  │ • agbom/snapshot at session start│
@@ -252,7 +252,7 @@ The wire reserves an optional `tenant_id` field in v0.1.0. Detailed multi-tenant
 
 ### How does ACS integrate with my existing security stack?
 
-Through the Trace pillar. ACS-Trace requires every step to emit at least one of an OpenTelemetry span or an OCSF event with the required attributes. So any SIEM or observability back-end that accepts OpenTelemetry or OCSF consumes ACS events the same way it consumes anything else. The Inspect pillar emits an Agent Bill of Materials in CycloneDX, SPDX, or SWID, which feeds standard SBOM and supply-chain tooling.
+Through the Trace pillar. ACS-Trace requires every step to emit at least one of an OpenTelemetry span or an OCSF event with the required attributes. So any SIEM or observability back-end that accepts OpenTelemetry or OCSF consumes ACS events the same way it consumes anything else. With ACS-Inspect, a Guardian can render the canonical Agent Bill of Materials for supply-chain tooling in CycloneDX 2.0-dev, SPDX 3.0, or SWID. [Inspect output format mappings](../spec/inspect/README.md#output-format-mappings)
 
 ### How does ACS map to OWASP Top 10, NIST AI RMF, and the EU AI Act?
 

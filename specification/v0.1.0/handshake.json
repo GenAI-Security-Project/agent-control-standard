@@ -143,9 +143,9 @@
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["canonical", "cyclonedx-1.6", "spdx-3.0", "swid"]
+            "enum": ["canonical", "cyclonedx-2.0-dev", "spdx-3.0", "swid"]
           },
-          "description": "Inspect-pillar serializations this Guardian can render the canonical AgBOM into on request. Deployments claiming ACS-Inspect MUST include at least one of {cyclonedx-1.6, spdx-3.0, swid} in addition to 'canonical' (the wire-shape). Guardians not claiming ACS-Inspect MAY omit this field. The Observed Agent always emits the canonical form on the wire; serializations are derivations the Guardian produces for downstream consumers."
+          "description": "Inspect-pillar formats this Guardian can render from a canonical AgBOM on request. Deployments claiming ACS-Inspect MUST include 'canonical' and at least one of 'cyclonedx-2.0-dev', 'spdx-3.0', or 'swid'. Guardians not claiming ACS-Inspect MAY omit this field. The Observed Agent always sends the canonical AgBOM on the wire. Guardians MUST advertise only formats they can render. The 'cyclonedx-2.0-dev' token denotes the pinned CycloneDX 2.0-dev format described in inspect/format-mapping.json."
         },
         "trace_emission": {
           "type": "object",

@@ -54,6 +54,7 @@ ROOT_MARKDOWN_FILES = (
 # repository fails until someone does that on purpose.
 ALLOWED_GITHUB_REPOS = frozenset({
     "GenAI-Security-Project/agent-control-standard",  # this project
+    "CycloneDX/specification",                       # pinned AgBOM serialization schema, cited in extend_cyclonedx.md
     "prowler-cloud/py-ocsf-models",                   # OCSF Python models, cited in extend_ocsf.md
     "ocsf/examples",                                  # OCSF example events, cited in extend_ocsf.md
     "orgs/GenAI-Security-Project",                     # the org's project board, not a repo; same regex shape

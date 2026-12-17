@@ -1,6 +1,6 @@
 {
   "specFormat": "CycloneDX",
-  "specVersion": "2.0",
+  "specVersion": "2.0-dev",
   "inventories": [
     {
       "subject": {
