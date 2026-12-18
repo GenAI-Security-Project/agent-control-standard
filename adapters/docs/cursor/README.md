@@ -110,7 +110,7 @@ acs-cursor-wire \
   --write
 ```
 
-Both hooks send the file's content to the Guardian as a `toolCallResult` before Cursor hands the file to the agent or to Tab, so a rule finds read content in the same place as on Claude Code. Content above 512 KiB goes as its length and SHA-256 hash instead, so a Guardian that must inspect content decides those reads on the path alone, or denies them.
+Both hooks send the file's content to the Guardian as a `toolCallResult` before Cursor hands the file to the agent or to Tab, so a rule finds read content in the same output slot as Claude Code's `Read` result, under Cursor's own keys. Content above 512 KiB goes as its length and SHA-256 hash instead, so a Guardian that must inspect content decides those reads on the path alone, or denies them.
 
 | Cursor event | ACS step method | Posture |
 |---|---|---|
