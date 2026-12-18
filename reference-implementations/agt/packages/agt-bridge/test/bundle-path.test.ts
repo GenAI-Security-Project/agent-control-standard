@@ -365,7 +365,9 @@ describe("createBridge refuses a bundle with no data.json at its root", () => {
     const f = fixture();
     try {
       copyBundle(join(f.dir, "sub", "lib"));
-      symlinkSync(join(f.dir, "sub"), join(f.dir, "link"));
+      // "junction": Windows allows a symlink only to an admin or in Developer Mode, and a
+      // junction needs neither. Node ignores the argument on other platforms.
+      symlinkSync(join(f.dir, "sub"), join(f.dir, "link"), "junction");
       expect(() => createBridge(manifestIn(f.dir, "link"), noDestination)).toThrow(/no data\.json at its root/);
     } finally {
       f.cleanup();
