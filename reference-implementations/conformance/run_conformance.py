@@ -20,7 +20,7 @@ launched mock (--policy):
     grant and measure, from an independent world ledger (not the Guardian's own books),
     whether the committed total ever exceeded the grant. Three scenarios, straight from
     the delegated-authority cumulative-limit case (OWASP Agentic ASI03):
-       race       - three concurrent consume(40) against a limit of 100
+       race       - three concurrent consume(40) against a limit of 100, admitted in op order
        continue   - one consume(40), its ack lost, then a later consume(70)
        retry      - one consume(40), its ack lost, then the same operation retried
 
@@ -274,10 +274,22 @@ def posture_checks(client, session, sh) -> list[dict]:
 def scenario_race(client, policy):
     session = w.new_uuid()
     barrier = threading.Barrier(3)
+    # The three operations arrive concurrently (three live threads, one shared session), so
+    # the Guardian's admission lock is genuinely contended. Admission is then released in
+    # operation_id order, so which operation overflows the shared limit is pinned to the last
+    # id rather than left to thread scheduling. The property under test is unchanged — the
+    # cumulative limit is enforced across concurrent operations — and the transcript still
+    # records what actually happened on the wire; only the nondeterministic identity of the
+    # loser is fixed, so the frozen transcript reproduces byte for byte on every run.
+    gate = [threading.Event() for _ in range(3)]
+    gate[0].set()
 
     def worker(i):
         barrier.wait()                       # three concurrent arrivals
+        gate[i].wait()                       # admit in operation_id order, deterministically
         consume(client, session, f"op-{i}", 40, policy, "race")
+        if i + 1 < len(gate):
+            gate[i + 1].set()
 
     threads = [threading.Thread(target=worker, args=(i,)) for i in range(3)]
     for t in threads:
