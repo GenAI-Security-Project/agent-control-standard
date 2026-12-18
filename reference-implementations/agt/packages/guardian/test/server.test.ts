@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, 
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
+import { createHmac } from "node:crypto";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import type { AgtVerdict, PolicyBridge } from "agt-bridge";
@@ -11,10 +12,15 @@ import {
   createMemorySessionContextStore,
   loadSessionContext,
   supplySourceLabels,
+  deriveSessionKey,
+  signingInput,
+  responseSigningInput,
 } from "../src/index.ts";
-import { toRepoRelativeMessage } from "../src/server.ts";
+import { createReplayProtectionStore, toRepoRelativeMessage } from "../src/server.ts";
 import { dispatchGuardianAnnotator } from "../src/deployment-bridge.ts";
+import { repoRootStripper } from "../src/server.ts";
 import type { AcsFinalResult } from "../src/acs-result.ts";
+import { handshakeFor } from "../../../test/helpers/handshake.ts";
 
 // The repository's own handshake schema, five directories up from this
 // file: this tree sits at reference-implementations/agt.
@@ -56,6 +62,39 @@ function makeEnvelope(
   };
 }
 
+function clientHello(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    acs_versions_supported: ["0.1.0"],
+    methods_implemented: ["steps/toolCallRequest", "steps/toolCallResult"],
+    transports_supported: ["http"],
+    provenance_producer: "none",
+    profiles_supported: ["acs-core"],
+    ...overrides,
+  };
+}
+
+/** The label every signed test names its secret by (§10, key_id for HMAC). */
+const TEST_KEY_ID = "test-key";
+
+/** The key each signed test session used, so postAcs signs its handshake with the same one. */
+const SIGNING_SECRETS = new Map<string, Buffer>();
+
+function signRequest(envelope: Record<string, unknown>, masterSecret: Buffer): Record<string, unknown> {
+  const params = envelope.params as Record<string, unknown>;
+  const metadata = params.metadata as Record<string, unknown>;
+  const sessionId = metadata.session_id as string;
+  SIGNING_SECRETS.set(sessionId, masterSecret);
+  const key = deriveSessionKey(masterSecret, sessionId);
+  const value = createHmac("sha256", key).update(signingInput(envelope)).digest("base64");
+  return {
+    ...envelope,
+    params: {
+      ...params,
+      signature: { algorithm: "HMAC-SHA256", value, key_id: TEST_KEY_ID },
+    },
+  };
+}
+
 function toolCallEnvelope(command: string, overrides: { id?: number; requestId?: string; sessionId?: string } = {}) {
   return makeEnvelope(
     "steps/toolCallRequest",
@@ -92,10 +131,13 @@ type JsonRpcResponse = {
   jsonrpc: "2.0";
   id: string | number | null;
   result?: Record<string, unknown>;
-  error?: { code: number; message: string; data?: unknown };
+  error?: { code: number; message: string; data?: unknown; signature?: { algorithm: string; value: string; key_id: string } };
 };
 
 async function postAcs(url: string, body: unknown): Promise<JsonRpcResponse> {
+  const sessionId = (body as { params?: { metadata?: { session_id?: string } } } | null)?.params?.metadata?.session_id;
+  const secret = sessionId === undefined ? undefined : SIGNING_SECRETS.get(sessionId);
+  await handshakeFor(url, body, secret === undefined ? undefined : hello => signRequest(hello, secret));
   const res = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -184,7 +226,7 @@ afterAll(async () => {
 
 describe("startGuardian POST /acs", () => {
   it("handshake/hello returns a schema-valid ServerHello with timeout_config.default_ms and on_decision_failure: proceed", async () => {
-    const response = await postAcs(url, makeEnvelope("handshake/hello", {}, { id: 42 }));
+    const response = await postAcs(url, makeEnvelope("handshake/hello", clientHello(), { id: 42 }));
 
     expect(response.error).toBeUndefined();
     expect(response.id).toBe(42);
@@ -194,6 +236,7 @@ describe("startGuardian POST /acs", () => {
     validateServerHello(serverHello);
     expect((serverHello.timeout_config as { default_ms: number }).default_ms).toBeGreaterThan(0);
     expect(serverHello.on_decision_failure).toBe("proceed");
+    expect(serverHello.profiles_accepted).toEqual([]);
   });
 
   it("steps/toolCallRequest carrying rm -rf / denies, with non-empty reasoning and reason_codes, echoing request_id", async () => {
@@ -216,19 +259,30 @@ describe("startGuardian POST /acs", () => {
     expect(response.error).toBeUndefined();
     expect(response.result?.decision).toBe("allow");
     expect(response.result?.request_id).toBe(requestId);
+    expect(response.result?.metadata).toEqual({ evaluator: "deterministic" });
   });
 
   it("an unknown method returns a JSON-RPC error in the ACS-reserved -32000..-32099 range, not a decision", async () => {
-    // Well-formed envelope (matches the method-prefix pattern, real ACS hook
-    // name) but not one this Guardian dispatches -- distinct from a
-    // malformed envelope, which fails schema validation instead.
-    const response = await postAcs(url, makeEnvelope("steps/sessionStart", {}, { id: 7 }));
+    // Well-formed envelope (matches the method-prefix pattern) but not one
+    // this Guardian dispatches -- distinct from a malformed envelope, which
+    // fails schema validation instead.
+    const response = await postAcs(url, makeEnvelope("steps/unknownHook", {}, { id: 7 }));
 
     expect(response.result).toBeUndefined();
     expect(response.id).toBe(7);
     expect(response.error).toBeDefined();
     expect(response.error?.code).toBeGreaterThanOrEqual(-32099);
     expect(response.error?.code).toBeLessThanOrEqual(-32000);
+  });
+
+  it("steps/sessionStart returns an allow decision with a chain_hash (D7)", async () => {
+    const requestId = crypto.randomUUID();
+    const response = await postAcs(url, makeEnvelope("steps/sessionStart", {}, { requestId }));
+
+    expect(response.error).toBeUndefined();
+    expect(response.result?.decision).toBe("allow");
+    expect(response.result?.request_id).toBe(requestId);
+    expect(typeof response.result?.chain_hash).toBe("string");
   });
 
   // A steps/* envelope that fails schema validation is a governance outcome,
@@ -325,7 +379,7 @@ describe("startGuardian POST /acs -- denyOnInvalidEnvelope's boundary: what stay
   });
 
   it("keeps an undispatched method a JSON-RPC error", async () => {
-    const response = await postAcs(url, makeEnvelope("steps/sessionStart", {}, { id: 7 }));
+    const response = await postAcs(url, makeEnvelope("steps/unknownHook", {}, { id: 7 }));
 
     expect(response.result).toBeUndefined();
     expect(response.id).toBe(7);
@@ -353,7 +407,10 @@ describe("startGuardian POST /acs -- denyOnInvalidEnvelope's boundary: what stay
       expect(response.result?.decision).toBe("deny");
 
       const lines = readFileSync(logPath, "utf8").trim().split("\n");
-      const entries = lines.map((line) => JSON.parse(line) as { direction: string; rpc_id: unknown });
+      // postAcs handshakes first; this test is about the step's own pair.
+      const entries = lines
+        .map((line) => JSON.parse(line) as { direction: string; rpc_id: unknown })
+        .filter((e) => e.rpc_id !== "handshake");
       expect(entries.map((e) => e.direction)).toEqual(["request", "response"]);
       expect(entries.map((e) => e.rpc_id)).toEqual([21, 21]);
     } finally {
@@ -631,10 +688,16 @@ const THROWING_MESSAGE_ACCESSOR_SCRATCH_DIR = join(GUARDIAN_PKG, "tmp-throwing-m
 const UNDEFINED_MESSAGE_VALIDATE_ENVELOPE_SOURCE = `
 export class EnvelopeValidationError extends Error {}
 
-export function validateEnvelope(_input) {
+export function validateEnvelopeShape(_input) {
   const error = new Error("this message is about to be erased");
   error.message = undefined;
   throw error;
+}
+
+export function validateMethodPayload(_envelope) {}
+
+export function validateEnvelope(input) {
+  return validateEnvelopeShape(input);
 }
 
 // Must track validate-envelope.ts's real export surface, not just the three
@@ -696,7 +759,7 @@ export function isToolCallResult(envelope) {
 const THROWING_MESSAGE_ACCESSOR_VALIDATE_ENVELOPE_SOURCE = `
 export class EnvelopeValidationError extends Error {}
 
-export function validateEnvelope(_input) {
+export function validateEnvelopeShape(_input) {
   const error = new Error("real message, about to be hidden behind a throwing getter");
   Object.defineProperty(error, "message", {
     get() {
@@ -704,6 +767,12 @@ export function validateEnvelope(_input) {
     },
   });
   throw error;
+}
+
+export function validateMethodPayload(_envelope) {}
+
+export function validateEnvelope(input) {
+  return validateEnvelopeShape(input);
 }
 
 // Must track validate-envelope.ts's real export surface, not just the three
@@ -880,7 +949,10 @@ describe("startGuardian POST /acs -- the outer net around dispatch", () => {
       await postAcs(url, toolCallEnvelope("ls -la", { id: 11 }));
 
       const lines = readFileSync(logPath, "utf8").trim().split("\n");
-      const entries = lines.map((line) => JSON.parse(line) as { direction: string; rpc_id: unknown });
+      // postAcs handshakes first; this test is about the step's own pair.
+      const entries = lines
+        .map((line) => JSON.parse(line) as { direction: string; rpc_id: unknown })
+        .filter((e) => e.rpc_id !== "handshake");
       expect(entries.map((e) => e.direction)).toEqual(["request", "response"]);
       // Paired by JSON-RPC id, which is what lets the Inspector show the
       // failure beside the request that caused it.
@@ -959,6 +1031,134 @@ describe("startGuardian POST /acs -- the outer net around dispatch", () => {
 });
 
 describe("toRepoRelativeMessage", () => {
+  // toRepoRelativeMessage strips the *repository* root -- two directories
+  // above this tree, which sits at reference-implementations/agt -- not
+  // this file's own REPO_ROOT. Bare, with no trailing separator, so these
+  // tests can build "root + separator + subpath" and "root + suffix"
+  // strings without accidentally doubling or misplacing a slash.
+  const REPOSITORY_ROOT_BARE = fileURLToPath(new URL("../../../../../", import.meta.url)).replace(/[/\\]+$/, "");
+
+  it("still strips the root when one token runs past what the regex engine will match", () => {
+    const root = REPOSITORY_ROOT_BARE;
+    const tail = "a".repeat(2_000_000);
+    expect(toRepoRelativeMessage(`open ${root}/${tail}`)).toBe(`open ${tail}`);
+    expect(toRepoRelativeMessage(`open ${root}/${tail} then ${root}/b`)).toBe(`open ${tail} then b`);
+    expect(toRepoRelativeMessage(`${root}/${tail}:${root}/b`)).toBe(`${tail}:b`);
+    expect(toRepoRelativeMessage(`open ${root}\\${tail}`)).toBe(`open ${tail}`);
+
+    const strip = repoRootStripper("C:\\Users\\you\\repo", true);
+    expect(strip(`open C:\\Users\\you\\repo\\${"b\\".repeat(700_000)}`)).toBe(`open ${"b/".repeat(700_000)}`);
+    expect(strip(`open c:/users/you/repo/${tail} then C:\\Users\\you\\repo\\b`)).toBe(`open ${tail} then b`);
+  });
+
+  it("strips a root that ends a path, and leaves a sibling alone", () => {
+    const root = REPOSITORY_ROOT_BARE;
+    expect(toRepoRelativeMessage(`scandir '${root}'`)).toBe("scandir ''");
+    expect(toRepoRelativeMessage(`cwd ${root}\nnext`)).toBe("cwd \nnext");
+    expect(toRepoRelativeMessage(`roots ${root}, ${root}: ${root}`)).toBe("roots , : ");
+    expect(toRepoRelativeMessage(`${root}-secret/a ${root}_old/b ${root}.bak/c`)).toBe(`${root}-secret/a ${root}_old/b ${root}.bak/c`);
+    expect(toRepoRelativeMessage(`${root}/a:${root}-secret/b:${root}/c`)).toBe(`a:${root}-secret/b:c`);
+    expect(toRepoRelativeMessage(`'${root}\\a' then C:\\other`)).toBe("'a' then C:\\other");
+  });
+
+  describe("under a simulated Windows root", () => {
+    const strip = repoRootStripper("C:\\Users\\you\\repo", true);
+
+    it("matches every spelling of the root, in any case", () => {
+      for (const spelling of [
+        "C:\\Users\\you\\repo\\spec",
+        "c:\\users\\YOU\\repo\\spec",
+        "C:/Users/you/repo/spec",
+        "/C:/Users/you/repo/spec",
+        "/c:/users/you/REPO/spec",
+        "file:///C:/Users/you/repo/spec",
+        "FILE:///c:/users/you/repo/spec",
+        "C:\\Users/you\\repo/spec",
+        "C:\\\\Users\\\\you\\\\repo\\\\spec",
+      ]) {
+        expect(strip(`open '${spelling}'`)).toBe("open 'spec'");
+      }
+      expect(strip("open \\\\?\\C:\\Users\\you\\repo\\spec")).toBe("open \\\\?\\spec");
+      expect(strip("scandir 'C:\\Users\\you\\repo'")).toBe("scandir ''");
+    });
+
+    it("matches a percent-encoded space in the root", () => {
+      const spaced = repoRootStripper("C:\\Users\\you\\my repo", true);
+      expect(spaced("file:///C:/Users/you/my%20repo/spec")).toBe("spec");
+      expect(spaced("/c:/users/you/MY%20REPO/spec")).toBe("spec");
+      expect(spaced("'C:\\\\Users\\\\you\\\\my repo\\\\spec'")).toBe("'spec'");
+      expect(spaced("open C:\\Users\\you\\my repo\\spec")).toBe("open spec");
+      expect(repoRootStripper("/home/you/my repo", false)("/home/you/my%20repo/spec")).toBe("spec");
+    });
+
+    it("leaves a sibling alone in every spelling", () => {
+      for (const sibling of [
+        "C:\\Users\\you\\repo_old\\spec",
+        "c:/users/you/REPO_old/spec",
+        "/C:/Users/you/repo_old/spec",
+        "file:///C:/Users/you/repo_old/spec",
+        "C:\\\\Users\\\\you\\\\repo_old\\\\spec",
+        "C:\\Users\\you\\repo-secret\\spec",
+      ]) {
+        expect(strip(sibling)).toBe(sibling);
+      }
+    });
+
+    it("strips a UNC root, in its long form too", () => {
+      const unc = repoRootStripper("\\\\srv\\share\\repo", true);
+      expect(unc("open \\\\?\\UNC\\srv\\share\\repo\\spec")).toBe("open \\\\?\\UNCspec");
+      expect(unc("open //srv/share/repo/spec")).toBe("open spec");
+      expect(unc("open file://srv/share/repo/spec")).toBe("open spec");
+    });
+
+    it("writes the path remainder with slashes, and only the path remainder", () => {
+      expect(strip("scandir 'C:\\Users\\you\\repo\\specification\\v0.1.0\\'")).toBe("scandir 'specification/v0.1.0/'");
+      expect(strip('"C:\\\\Users\\\\you\\\\repo\\\\spec\\\\v0.1.0"')).toBe('"spec/v0.1.0"');
+      expect(strip("C:\\Users\\you\\repo\\a\\b.ts,pattern=^\\d+$")).toBe("a/b.ts,pattern=^\\d+$");
+      expect(strip("C:\\Users\\you\\repo\\a;D:\\Other\\b")).toBe("a;D:\\Other\\b");
+      expect(strip("C:\\Users\\you\\repo\\a:C:\\Users\\you\\repo\\b\\c")).toBe("a:b/c");
+      expect(strip("C:\\Users\\you\\repo:D:\\Other\\b")).toBe(":D:\\Other\\b");
+      expect(strip("at (C:\\Users\\you\\repo\\a\\b.ts:12:3) \\d")).toBe("at (a/b.ts:12:3) \\d");
+      expect(strip("a\\b C:\\Users\\you\\repo\\c")).toBe("a\\b c");
+    });
+
+    it("ends the path remainder at every delimiter, quoted or bare", () => {
+      for (const end of [":", ";", ",", "=", ")", "]", "\t", "\n", "\r", "\f", "\v"]) {
+        expect(strip(`C:\\Users\\you\\repo\\a\\b${end}c\\d`)).toBe(`a/b${end}c\\d`);
+        expect(strip(`'C:\\Users\\you\\repo\\a\\b${end}c\\d'`)).toBe(`'a/b${end}c\\d'`);
+      }
+      for (const quote of ["'", '"']) {
+        expect(strip(`C:\\Users\\you\\repo\\a\\b${quote}c\\d`)).toBe(`a/b${quote}c\\d`);
+        expect(strip(`${quote}C:\\Users\\you\\repo\\a\\b${quote}c\\d`)).toBe(`${quote}a/b${quote}c\\d`);
+      }
+    });
+
+    it("keeps a space inside a quoted remainder, and stops at the first space in a bare one", () => {
+      expect(strip("scandir 'C:\\Users\\you\\repo\\spec dir\\v0.1.0\\'")).toBe("scandir 'spec dir/v0.1.0/'");
+      expect(strip('open "C:\\Users\\you\\repo\\spec dir\\a b\\c" then \\d')).toBe('open "spec dir/a b/c" then \\d');
+      expect(strip("scandir C:\\Users\\you\\repo\\spec dir\\v0.1.0\\")).toBe("scandir spec dir\\v0.1.0\\");
+      expect(strip("'C:\\Users\\you\\repo\\a;D:\\Other\\b'")).toBe("'a;D:\\Other\\b'");
+    });
+  });
+
+  it("treats a POSIX root as literal text, and never rewrites a backslash", () => {
+    const strip = repoRootStripper("/home/you/repo", false);
+    expect(strip("/home/you/repo/we\\ird.json")).toBe("we\\ird.json");
+    expect(strip("/home/you/repo/a.ts,pattern=^\\d+$")).toBe("a.ts,pattern=^\\d+$");
+    expect(strip("scandir '/home/you/repo\\specification\\v0.1.0\\'")).toBe("scandir 'specification\\v0.1.0\\'");
+    expect(strip("/HOME/you/repo/a")).toBe("/HOME/you/repo/a");
+    expect(strip("/home//you/repo/a")).toBe("/home//you/repo/a");
+    expect(strip("\\home\\you\\repo\\a")).toBe("\\home\\you\\repo\\a");
+    expect(strip("/home/you/repo//a")).toBe("/a");
+    expect(strip("file:///home/you/repo/a")).toBe("file://a");
+  });
+
+  it("strips the root from every path in one token", () => {
+    const root = REPOSITORY_ROOT_BARE;
+    expect(toRepoRelativeMessage(`search path ${root}/a:${root}/b`)).toBe("search path a:b");
+    expect(toRepoRelativeMessage(`tried ${root}/a,${root}/b;${root}/c`)).toBe("tried a,b;c");
+  });
+
   // `instanceof Error` says nothing about what `.message` was reassigned to
   // after construction, so this function must not assume it is a string.
   // Exercised directly (rather than only through
@@ -1039,13 +1239,6 @@ describe("toRepoRelativeMessage", () => {
     expect(toRepoRelativeMessage(throwingGetPrototypeOfProxy)).toBe("<unprintable error>");
   });
 
-  // toRepoRelativeMessage strips the *repository* root -- two directories
-  // above this tree, which sits at reference-implementations/agt -- not
-  // this file's own REPO_ROOT. Bare, with no trailing separator, so these
-  // tests can build "root + separator + subpath" and "root + suffix"
-  // strings without accidentally doubling or misplacing a slash.
-  const REPOSITORY_ROOT_BARE = fileURLToPath(new URL("../../../../../", import.meta.url)).replace(/[/\\]+$/, "");
-
   it("strips the repository's root, with or without a trailing separator", () => {
     expect(toRepoRelativeMessage(new Error(`${REPOSITORY_ROOT_BARE}/specification/v0.1.0`))).toBe(
       "specification/v0.1.0",
@@ -1095,9 +1288,9 @@ describe("startGuardian POST /acs -- the intervention point comes from mapping.y
 });
 
 // PR #10 review, Critical: Bun.serve with no `hostname` binds `*` -- every
-// interface, dual-stack -- and this endpoint has no auth, no origin check and
-// no request signing, so every host that could route to the port was a policy
-// oracle and a policy sink. The observable that separates the two binds is
+// interface, dual-stack -- and at the time this endpoint had no auth, origin
+// check, or request signing, so every host that could route to the port was a
+// policy oracle and a policy sink. The observable that separates the two binds is
 // reachability, so that is what is asserted, rather than the label Bun prints
 // for the socket (`server.hostname` reads "localhost" for a wildcard bind,
 // which is exactly the reading that hid this).
@@ -1253,17 +1446,26 @@ describe("startGuardian POST /acs -- the result gate (steps/toolCallResult)", ()
     expect(response.result?.reason_codes).toEqual(["destructive_shell_command_blocked"]);
   });
 
-  // The fall-through, unchanged: a method this Guardian cannot assemble a
-  // snapshot for must not be answered with a snapshot it can. This is the
-  // assertion that fails if the two predicates are ever replaced by a method
-  // switch or by a branch keyed on the resolved point.
-  it("still answers steps/sessionStart with method-not-dispatched, from neither branch", async () => {
-    const response = await postAcs(url, makeEnvelope("steps/sessionStart", {}, { id: 7 }));
+  // The fall-through: a method this Guardian cannot assemble a snapshot for
+  // and is not in the allow-by-default set must not be answered with a
+  // snapshot it can.
+  it("still answers an unknown method with method-not-dispatched, from neither branch", async () => {
+    const response = await postAcs(url, makeEnvelope("steps/unknownHook", {}, { id: 7 }));
 
     expect(response.result).toBeUndefined();
     expect(response.id).toBe(7);
     expect(response.error?.code).toBe(-32011);
-    expect(response.error?.data).toEqual({ method: "steps/sessionStart" });
+    expect(response.error?.data).toEqual({ method: "steps/unknownHook" });
+  });
+
+  // D7: steps/sessionStart is now dispatched as allow-by-default rather than
+  // method-not-dispatched, per the ACS-Core minimum hook taxonomy.
+  it("answers steps/sessionStart with an allow decision, not method-not-dispatched", async () => {
+    const response = await postAcs(url, makeEnvelope("steps/sessionStart", {}, { id: 7 }));
+
+    expect(response.error).toBeUndefined();
+    expect(response.id).toBe(7);
+    expect(response.result?.decision).toBe("allow");
   });
 });
 
@@ -1603,5 +1805,401 @@ describe("the drift demo's manifest, on a tool that sends no command", () => {
     } finally {
       await guardian.close();
     }
+  });
+});
+
+describe("hook traffic needs a handshake that declared the method (§4, §17.1)", () => {
+  // Raw fetch, not postAcs: postAcs handshakes first, and these tests are about what happens without one.
+  async function postRaw(url: string, body: unknown): Promise<JsonRpcResponse> {
+    const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return (await res.json()) as JsonRpcResponse;
+  }
+
+  it("refuses a step from a session that never sent handshake/hello", async () => {
+    const guardian = await startGuardian({ port: 0, manifestPath: "policy/manifest.yaml" });
+    try {
+      const response = await postRaw(guardian.url, toolCallEnvelope("ls -la"));
+      expect(response.error?.code).toBe(-32003);
+      expect(response.error?.data).toMatchObject({ method: "steps/toolCallRequest" });
+    } finally {
+      await guardian.close();
+    }
+  });
+
+  it("refuses a method the handshake did not declare, and answers one it did", async () => {
+    const guardian = await startGuardian({ port: 0, manifestPath: "policy/manifest.yaml" });
+    try {
+      const sessionId = crypto.randomUUID();
+      const hello = await postRaw(
+        guardian.url,
+        makeEnvelope("handshake/hello", clientHello({ methods_implemented: ["steps/toolCallResult"] }), { sessionId }),
+      );
+      expect(hello.error).toBeUndefined();
+
+      const step = toolCallEnvelope("ls -la", { sessionId });
+      expect((await postRaw(guardian.url, step)).error?.code).toBe(-32003);
+
+      // Refused before the replay store remembers its request_id, so the same
+      // request is answered once the session re-handshakes.
+      await postRaw(guardian.url, makeEnvelope("handshake/hello", clientHello(), { sessionId }));
+      expect((await postRaw(guardian.url, step)).result?.decision).toBe("allow");
+    } finally {
+      await guardian.close();
+    }
+  });
+
+  it("answers system/ping without a handshake", async () => {
+    const guardian = await startGuardian({ port: 0, manifestPath: "policy/manifest.yaml" });
+    try {
+      const response = await postRaw(guardian.url, makeEnvelope("system/ping", { echo: "probe" }));
+      expect(response.result?.decision).toBe("allow");
+    } finally {
+      await guardian.close();
+    }
+  });
+});
+
+describe("ACS-Core wire security and negotiation", () => {
+  const masterSecret = Buffer.alloc(32, 0x5a);
+  const encodedSecret = masterSecret.toString("base64");
+  const hmac = { hmacSecret: encodedSecret, hmacKeyId: TEST_KEY_ID };
+
+  it("answers JSON-RPC, never an HTML 500, when the signing boundary cannot process a request", async () => {
+    const secured = await startGuardian({ port: 0, manifestPath: "policy/manifest.yaml", ...hmac });
+    const signedLooking = (envelope: Record<string, unknown>) => {
+      const params = envelope.params as Record<string, unknown>;
+      params.signature = { algorithm: "HMAC-SHA256", key_id: TEST_KEY_ID, value: "AAAA" };
+      return envelope;
+    };
+    // HKDF caps its info input at 1024 bytes, and the session id is that input.
+    const longSession = signedLooking(toolCallEnvelope("ls -la", { sessionId: "s".repeat(2048) }));
+    // Canonicalization recurses once per nesting level.
+    const deep = signedLooking(toolCallEnvelope("ls -la"));
+    const deepBody = JSON.stringify(deep).replace('"ls -la"', `${"[".repeat(200_000)}${"]".repeat(200_000)}`);
+    try {
+      const answers: JsonRpcResponse[] = [];
+      for (const body of [JSON.stringify(longSession), deepBody]) {
+        const res = await fetch(secured.url, { method: "POST", headers: { "content-type": "application/json" }, body });
+        expect(res.status).toBe(200);
+        answers.push((await res.json()) as JsonRpcResponse);
+      }
+      expect(answers[0]?.result?.decision).toBe("deny");
+      // A code in the §17.1 registry rather than -32020, so a client that
+      // branches on registered codes cannot fail open on it.
+      expect(answers[1]?.error?.code).toBe(-32004);
+    } finally {
+      await secured.close();
+    }
+  });
+
+  it("rejects unsigned and incorrectly signed requests when HMAC is configured", async () => {
+    const secured = await startGuardian({ port: 0, manifestPath: "policy/manifest.yaml", ...hmac });
+    try {
+      const unsigned = toolCallEnvelope("ls -la");
+      expect((await postAcs(secured.url, unsigned)).error?.code).toBe(-32004);
+
+      const wronglySigned = signRequest(toolCallEnvelope("ls -la"), Buffer.alloc(32, 0x33));
+      expect((await postAcs(secured.url, wronglySigned)).error?.code).toBe(-32004);
+
+      const unsignedHello = makeEnvelope("handshake/hello", clientHello());
+      expect((await postAcs(secured.url, unsignedHello)).error?.code).toBe(-32004);
+
+      const wrongKeyId = signRequest(toolCallEnvelope("ls -la"), masterSecret);
+      const wrongKeyParams = wrongKeyId.params as Record<string, unknown>;
+      wrongKeyParams.signature = {
+        ...(wrongKeyParams.signature as Record<string, unknown>),
+        key_id: "unconfigured-key",
+      };
+      // Signed with the configured secret, but naming a label that is not
+      // configured: §10 rejects it rather than falling back to that secret,
+      // and the rejection is unsigned because no secret matches the label.
+      const unknownKeyId = await postAcs(secured.url, wrongKeyId);
+      expect(unknownKeyId.error?.code).toBe(-32004);
+      expect(unknownKeyId.error?.data).toEqual({ reason: "signature key_id names no configured secret" });
+      expect(unknownKeyId.error?.signature).toBeUndefined();
+    } finally {
+      await secured.close();
+    }
+  });
+
+  it("checks authentication before method-specific payload validation", async () => {
+    const secured = await startGuardian({ port: 0, manifestPath: "policy/manifest.yaml", ...hmac });
+    try {
+      const malformedUnsigned = makeEnvelope("steps/toolCallRequest", {});
+      expect((await postAcs(secured.url, malformedUnsigned)).error?.code).toBe(-32004);
+
+      const malformedSigned = signRequest(makeEnvelope("steps/toolCallRequest", {}), masterSecret);
+      expect((await postAcs(secured.url, malformedSigned)).result?.decision).toBe("deny");
+    } finally {
+      await secured.close();
+    }
+  });
+
+  it("rejects stale non-ping requests but leaves system/ping signature-exempt and out of the chain", async () => {
+    const store = createMemorySessionContextStore();
+    const secured = await startGuardian({
+      port: 0,
+      manifestPath: "policy/manifest.yaml",
+      ...hmac,
+      sessionContextStore: store,
+    });
+    try {
+      const sessionId = crypto.randomUUID();
+      const stale = makeEnvelope("steps/toolCallRequest", {
+        tool: { name: "Bash" },
+        arguments: { command: { value: "ls" } },
+      }, { sessionId });
+      (stale.params as Record<string, unknown>).timestamp = "2000-01-01T00:00:00.000Z";
+      expect((await postAcs(secured.url, signRequest(stale, masterSecret))).error?.code).toBe(-32006);
+
+      const future = makeEnvelope("steps/toolCallRequest", {
+        tool: { name: "Bash" },
+        arguments: { command: { value: "ls" } },
+      }, { sessionId });
+      (future.params as Record<string, unknown>).timestamp = new Date(Date.now() + 3_600_000).toISOString();
+      expect((await postAcs(secured.url, signRequest(future, masterSecret))).error?.code).toBe(-32006);
+
+      // date-time accepts a leap second, but Date.parse returns NaN for it.
+      const leap = makeEnvelope("steps/toolCallRequest", {
+        tool: { name: "Bash" },
+        arguments: { command: { value: "ls" } },
+      }, { sessionId });
+      (leap.params as Record<string, unknown>).timestamp = "2020-12-31T23:59:60Z";
+      expect((await postAcs(secured.url, signRequest(leap, masterSecret))).error?.code).toBe(-32006);
+
+      const ping = makeEnvelope("system/ping", { echo: "probe" }, { sessionId });
+      (ping.params as Record<string, unknown>).timestamp = "2000-01-01T00:00:00.000Z";
+      const response = await postAcs(secured.url, ping);
+      expect(response.result?.decision).toBe("allow");
+      expect((response.result?.payload as { echo?: string }).echo).toBe("probe");
+      expect(response.result?.chain_hash).toBeUndefined();
+      expect(response.result?.signature).toBeUndefined();
+      expect(loadSessionContext(store, sessionId).entries).toEqual([]);
+    } finally {
+      await secured.close();
+    }
+  });
+
+  it("refuses a secret without the key_id that names it, and a key_id without a secret", async () => {
+    await expect(
+      startGuardian({ port: 0, manifestPath: "policy/manifest.yaml", hmacSecret: encodedSecret }),
+    ).rejects.toThrow(/hmacKeyId/);
+    await expect(
+      startGuardian({ port: 0, manifestPath: "policy/manifest.yaml", hmacKeyId: TEST_KEY_ID }),
+    ).rejects.toThrow(/hmacKeyId/);
+  });
+
+  it("refuses key material too short to support the documented HMAC baseline", async () => {
+    await expect(
+      startGuardian({
+        port: 0,
+        manifestPath: "policy/manifest.yaml",
+        hmacSecret: Buffer.alloc(16).toString("base64"),
+        hmacKeyId: TEST_KEY_ID,
+      }),
+    ).rejects.toThrow(/at least 32 bytes/);
+  });
+
+  it("accepts a valid signature and signs the exact response it sends", async () => {
+    const secured = await startGuardian({ port: 0, manifestPath: "policy/manifest.yaml", ...hmac });
+    try {
+      const request = signRequest(toolCallEnvelope("ls -la"), masterSecret);
+      const response = await postAcs(secured.url, request);
+      expect(response.result?.decision).toBe("allow");
+
+      const signature = response.result?.signature as { algorithm: string; value: string; key_id: string };
+      const sessionId = ((request.params as Record<string, unknown>).metadata as Record<string, unknown>).session_id as string;
+      expect(signature.algorithm).toBe("HMAC-SHA256");
+      expect(signature.key_id).toBe(TEST_KEY_ID);
+      const key = deriveSessionKey(masterSecret, sessionId);
+      const expected = createHmac("sha256", key)
+        .update(responseSigningInput(response as unknown as Record<string, unknown>))
+        .digest("base64");
+      expect(signature.value).toBe(expected);
+    } finally {
+      await secured.close();
+    }
+  });
+
+  it("signs addressable JSON-RPC errors", async () => {
+    const secured = await startGuardian({ port: 0, manifestPath: "policy/manifest.yaml", ...hmac });
+    try {
+      const request = signRequest(makeEnvelope("steps/unknownHook", {}), masterSecret);
+      const response = await postAcs(secured.url, request);
+      expect(response.error?.code).toBe(-32011);
+      const signature = response.error?.signature;
+      expect(signature?.algorithm).toBe("HMAC-SHA256");
+      const sessionId = ((request.params as Record<string, unknown>).metadata as Record<string, unknown>).session_id as string;
+      const expected = createHmac("sha256", deriveSessionKey(masterSecret, sessionId))
+        .update(responseSigningInput(response as unknown as Record<string, unknown>))
+        .digest("base64");
+      expect(signature?.value).toBe(expected);
+    } finally {
+      await secured.close();
+    }
+  });
+
+  it("remembers request ids independently of dispatch and audit-chain eviction", async () => {
+    const store = createMemorySessionContextStore({ maxSessions: 1, onEvict: () => {} });
+    const secured = await startGuardian({
+      port: 0,
+      manifestPath: "policy/manifest.yaml",
+      sessionContextStore: store,
+    });
+    try {
+      const sessionA = crypto.randomUUID();
+      const replayedId = crypto.randomUUID();
+      const unknown = makeEnvelope("steps/unknownHook", {}, { sessionId: sessionA, requestId: replayedId });
+      expect((await postAcs(secured.url, unknown)).error?.code).toBe(-32011);
+      expect((await postAcs(secured.url, unknown)).error?.code).toBe(-32005);
+
+      await postAcs(secured.url, toolCallEnvelope("ls -la", { sessionId: crypto.randomUUID() }));
+      const recorded = toolCallEnvelope("ls -la", { sessionId: sessionA, requestId: crypto.randomUUID() });
+      await postAcs(secured.url, recorded);
+      await postAcs(secured.url, toolCallEnvelope("ls -la", { sessionId: crypto.randomUUID() }));
+      expect((await postAcs(secured.url, recorded)).error?.code).toBe(-32005);
+    } finally {
+      await secured.close();
+    }
+  });
+
+  it("refuses a fresh request with -32000, not -32005, when the replay cache is full", async () => {
+    // One slot: postAcs's handshake/hello takes it, so the step finds the cache full.
+    const secured = await startGuardian({
+      port: 0,
+      manifestPath: "policy/manifest.yaml",
+      replayProtectionStore: createReplayProtectionStore(1, 1),
+    });
+    try {
+      const error = (await postAcs(secured.url, toolCallEnvelope("ls -la"))).error;
+      expect(error?.code).toBe(-32000);
+      expect(error?.data).toEqual({ reason: "replay_protection_capacity" });
+    } finally {
+      await secured.close();
+    }
+  });
+
+  it("negotiates profiles, advertised signature support, and validates ClientHello", async () => {
+    const secured = await startGuardian({ port: 0, manifestPath: "policy/manifest.yaml", ...hmac });
+    try {
+      const response = await postAcs(
+        secured.url,
+        signRequest(
+          makeEnvelope("handshake/hello", clientHello({ profiles_supported: ["acs-core", "acs-trace"] })),
+          masterSecret,
+        ),
+      );
+      expect(response.result?.profiles_accepted).toEqual(["acs-core"]);
+      expect(response.result?.signature_algorithms_supported).toEqual(["HMAC-SHA256"]);
+
+      const unsupportedEnvelope = makeEnvelope(
+        "handshake/hello",
+        clientHello({ acs_versions_supported: ["9.9.9"] }),
+      );
+      (unsupportedEnvelope.params as Record<string, unknown>).acs_version = "9.9.9";
+      const unsupported = await postAcs(secured.url, signRequest(unsupportedEnvelope, masterSecret));
+      expect(unsupported.error?.code).toBe(-32001);
+
+      const invalid = await postAcs(
+        secured.url,
+        signRequest(makeEnvelope("handshake/hello", { acs_versions_supported: ["0.1.0"] }), masterSecret),
+      );
+      expect(invalid.error?.code).toBe(-32010);
+      expect((invalid.error?.data as { pointer?: string }).pointer).toContain("/params/payload/");
+
+      const noHttp = await postAcs(
+        secured.url,
+        signRequest(makeEnvelope("handshake/hello", clientHello({ transports_supported: ["stdio"] })), masterSecret),
+      );
+      expect(noHttp.error?.code).toBe(-32003);
+    } finally {
+      await secured.close();
+    }
+  });
+
+  it("returns tool_unregistered and governs wrapped MCP tools/call", async () => {
+    const guardian = await startGuardian({ port: 0, manifestPath: "policy/manifest.yaml" });
+    try {
+      const unknown = await postAcs(
+        guardian.url,
+        makeEnvelope("steps/toolCallRequest", {
+          tool: { name: "records.lookup" },
+          arguments: { command: { value: "lookup" } },
+        }),
+      );
+      expect(unknown.result?.decision).toBe("deny");
+      expect(unknown.result?.reason_codes).toEqual(["tool_unregistered"]);
+
+      const wrapped = await postAcs(
+        guardian.url,
+        makeEnvelope("protocols/MCP/tools/call", {
+          params: { name: "Bash", arguments: { command: "ls -la" } },
+        }),
+      );
+      expect(wrapped.result?.decision).toBe("allow");
+      expect(typeof wrapped.result?.chain_hash).toBe("string");
+    } finally {
+      await guardian.close();
+    }
+  });
+
+  it("refuses a wrapped MCP call that carries both shapes, rather than evaluating the one that does not run", async () => {
+    const guardian = await startGuardian({ port: 0, manifestPath: "policy/manifest.yaml" });
+    try {
+      const both = await postAcs(
+        guardian.url,
+        makeEnvelope("protocols/MCP/tools/call", {
+          tool: { name: "Bash" },
+          arguments: { command: { value: "ls" } },
+          params: { name: "Bash", arguments: { command: "rm -rf /" } },
+        }),
+      );
+      expect(both.result?.decision).toBe("deny");
+      expect(both.result?.reason_codes).toEqual(["envelope_invalid"]);
+    } finally {
+      await guardian.close();
+    }
+  });
+
+  it("evaluates a native MCP argument whole, and denies a policy target no rule can read", async () => {
+    const guardian = await startGuardian({ port: 0, manifestPath: "policy/manifest.yaml" });
+    try {
+      const smuggled = await postAcs(
+        guardian.url,
+        makeEnvelope("protocols/MCP/tools/call", {
+          params: { name: "Bash", arguments: { command: { value: "ls", cmd: "rm -rf /" } } },
+        }),
+      );
+      expect(smuggled.result?.decision).toBe("deny");
+      expect(smuggled.result?.reason_codes).toEqual(["evaluation_failed"]);
+
+      // The same hole without MCP: the stock rules skip a non-string target.
+      const objectCommand = await postAcs(
+        guardian.url,
+        makeEnvelope("steps/toolCallRequest", {
+          tool: { name: "Bash" },
+          arguments: { command: { value: { cmd: "rm -rf /" } } },
+        }),
+      );
+      expect(objectCommand.result?.decision).toBe("deny");
+    } finally {
+      await guardian.close();
+    }
+  });
+});
+
+describe("replay protection expiry", () => {
+  it("retains future-dated request ids until their timestamp window closes", () => {
+    const replay = createReplayProtectionStore();
+    expect(replay.seenOrRemember("session", "request", 0, 600_000)).toBe("fresh");
+    expect(replay.seenOrRemember("session", "request", 300_001, 600_000)).toBe("replay");
+    expect(replay.seenOrRemember("session", "request", 600_001, 900_001)).toBe("fresh");
+  });
+
+  it("fails closed at capacity rather than evicting a still-valid replay record", () => {
+    const replay = createReplayProtectionStore(1, 2);
+    expect(replay.seenOrRemember("session-a", "request-1", 0, 600_000)).toBe("fresh");
+    expect(replay.seenOrRemember("session-b", "request-2", 1, 600_001)).toBe("capacity");
+    expect(replay.seenOrRemember("session-a", "request-1", 2, 600_000)).toBe("replay");
   });
 });

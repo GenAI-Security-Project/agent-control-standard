@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, linkSync, mkdtempSync, readFileSync, rmdirS
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { applyFailurePosture, auditUngovernedStep, createAuditSink, createGuardianClient, governStep, toInvocationRequestId, toSessionUuid, type Hookmap } from "host-adapter";
+import { applyFailurePosture, auditUngovernedStep, createAuditSink, createGuardianClient, governStep, GuardianInternalError, toInvocationRequestId, toSessionUuid, type Hookmap } from "host-adapter";
 import {
   CONVERTER_SERVICE_NAME,
   convertAuditLog,
@@ -14,6 +14,7 @@ import {
 } from "../packages/guardian/src/audit-to-otlp.ts";
 import { createDeploymentBridge } from "../packages/guardian/src/deployment-bridge.ts";
 import { startGuardian } from "../packages/guardian/src/index.ts";
+import { handshakeFor } from "./helpers/handshake.ts";
 import { loadOtelMapping, OTEL_SERVICE_NAME, SPAN_LIMITS } from "../packages/guardian/src/otel-trace-exporter.ts";
 
 /**
@@ -125,6 +126,7 @@ describe("audit-to-otlp: the host's decision failures become acs.decision.failur
         skippedNoMethod: {},
         skippedReplay: 0,
         skippedUngoverned: 0,
+        skippedUnenforced: 0,
         skippedUnreadable: 0,
       });
       const spans = spansIn(otelPath);
@@ -167,6 +169,7 @@ describe("audit-to-otlp: the host's decision failures become acs.decision.failur
         skippedNoMethod: { host_configuration: 1 },
         skippedReplay: 0,
         skippedUngoverned: 1,
+        skippedUnenforced: 0,
         skippedUnreadable: 0,
       });
       expect(spansIn(otelPath)).toHaveLength(0);
@@ -179,6 +182,7 @@ describe("audit-to-otlp: the host's decision failures become acs.decision.failur
       transport: "unreachable",
       error_without_decision: "guardian_error",
       refused: "guardian_error",
+      signature_invalid: "signature_invalid",
       host_configuration: "observed_agent_error",
     });
     // A decision did arrive, so observed_agent_error does not fit (#244 review).
@@ -206,6 +210,28 @@ describe("audit-to-otlp: review fixes", () => {
       ...fields,
     })}\n`;
   }
+
+  // A deny the host could not carry out (#568). Not a decision failure the
+  // mapping has a span for, and not unreadable either, so it is counted apart.
+  it("skips unenforced entries and counts them apart from unreadable ones", async () => {
+    await withScratch(async (auditPath, otelPath) => {
+      appendFileSync(
+        auditPath,
+        entryLine({
+          method: null,
+          rpc_id: null,
+          outcome: "unenforced",
+          posture: "deny",
+          failure: { kind: "host_configuration", message: "no value at the output leaf" },
+        }),
+      );
+
+      const summary = await convertAuditLog(auditPath, otelPath);
+
+      expect(summary).toMatchObject({ converted: 0, skippedUnenforced: 1, skippedUnreadable: 0 });
+      expect(spansIn(otelPath)).toHaveLength(0);
+    });
+  });
 
   function numberAttribute(carrier: OtlpEvent | undefined, key: string): number | undefined {
     const value = (carrier?.attributes?.find((a) => a.key === key)?.value as { intValue?: string | number } | undefined)?.intValue;
@@ -390,7 +416,7 @@ describe("audit-to-otlp: review fixes", () => {
       const audit = createAuditSink({ path: auditPath });
       for (const failure of [
         { code: -32020, message: "evaluation failed" },
-        { code: -32603, message: "internal error" },
+        new GuardianInternalError("internal error"),
         new Error("a proxy said error -7: x"),
       ]) {
         applyFailurePosture({
@@ -658,7 +684,14 @@ describe("audit-to-otlp: the converter's span joins the Guardian's span for the 
             hookEventName: "OnStep",
             payload: step,
             hookmap: pairedHookmap,
-            guardian: createGuardianClient(guardian.url),
+            // §4: this Guardian answers a step only after handshake/hello for its session.
+            guardian: (() => {
+              const client = createGuardianClient(guardian.url);
+              return { ...client, requestDecision: async (envelope, options) => {
+                await handshakeFor(guardian.url, envelope);
+                return client.requestDecision(envelope, options);
+              } };
+            })(),
             session: { config: { timeout_config: { default_ms: 500 }, on_decision_failure: "proceed" }, failure: undefined },
             sessionId: step.session_id,
             audit: createAuditSink({ path: auditPath }),

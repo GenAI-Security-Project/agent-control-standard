@@ -210,6 +210,11 @@ function setAtPolicyTargetPath(snapshot: unknown, path: string, value: unknown):
     if (name === undefined || indices === undefined) {
       throw new Error(`cannot walk policy_target.path segment ${JSON.stringify(part)} of ${JSON.stringify(path)}`);
     }
+    // A path segment of __proto__, constructor or prototype would walk to,
+    // and then write onto, an object prototype instead of the snapshot.
+    if (name === "__proto__" || name === "constructor" || name === "prototype") {
+      throw new Error(`cannot walk policy_target.path segment ${JSON.stringify(part)} of ${JSON.stringify(path)}`);
+    }
     segments.push(name);
     for (const index of indices.match(/\d+/g) ?? []) segments.push(Number(index));
   }

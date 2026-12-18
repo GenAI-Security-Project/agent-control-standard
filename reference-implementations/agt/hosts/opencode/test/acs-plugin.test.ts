@@ -56,7 +56,7 @@ describe("AcsPlugin's load-time gate", () => {
     // Sanity: the gate below does not false-positive on the real, shipped
     // opencode.hookmap.yaml, which declares `refuse.denied: { value: true }`
     // on deny/ask/defer precisely so this passes.
-    const shipped = new URL("../opencode.hookmap.yaml", import.meta.url).pathname;
+    const shipped = fileURLToPath(new URL("../opencode.hookmap.yaml", import.meta.url));
     await expect(runPlugin(shipped)).resolves.toBeUndefined();
   });
 
@@ -1091,6 +1091,27 @@ describe("AcsPlugin's load-time gate, on the hooks it actually registers", () =>
         delete process.env.ACS_HOOKMAP_PATH;
       } else {
         process.env.ACS_HOOKMAP_PATH = previous;
+      }
+    }
+  });
+
+  // A secret without its label must not unload the plugin: OpenCode would
+  // run every tool ungoverned. It registers, and every tool call is refused.
+  it("registers and refuses every tool when ACS_HMAC_SECRET is set without ACS_HMAC_KEY_ID", async () => {
+    const previous = { secret: process.env.ACS_HMAC_SECRET, keyId: process.env.ACS_HMAC_KEY_ID };
+    process.env.ACS_HMAC_SECRET = Buffer.alloc(32, 0x73).toString("base64");
+    delete process.env.ACS_HMAC_KEY_ID;
+    try {
+      const hooks = await AcsPlugin({} as never);
+      const before = hooks["tool.execute.before"];
+      expect(before).toBeDefined();
+      await expect(
+        before!({ tool: "bash", sessionID: "s-1", callID: "c-1" }, { args: { command: "ls" } }),
+      ).rejects.toThrow(/ACS_HMAC_KEY_ID/);
+    } finally {
+      for (const [name, value] of [["ACS_HMAC_SECRET", previous.secret], ["ACS_HMAC_KEY_ID", previous.keyId]] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
       }
     }
   });

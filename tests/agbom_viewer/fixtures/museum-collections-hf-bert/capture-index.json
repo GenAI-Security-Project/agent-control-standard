@@ -1,0 +1,25 @@
+{
+  "series": [
+    {
+      "id": "museum-captures-bert",
+      "label": "Museum Collections Assistant (BERT)",
+      "captures": [
+        {
+          "file": "01-startup/museum-collections.acs.json",
+          "label": "Startup",
+          "phase": "startup"
+        },
+        {
+          "file": "02-after-discovery/museum-collections.acs.json",
+          "label": "After discovery",
+          "phase": "runtime"
+        },
+        {
+          "file": "03-public-hours/museum-collections.acs.json",
+          "label": "Public-hours profile",
+          "phase": "runtime"
+        }
+      ]
+    }
+  ]
+}

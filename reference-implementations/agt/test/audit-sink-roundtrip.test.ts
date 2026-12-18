@@ -137,12 +137,17 @@ type SameKeys<Adapter, Inspector> = [keyof Adapter] extends [keyof Inspector]
   : { inspectorIsMissing: Exclude<keyof Adapter, keyof Inspector> };
 
 type PostureArm<Entry> = Extract<Entry, { outcome: "proceeded" | "blocked" }>;
+type UnenforcedArm<Entry> = Extract<Entry, { outcome: "unenforced" }>;
 type UngovernedArm<Entry> = Extract<Entry, { outcome: "ungoverned" }>;
 
 type AdapterPostureArm = Required<PostureArm<AdapterAuditEntry>>;
 type InspectorPostureArm = Required<PostureArm<InspectorAuditEntry>>;
 
 const _postureArmFieldsMatch: SameKeys<AdapterPostureArm, InspectorPostureArm> = true;
+const _unenforcedArmFieldsMatch: SameKeys<
+  Required<UnenforcedArm<AdapterAuditEntry>>,
+  Required<UnenforcedArm<InspectorAuditEntry>>
+> = true;
 const _ungovernedArmFieldsMatch: SameKeys<
   Required<UngovernedArm<AdapterAuditEntry>>,
   Required<UngovernedArm<InspectorAuditEntry>>
@@ -158,6 +163,7 @@ const _ungovernedFieldsMatch: SameKeys<
 > = true;
 const _inspectorAcceptsWhatTheAdapterWrites: Required<InspectorAuditEntry> = {} as Required<AdapterAuditEntry>;
 void _postureArmFieldsMatch;
+void _unenforcedArmFieldsMatch;
 void _ungovernedArmFieldsMatch;
 void _failureFieldsMatch;
 void _sessionFailureFieldsMatch;
@@ -166,6 +172,8 @@ void _inspectorAcceptsWhatTheAdapterWrites;
 
 describe("the audit log write and the Inspector's read agree on every field", () => {
   for (const outcome of ["proceeded", "blocked"] as const) {
+    // The blocked entry also names the call (#568). The proceeded one is a
+    // line without those two fields, as a log written before #568 has it.
     it(`round-trips a ${outcome} entry`, async () => {
       const path = join(scratch(), "audit.jsonl");
       createAuditSink({ path, now: () => new Date("2026-08-10T12:00:00.000Z") }).write({
@@ -176,6 +184,7 @@ describe("the audit log write and the Inspector's read agree on every field", ()
         posture_source: "negotiated",
         outcome,
         failure: { kind: "timeout", message: "no response within 5000ms" },
+        ...(outcome === "blocked" ? { tool: "Read", call_id: "toolu_01" } : {}),
       });
 
       // toEqual, not toMatchObject: an extra field on either side is drift,
@@ -190,9 +199,27 @@ describe("the audit log write and the Inspector's read agree on every field", ()
         posture_source: "negotiated",
         outcome,
         failure: { kind: "timeout", message: "no response within 5000ms" },
+        ...(outcome === "blocked" ? { tool: "Read", call_id: "toolu_01" } : {}),
       });
     });
   }
+
+  it("round-trips an unenforced entry, tool included", async () => {
+    const path = join(scratch(), "audit.jsonl");
+    const event = {
+      session_id: "sess-1",
+      method: null,
+      rpc_id: null,
+      posture: "deny",
+      posture_source: "negotiated",
+      outcome: "unenforced",
+      failure: { kind: "host_configuration", message: "no value at the output leaf" },
+      tool: "Read",
+    } as const;
+    createAuditSink({ path, now: () => new Date("2026-08-10T12:00:00.000Z") }).write(event);
+
+    expect(await firstEntry(path)).toEqual({ seq: 1, recorded_at: "2026-08-10T12:00:00.000Z", ...event });
+  });
 
   // Both fields together: a null `method` (nothing was sent, so no ACS
   // method was ever determined) and a `session_failure` beside the step's

@@ -1,0 +1,37 @@
+{
+  "associations": [
+    {
+      "inventory": "01-startup/museum-collections.acs.json",
+      "modelId": "gallery-description-model",
+      "consumerId": "museum-collections-assistant-bert",
+      "relationship": "Agent-selectable model for exhibit text classification",
+      "recordType": "Simulated deployment record using a Hugging Face model AIBOM",
+      "identifier": "google-bert/bert-base-uncased",
+      "revision": "1dbc166c",
+      "aibom": "models/bert-base-uncased-1dbc166c.aibom.json",
+      "aibomComponentRef": "pkg:huggingface/google-bert/bert-base-uncased@1dbc166c"
+    },
+    {
+      "inventory": "02-after-discovery/museum-collections.acs.json",
+      "modelId": "gallery-description-model",
+      "consumerId": "museum-collections-assistant-bert",
+      "relationship": "Agent-selectable model for exhibit text classification",
+      "recordType": "Simulated deployment record using a Hugging Face model AIBOM",
+      "identifier": "google-bert/bert-base-uncased",
+      "revision": "1dbc166c",
+      "aibom": "models/bert-base-uncased-1dbc166c.aibom.json",
+      "aibomComponentRef": "pkg:huggingface/google-bert/bert-base-uncased@1dbc166c"
+    },
+    {
+      "inventory": "03-public-hours/museum-collections.acs.json",
+      "modelId": "gallery-description-model",
+      "consumerId": "museum-collections-assistant-bert",
+      "relationship": "Agent-selectable model for exhibit text classification",
+      "recordType": "Simulated deployment record using a Hugging Face model AIBOM",
+      "identifier": "google-bert/bert-base-uncased",
+      "revision": "86b5e093",
+      "aibom": "models/bert-base-uncased-86b5e093.aibom.json",
+      "aibomComponentRef": "pkg:huggingface/google-bert/bert-base-uncased@86b5e093"
+    }
+  ]
+}

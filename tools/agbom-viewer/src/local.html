@@ -3,19 +3,22 @@
     <h2>Local BOMs</h2>
     <button type="button" id="refresh-inventories">Refresh local inventory</button>
   </div>
-  <p class="muted explanation">Open an ACS inventory, a CycloneDX AgBOM, or a model AIBOM from the local inventory folder.</p>
+  <p class="muted explanation">Open ACS captures and CycloneDX AgBOMs from <code>inventory/</code> at the root of this checkout.
+    Open linked models from <strong>Referenced model AIBOM</strong>.</p>
+  <div id="inventory-refresh-status" class="muted" role="status"></div>
+  <p id="local-empty" class="panel empty-state" hidden>No AgBOMs with identifiable agents found. Add an ACS capture or
+    a supported CycloneDX AgBOM to <code>inventory/</code> and refresh. See <strong>Local data notices</strong> for any excluded files.</p>
   <div id="local-notices" class="diagnostics" role="status"></div>
   <div id="personal-inspector" hidden>
-    <div class="select-field">
-      <label for="agbom">Select a BOM</label>
-      <select id="agbom"></select>
+    <div class="change-controls">
+      <div class="select-field"><label for="local-agent">Agent</label><select id="local-agent"></select></div>
+      <div class="select-field"><label for="agbom">ACS Capture</label><select id="agbom"></select></div>
     </div>
+    <div id="personal-comparison"></div>
     <div id="personal-artifacts"></div>
     <div id="inventory-notices"></div>
     <div id="personal-filters"></div>
     <div id="personal-evidence"></div>
   </div>
-  <div id="personal-comparison"></div>
-  <div id="personal-history"></div>
   <div id="personal-events"></div>
 </section>
