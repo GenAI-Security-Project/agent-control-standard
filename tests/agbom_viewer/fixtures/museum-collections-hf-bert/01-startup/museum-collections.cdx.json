@@ -1,0 +1,266 @@
+{
+  "specFormat": "CycloneDX",
+  "specVersion": "2.0-dev",
+  "inventories": [
+    {
+      "subject": {
+        "refId": "museum-collections-assistant-bert",
+        "type": "application",
+        "name": "Museum Collections Assistant (BERT)",
+        "version": "1.4",
+        "description": "A simulated museum assistant that uses BERT to classify exhibit text.",
+        "properties": [
+          {
+            "name": "acs:vendor",
+            "value": "Museum Demo Lab"
+          }
+        ]
+      },
+      "components": [
+        {
+          "refId": "gallery-description-model",
+          "type": "machine-learning-model",
+          "name": "google-bert/bert-base-uncased",
+          "version": "1dbc166c",
+          "externalReferences": [
+            {
+              "type": "bom",
+              "url": "urn:cdx:3c20bea3-4ee5-4100-af5a-8d1c8fd1d3f4/1"
+            }
+          ],
+          "properties": [
+            {
+              "name": "acs:provider",
+              "value": "Google"
+            },
+            {
+              "name": "acs:endpoint",
+              "value": "https://models.museum.example/model/bert-base-uncased"
+            },
+            {
+              "name": "acs:provenance:provenance_id",
+              "value": "registration-gallery-description-model"
+            },
+            {
+              "name": "acs:provenance:origin",
+              "value": "system"
+            },
+            {
+              "name": "acs:provenance:source_id",
+              "value": "configuration/models.json"
+            },
+            {
+              "name": "acs:model:context_window",
+              "value": "512"
+            }
+          ]
+        },
+        {
+          "refId": "collection-catalog-server",
+          "type": "service",
+          "name": "Collections Catalog",
+          "version": "2.3",
+          "endpoints": [
+            "https://catalog.museum.example/mcp"
+          ],
+          "properties": [
+            {
+              "name": "acs:kind",
+              "value": "mcp_server"
+            },
+            {
+              "name": "acs:provenance:provenance_id",
+              "value": "registration-collection-catalog-server"
+            },
+            {
+              "name": "acs:provenance:origin",
+              "value": "system"
+            },
+            {
+              "name": "acs:provenance:source_id",
+              "value": "configuration/tools.json"
+            }
+          ]
+        },
+        {
+          "refId": "lookup-exhibit-tool",
+          "type": "application",
+          "name": "Look up exhibit",
+          "version": "1.1",
+          "properties": [
+            {
+              "name": "acs:kind",
+              "value": "tool"
+            },
+            {
+              "name": "acs:provider",
+              "value": "Collections Team"
+            },
+            {
+              "name": "acs:provenance:provenance_id",
+              "value": "registration-lookup-exhibit-tool"
+            },
+            {
+              "name": "acs:provenance:origin",
+              "value": "system"
+            },
+            {
+              "name": "acs:provenance:source_id",
+              "value": "configuration/tools.json"
+            },
+            {
+              "name": "acs:tool:capability",
+              "value": "museum.exhibits.read"
+            }
+          ]
+        },
+        {
+          "refId": "public-catalog-index",
+          "type": "service",
+          "name": "Public Catalog Index",
+          "version": "2026.11",
+          "endpoints": [
+            "https://search.museum.example/catalog"
+          ],
+          "properties": [
+            {
+              "name": "acs:kind",
+              "value": "knowledge_source"
+            },
+            {
+              "name": "acs:provenance:provenance_id",
+              "value": "registration-public-catalog-index"
+            },
+            {
+              "name": "acs:provenance:origin",
+              "value": "system"
+            },
+            {
+              "name": "acs:provenance:source_id",
+              "value": "configuration/sources.json"
+            },
+            {
+              "name": "acs:knowledge_source:source_type",
+              "value": "search_index"
+            },
+            {
+              "name": "acs:knowledge_source:schema_ref",
+              "value": "https://docs.museum.example/catalog-schema.json"
+            }
+          ]
+        },
+        {
+          "refId": "visitor-session-memory",
+          "type": "service",
+          "name": "Visitor Session Memory",
+          "properties": [
+            {
+              "name": "acs:kind",
+              "value": "memory_store"
+            },
+            {
+              "name": "acs:provenance:provenance_id",
+              "value": "registration-visitor-session-memory"
+            },
+            {
+              "name": "acs:provenance:origin",
+              "value": "system"
+            },
+            {
+              "name": "acs:provenance:source_id",
+              "value": "configuration/memory.json"
+            },
+            {
+              "name": "acs:memory_store:scope",
+              "value": "session"
+            },
+            {
+              "name": "acs:memory_store:store_type",
+              "value": "in-memory"
+            },
+            {
+              "name": "acs:memory_store:window_size",
+              "value": "24"
+            }
+          ]
+        },
+        {
+          "refId": "exhibit-information-capability",
+          "type": "data",
+          "name": "Answer exhibit questions",
+          "description": "Summarize public catalog records for visitors.",
+          "properties": [
+            {
+              "name": "acs:kind",
+              "value": "agent_capability"
+            },
+            {
+              "name": "acs:provenance:provenance_id",
+              "value": "registration-exhibit-information-capability"
+            },
+            {
+              "name": "acs:provenance:origin",
+              "value": "system"
+            },
+            {
+              "name": "acs:provenance:source_id",
+              "value": "configuration/capabilities.json"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "properties": [
+    {
+      "name": "acs:agbom_version",
+      "value": "0.1.0"
+    },
+    {
+      "name": "acs:generated_at",
+      "value": "2026-11-20T14:00:00Z"
+    },
+    {
+      "name": "acs:agbom_hash",
+      "value": "c6f0fbdad7a93848ca62392dc6a6395d52a7f2b86a636050e0de0b7591cf1536"
+    }
+  ],
+  "blueprints": [
+    {
+      "name": "Museum collections relationships",
+      "modelTypes": [
+        "operational"
+      ],
+      "relationships": [
+        {
+          "ref": "collection-catalog-server",
+          "custom": [
+            {
+              "type": "acs:exposes-tool",
+              "targets": [
+                "lookup-exhibit-tool"
+              ]
+            }
+          ]
+        },
+        {
+          "ref": "exhibit-information-capability",
+          "custom": [
+            {
+              "type": "acs:uses-tool",
+              "targets": [
+                "lookup-exhibit-tool"
+              ]
+            },
+            {
+              "type": "acs:uses-mcp-server",
+              "targets": [
+                "collection-catalog-server"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

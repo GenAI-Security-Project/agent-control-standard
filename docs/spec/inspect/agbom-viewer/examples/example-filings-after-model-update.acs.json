@@ -1,0 +1,62 @@
+{
+  "agbom_version": "0.1.0",
+  "agent": {
+    "agent_id": "financial-filings-review-assistant",
+    "name": "Financial Filings Review Assistant",
+    "version": "1.0",
+    "vendor": "Example Filings Lab",
+    "description": "Reads filing excerpts and classifies the tone of financial text."
+  },
+  "components": [
+    {
+      "id": "finbert",
+      "type": "model",
+      "name": "ProsusAI/finbert",
+      "version": "2f829913",
+      "provider": "ProsusAI",
+      "endpoint": "https://models.example.com/finbert",
+      "registration_provenance": {
+        "provenance_id": "p-model",
+        "origin": "system",
+        "source_id": "config.yml"
+      },
+      "model_fields": {
+        "context_window": 512
+      }
+    },
+    {
+      "id": "filings-mcp-server",
+      "type": "mcp_server",
+      "name": "Filings",
+      "version": "3",
+      "endpoint": "https://example.org/filings/mcp",
+      "registration_provenance": {
+        "provenance_id": "p-server",
+        "origin": "system",
+        "source_id": "config.yml"
+      },
+      "mcp_server_fields": {
+        "tools": [
+          "read-filing-tool"
+        ]
+      }
+    },
+    {
+      "id": "read-filing-tool",
+      "type": "tool",
+      "name": "Read filing",
+      "version": "1",
+      "provider": "Example Filings Lab",
+      "registration_provenance": {
+        "provenance_id": "p-tool",
+        "origin": "system",
+        "source_id": "config.yml"
+      },
+      "tool_fields": {
+        "capability": "filings.read"
+      }
+    }
+  ],
+  "generated_at": "2026-11-24T14:15:00Z",
+  "agbom_hash": "00ab024ce13578802ca66028b9a64f395ac2fae75acb4358bd3a1cdfa2ac1e8c"
+}

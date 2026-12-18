@@ -1,3 +1,9 @@
+const modelEvidence = typeof agbomModelEvidence === 'undefined'
+  ? (await import('../../../docs/spec/inspect/agbom-viewer/model-evidence.js')).default
+  : agbomModelEvidence;
+export const { aibomDocumentLink, aibomReferenceKey, cdxComponentKind, draftInventoryIndices, inspectModelIdentity,
+  modelEntries, parseBomLink, referenceTargetsAibom, resolveReference, sameBomReference } = modelEvidence;
+
 const items = (value) => Array.isArray(value) ? value : [];
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -69,8 +75,11 @@ export function compareSnapshots(baseline, comparison, relationshipRules) {
         const children = [];
         fields(object(change.before) ? change.before : {}, object(change.after) ? change.after : {},
           change.path, children, relation);
-        for (const child of children.filter(({edge}) => edge)) {
-          result.relationships.push({ ...child, id, beforeEntry: before, afterEntry: after });
+        if (children.some(({edge}) => edge)) {
+          for (const child of children) {
+            result[child.edge ? 'relationships' : 'changed'].push({ ...child, id, beforeEntry: before, afterEntry: after });
+          }
+          continue;
         }
       }
       result[change.edge ? 'relationships' : 'changed'].push({ ...change, id, beforeEntry: before, afterEntry: after });
@@ -94,6 +103,25 @@ export function reportedEvent(payload) {
     return { type: 'agbom/changed', diff: payload.diff, field: 'diff' };
   }
   return { type: 'Unrecognized ACS event payload' };
+}
+
+export function lifecyclePhases(captures, payloads) {
+  const phases = new Map();
+  for (const payload of payloads) {
+    if (!object(payload)) continue;
+    const {type, snapshot} = reportedEvent(payload);
+    if (!snapshot || Object.hasOwn(payload, 'diff') ||
+        (Object.hasOwn(payload, 'agbom') && Object.hasOwn(payload, 'full_snapshot'))) continue;
+    const phase = type === 'agbom/changed' || payload.trigger === 'renegotiation' ? 'runtime' :
+      payload.trigger === 'session_start' ? 'startup' : undefined;
+    if (!phase) continue;
+    const matches = [...captures].filter(([, capture]) => sameValue(capture, snapshot));
+    if (matches.length !== 1) continue;
+    const [id] = matches[0];
+    if (!phases.has(id)) phases.set(id, new Set());
+    phases.get(id).add(phase);
+  }
+  return phases;
 }
 
 export function corroborateDiff(diff, baseline, target) {
@@ -122,71 +150,4 @@ export function corroborateDiff(diff, baseline, target) {
     }
   }
   return expected.size === after.entries.size && [...expected].every(([id, value]) => sameValue(value, after.entries.get(id)?.value));
-}
-
-export function modelEntries(bom) {
-  function visit(entries, prefix) {
-    return items(entries).flatMap((entry, i) => {
-      const path = [...prefix, i];
-      return [
-        ...(entry?.type === 'machine-learning-model' ? [{entry, path}] : []),
-        ...visit(entry?.components, [...path, 'components']),
-      ];
-    });
-  }
-  return [
-    ...visit(bom.components, ['components']),
-    ...items(bom.inventories).flatMap((inventory, i) => visit(inventory?.components, ['inventories', i, 'components'])),
-  ];
-}
-
-function packageIdentity(value) {
-  if (typeof value !== 'string') return {};
-  const match = /^pkg:huggingface\/([^@?#]+)(?:@([^?#]+))?(?:[?#].*)?$/i.exec(value);
-  if (match) return { id: match[1], revision: match[2], source: 'Hugging Face' };
-  const packageRef = /^(pkg:[a-z][a-z0-9.+-]*\/[^@?#]+)(?:@([^?#]+))?(?:[?#].*)?$/i.exec(value);
-  return packageRef ? { id: packageRef[1], revision: packageRef[2] } : {};
-}
-
-function repositoryName(value) {
-  return typeof value === 'string' && /^[\w.-]+\/[\w.-]+$/.test(value) ? value : undefined;
-}
-
-export function inspectModelIdentity(model, association) {
-  const {record, aibom} = association;
-  if (!record.aibom && !association.aibomFile) return { status: 'No AIBOM supplied' };
-  if (!aibom) return { status: 'AIBOM reference supplied but unavailable' };
-  const matches = modelEntries(aibom).filter(({entry}) => !record.aibomComponentRef ||
-    [entry['bom-ref'], entry.refId].includes(record.aibomComponentRef));
-  if (matches.length !== 1) {
-    return { status: matches.length ? 'Insufficient evidence' : record.aibomComponentRef ? 'Mismatch' : 'Insufficient evidence',
-      detail: matches.length ? 'Multiple machine-learning-model entries match.' : 'No matching machine-learning-model entry.' };
-  }
-  const {entry, path} = matches[0];
-  const ref = packageIdentity(entry['bom-ref'] ?? entry.refId);
-  const purl = packageIdentity(entry.purl);
-  const declared = typeof record.identifier === 'string' ? packageIdentity(record.identifier).id ?? record.identifier : undefined;
-  const acsName = repositoryName(model.name);
-  const expected = declared ?? acsName;
-  const revisions = [model.version, record.revision].filter((value) => typeof value === 'string' && value);
-  const observed = [purl.id, ref.id].filter(Boolean);
-  const upstreamCommits = items(entry.externalReferences).flatMap((reference, i) => {
-    if (typeof reference?.url !== 'string') return [];
-    const match = /^https:\/\/huggingface\.co\/([^/]+\/[^/]+)\/commit\/([\da-f]{40})\/?$/i.exec(reference.url);
-    return match ? [{ id: match[1], revision: match[2], path: [...path, 'externalReferences', i, 'url'] }] : [];
-  });
-  const observedVersions = [entry.version, purl.revision, ref.revision].filter((value) => typeof value === 'string' && value);
-  const facts = { entry, path, expected, identifier: purl.id ?? ref.id, source: purl.source ?? ref.source, upstreamCommits };
-  if ((declared && acsName && declared !== acsName) || new Set(revisions).size > 1 ||
-      new Set(observed).size > 1 || new Set(observedVersions).size > 1 ||
-      (expected && observed.some((id) => id !== expected)) ||
-      (revisions.length && observedVersions.some((version) => version !== revisions[0])) ||
-      upstreamCommits.some(({id, revision}) => (observed.length && id !== observed[0]) ||
-        (observedVersions.length && /^[\da-f]{7,40}$/i.test(observedVersions[0]) && !revision.startsWith(observedVersions[0])))) {
-    return { ...facts, status: 'Mismatch', detail: 'Recorded model identifiers or revisions disagree.' };
-  }
-  if (!expected || !observed.length || !revisions.length || !entry.version) {
-    return { ...facts, status: 'Insufficient evidence', detail: 'A comparable repository identifier and recorded model revision are needed on both sides.' };
-  }
-  return { ...facts, status: 'Matching recorded identifier and revision' };
 }

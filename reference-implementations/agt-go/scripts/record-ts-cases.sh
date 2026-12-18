@@ -9,6 +9,10 @@ module="$(cd "$(dirname "$0")/.." && pwd)"
 tree="$module/../agt"
 port="${ACS_RECORD_PORT:-8797}"
 logs="$(mktemp -d)"
+# The Guardian refuses to start without an HMAC key and refuses an unsigned
+# request, so it and the recorder share one, made for this run alone.
+export ACS_HMAC_SECRET="$(head -c 32 /dev/urandom | base64)"
+export ACS_HMAC_KEY_ID=record
 
 (cd "$tree" && bun install --frozen-lockfile >/dev/null)
 # exec, so the PID the trap kills is the Guardian's own, not a wrapper's.
@@ -19,6 +23,7 @@ trap 'kill "$guardian" 2>/dev/null || true' EXIT
 
 for _ in $(seq 1 50); do
   grep -q "Guardian listening" "$logs/guardian.log" 2>/dev/null && break
+  kill -0 "$guardian" 2>/dev/null || { cat "$logs/guardian.log" >&2; exit 1; }
   sleep 0.2
 done
 
