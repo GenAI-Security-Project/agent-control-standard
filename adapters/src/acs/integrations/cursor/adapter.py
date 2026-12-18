@@ -240,7 +240,7 @@ _MAX_INLINE_CONTENT_BYTES = 512 * 1024
 
 
 def _payload_before_read(event: dict[str, Any], *, tool_name: str = "Read") -> dict[str, Any]:
-    """One output carries the read, so a rule finds read content where Claude Code's Read result puts it."""
+    """One output carries the read, in the same output slot as Claude Code's Read result, under Cursor's own keys."""
     output: dict[str, Any] = {"file_path": event.get("file_path", "")}
     content = event.get("content")
     if content is not None:

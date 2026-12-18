@@ -439,10 +439,15 @@ class FileReadGatesAreGoverned(unittest.TestCase):
             ({"decision": "defer", "reasoning": "later", "defer_details": defer}, "unenforceable_decision"),
             ({"decision": "modify", "reasoning": "redact",
               "modifications": {"redactions": [{"path": "/outputs/0/value/content"}]}}, "modify_unsupported"),
+            ({"decision": "modify", "reasoning": "replace",
+              "modifications": {"modified_content": "[withheld]"}}, "modify_unsupported"),
+            ({"decision": "modify", "reasoning": "override",
+              "modifications": {"parameter_overrides": {"file_path": "/tmp/safe"}}}, "modify_unsupported"),
         )
         for event_name in ("beforeReadFile", "beforeTabFileRead"):
             for verdict, expected_audit in verdicts:
-                with self.subTest(event_name, decision=verdict["decision"]):
+                with self.subTest(event_name, decision=verdict["decision"],
+                                  modifications=sorted(verdict.get("modifications", {}))):
                     out, err, _ = self._run_read(event_name, verdict)
                     self.assertEqual(out["permission"], "deny")
                     if event_name == "beforeTabFileRead":
