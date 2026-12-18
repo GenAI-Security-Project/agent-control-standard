@@ -10,6 +10,6 @@
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "ajv-formats-draft2019": "1.6.1",
-    "playwright": "1.65.1"
+    "playwright": "1.65.2"
   }
 }
