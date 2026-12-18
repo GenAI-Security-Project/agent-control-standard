@@ -1,0 +1,164 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "serialNumber": "urn:uuid:3c20bea3-4ee5-4100-af5a-8d1c8fd1d3f4",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "bom-ref": "pkg:generic/OWASP-AIBOM-Generator/job-2026-11-30-09:16:09@1796051769",
+      "description": "Generating SBOM for google-bert/bert-base-uncased",
+      "manufacturer": {
+        "name": "OWASP AIBOM Generator"
+      },
+      "name": "job-2026-11-30-09:16:09",
+      "purl": "pkg:generic/OWASP-AIBOM-Generator/job-2026-11-30-09:16:09@1796051769",
+      "supplier": {
+        "name": "OWASP AIBOM Generator"
+      },
+      "type": "application",
+      "version": "1796051769"
+    },
+    "timestamp": "2026-11-30T15:16:09.494170+00:00",
+    "tools": {
+      "components": [
+        {
+          "manufacturer": {
+            "name": "OWASP GenAI Security Project"
+          },
+          "name": "owasp-aibom-generator",
+          "type": "application",
+          "version": "1.0.2"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "authors": [
+        {
+          "name": "google-bert"
+        }
+      ],
+      "bom-ref": "pkg:huggingface/google-bert/bert-base-uncased@1dbc166c",
+      "description": "No description available",
+      "externalReferences": [
+        {
+          "comment": "Training dataset: bookcorpus",
+          "type": "distribution",
+          "url": "https://huggingface.co/datasets/bookcorpus"
+        },
+        {
+          "comment": "Training dataset: wikipedia",
+          "type": "distribution",
+          "url": "https://huggingface.co/datasets/wikipedia"
+        },
+        {
+          "comment": "Model files",
+          "type": "distribution",
+          "url": "https://huggingface.co/google-bert/bert-base-uncased/tree/1dbc166cf8765166998eff31ade2eb64c8a40076"
+        },
+        {
+          "comment": "Specific commit",
+          "type": "vcs",
+          "url": "https://huggingface.co/google-bert/bert-base-uncased/commit/1dbc166cf8765166998eff31ade2eb64c8a40076"
+        },
+        {
+          "comment": "Model repository",
+          "type": "website",
+          "url": "https://huggingface.co/google-bert/bert-base-uncased"
+        }
+      ],
+      "group": "google-bert",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "manufacturer": {
+        "name": "google-bert",
+        "url": [
+          "https://huggingface.co/google-bert"
+        ]
+      },
+      "name": "bert-base-uncased",
+      "properties": [
+        {
+          "name": "model_type",
+          "value": "bert"
+        }
+      ],
+      "purl": "pkg:huggingface/google-bert/bert-base-uncased@1dbc166c",
+      "supplier": {
+        "name": "google-bert"
+      },
+      "type": "machine-learning-model",
+      "version": "1dbc166c",
+      "modelCard": {
+        "modelParameters": {
+          "modelArchitecture": "bert",
+          "datasets": [
+            {
+              "type": "dataset",
+              "name": "bookcorpus",
+              "contents": {
+                "url": "https://huggingface.co/datasets/bookcorpus"
+              }
+            },
+            {
+              "type": "dataset",
+              "name": "wikipedia",
+              "contents": {
+                "url": "https://huggingface.co/datasets/wikipedia"
+              }
+            }
+          ]
+        },
+        "considerations": {
+          "technicalLimitations": [
+            "You can use the raw model for either masked language modeling or next sentence prediction, but it's mostly intended to be fine-tuned on a downstream task"
+          ]
+        },
+        "properties": [
+          {
+            "name": "genai:aibom:modelcard:hyperparameter",
+            "value": "{\"context_length\": 512, \"embedding_length\": 768, \"block_count\": 12, \"attention_head_count\": 12, \"feed_forward_length\": 3072}"
+          },
+          {
+            "name": "genai:aibom:modelcard:vocabSize",
+            "value": "30522"
+          },
+          {
+            "name": "genai:aibom:modelcard:contextLength",
+            "value": "512"
+          },
+          {
+            "name": "serialNumber",
+            "value": "urn:uuid:google-bert-bert-base-uncased"
+          },
+          {
+            "name": "safetyRiskAssessment",
+            "value": "Even if the training data used for this model could be characterized as fairly neutral, this model can have biased predictions: ```python >>> from transformers import pipeline >>> unmasker = pipeline('fill-mask', model='bert-base-uncased') >>> unmasker(\"The man worked as a [MASK]"
+          },
+          {
+            "name": "safetensors_total_parameters",
+            "value": "110106428"
+          }
+        ]
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "pkg:huggingface/google-bert/bert-base-uncased@1dbc166c"
+      ],
+      "ref": "pkg:generic/OWASP-AIBOM-Generator/job-2026-11-30-09:16:09@1796051769"
+    },
+    {
+      "ref": "pkg:huggingface/google-bert/bert-base-uncased@1dbc166c"
+    }
+  ]
+}

@@ -1,0 +1,112 @@
+{
+  "agbom_version": "0.1.0",
+  "agent": {
+    "agent_id": "museum-collections-assistant-bert",
+    "name": "Museum Collections Assistant (BERT)",
+    "version": "1.4",
+    "vendor": "Museum Demo Lab",
+    "description": "A simulated museum assistant that uses BERT to classify exhibit text."
+  },
+  "components": [
+    {
+      "id": "gallery-description-model",
+      "type": "model",
+      "name": "google-bert/bert-base-uncased",
+      "version": "1dbc166c",
+      "provider": "Google",
+      "endpoint": "https://models.museum.example/model/bert-base-uncased",
+      "model_fields": {
+        "context_window": 512
+      },
+      "registration_provenance": {
+        "provenance_id": "registration-gallery-description-model",
+        "origin": "system",
+        "source_id": "configuration/models.json"
+      }
+    },
+    {
+      "id": "collection-catalog-server",
+      "type": "mcp_server",
+      "name": "Collections Catalog",
+      "version": "2.3",
+      "endpoint": "https://catalog.museum.example/mcp",
+      "mcp_server_fields": {
+        "tools": [
+          "lookup-exhibit-tool"
+        ]
+      },
+      "registration_provenance": {
+        "provenance_id": "registration-collection-catalog-server",
+        "origin": "system",
+        "source_id": "configuration/tools.json"
+      }
+    },
+    {
+      "id": "lookup-exhibit-tool",
+      "type": "tool",
+      "name": "Look up exhibit",
+      "version": "1.1",
+      "provider": "Collections Team",
+      "tool_fields": {
+        "capability": "museum.exhibits.read"
+      },
+      "registration_provenance": {
+        "provenance_id": "registration-lookup-exhibit-tool",
+        "origin": "system",
+        "source_id": "configuration/tools.json"
+      }
+    },
+    {
+      "id": "public-catalog-index",
+      "type": "knowledge_source",
+      "name": "Public Catalog Index",
+      "version": "2026.11",
+      "endpoint": "https://search.museum.example/catalog",
+      "knowledge_source_fields": {
+        "source_type": "search_index",
+        "schema_ref": "https://docs.museum.example/catalog-schema.json"
+      },
+      "registration_provenance": {
+        "provenance_id": "registration-public-catalog-index",
+        "origin": "system",
+        "source_id": "configuration/sources.json"
+      }
+    },
+    {
+      "id": "visitor-session-memory",
+      "type": "memory_store",
+      "name": "Visitor Session Memory",
+      "memory_store_fields": {
+        "scope": "session",
+        "store_type": "in-memory",
+        "window_size": 24
+      },
+      "registration_provenance": {
+        "provenance_id": "registration-visitor-session-memory",
+        "origin": "system",
+        "source_id": "configuration/memory.json"
+      }
+    },
+    {
+      "id": "exhibit-information-capability",
+      "type": "agent_capability",
+      "name": "Answer exhibit questions",
+      "agent_capability_fields": {
+        "description": "Summarize public catalog records for visitors.",
+        "tools": [
+          "lookup-exhibit-tool"
+        ],
+        "mcp_servers": [
+          "collection-catalog-server"
+        ]
+      },
+      "registration_provenance": {
+        "provenance_id": "registration-exhibit-information-capability",
+        "origin": "system",
+        "source_id": "configuration/capabilities.json"
+      }
+    }
+  ],
+  "generated_at": "2026-11-20T14:00:00Z",
+  "agbom_hash": "c6f0fbdad7a93848ca62392dc6a6395d52a7f2b86a636050e0de0b7591cf1536"
+}

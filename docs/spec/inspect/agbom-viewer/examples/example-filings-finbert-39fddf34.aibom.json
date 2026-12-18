@@ -1,0 +1,115 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "serialNumber": "urn:uuid:3aa166e0-822d-45d9-97a3-286a1aa7b7bb",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "bom-ref": "pkg:generic/OWASP-AIBOM-Generator/job-2026-11-29-13:16:14@1795979774",
+      "description": "Generating SBOM for ProsusAI/finbert",
+      "manufacturer": {
+        "name": "OWASP AIBOM Generator"
+      },
+      "name": "job-2026-11-29-13:16:14",
+      "purl": "pkg:generic/OWASP-AIBOM-Generator/job-2026-11-29-13:16:14@1795979774",
+      "supplier": {
+        "name": "OWASP AIBOM Generator"
+      },
+      "type": "application",
+      "version": "1795979774"
+    },
+    "timestamp": "2026-11-29T19:16:14.678084+00:00",
+    "tools": {
+      "components": [
+        {
+          "manufacturer": {
+            "name": "OWASP GenAI Security Project"
+          },
+          "name": "owasp-aibom-generator",
+          "type": "application",
+          "version": "1.0.2"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "authors": [
+        {
+          "name": "ProsusAI"
+        }
+      ],
+      "bom-ref": "pkg:huggingface/ProsusAI/finbert@39fddf34",
+      "description": "No description available",
+      "externalReferences": [
+        {
+          "comment": "Model files",
+          "type": "distribution",
+          "url": "https://huggingface.co/ProsusAI/finbert/tree/39fddf3422cafe65ffd80a12b729a4317c4e1755"
+        },
+        {
+          "comment": "Specific commit",
+          "type": "vcs",
+          "url": "https://huggingface.co/ProsusAI/finbert/commit/39fddf3422cafe65ffd80a12b729a4317c4e1755"
+        },
+        {
+          "comment": "Model repository",
+          "type": "website",
+          "url": "https://huggingface.co/ProsusAI/finbert"
+        }
+      ],
+      "group": "ProsusAI",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-NC-SA-4.0"
+          }
+        }
+      ],
+      "manufacturer": {
+        "name": "ProsusAI",
+        "url": [
+          "https://huggingface.co/ProsusAI"
+        ]
+      },
+      "name": "finbert",
+      "purl": "pkg:huggingface/ProsusAI/finbert@39fddf34",
+      "supplier": {
+        "name": "ProsusAI"
+      },
+      "type": "machine-learning-model",
+      "version": "39fddf34",
+      "modelCard": {
+        "modelParameters": {
+          "modelArchitecture": "bert"
+        },
+        "properties": [
+          {
+            "name": "genai:aibom:modelcard:hyperparameter",
+            "value": "{\"block_count\": 12, \"context_length\": 512, \"embedding_length\": 768, \"feed_forward_length\": 3072, \"attention_head_count\": 12, \"vocab_size\": 30522}"
+          },
+          {
+            "name": "genai:aibom:modelcard:vocabSize",
+            "value": "30522"
+          },
+          {
+            "name": "serialNumber",
+            "value": "urn:uuid:ProsusAI-finbert"
+          }
+        ]
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "pkg:huggingface/ProsusAI/finbert@39fddf34"
+      ],
+      "ref": "pkg:generic/OWASP-AIBOM-Generator/job-2026-11-29-13:16:14@1795979774"
+    },
+    {
+      "ref": "pkg:huggingface/ProsusAI/finbert@39fddf34"
+    }
+  ]
+}

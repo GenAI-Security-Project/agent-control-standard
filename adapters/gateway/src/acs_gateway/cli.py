@@ -33,36 +33,34 @@ def main() -> int:
 
     from acs_gateway.app import create_admin_app, create_app, load_admin_token, load_secret_file
 
+    # The admin and approver tokens are read once, here, and the same values reach the distinct-token check in
+    # create_app and the listeners below, so the check judges what the listeners serve.
+    admin_token = approver_token = None
     try:
-        app = create_app(config)
+        if config.admin_port is not None:
+            if config.admin_token_file is None:
+                sys.stderr.write("acs-gateway: ACS_GATEWAY_ADMIN_PORT needs ACS_GATEWAY_ADMIN_TOKEN_FILE\n")
+                return 2
+            admin_token = load_admin_token(config.admin_token_file)
+        if config.mode == "enforce" and config.approver_port is not None and config.approver_token_file is not None:
+            approver_token = load_secret_file(config.approver_token_file, "ACS_GATEWAY_APPROVER_TOKEN_FILE")
+        app = create_app(config, admin_token=admin_token, approver_token=approver_token)
     except (ValueError, OSError) as e:
         # A bad key file or recording is an operator's setting, so it gets the same one-line message as the rest.
         sys.stderr.write(f"acs-gateway: {e}\n")
         return 2
     servers = [uvicorn.Server(uvicorn.Config(app, host=config.listen_host, port=config.listen_port,
                                              lifespan="on", log_level="info"))]
-    if config.admin_port is not None:
-        if config.admin_token_file is None:
-            sys.stderr.write("acs-gateway: ACS_GATEWAY_ADMIN_PORT needs ACS_GATEWAY_ADMIN_TOKEN_FILE\n")
-            return 2
-        try:
-            token = load_admin_token(config.admin_token_file)
-        except (ValueError, OSError) as e:
-            sys.stderr.write(f"acs-gateway: {e}\n")
-            return 2
-        admin = create_admin_app(app.state.gateway, token)
+    if admin_token is not None:
+        admin = create_admin_app(app.state.gateway, admin_token)
         servers.append(uvicorn.Server(uvicorn.Config(admin, host=config.admin_host, port=config.admin_port,
                                                      lifespan="off", log_level="info")))
     approvals = app.state.gateway.approvals
     if approvals is not None:
         from acs_gateway.approver import create_approver_app
 
-        assert config.approver_token_file is not None
-        try:
-            secret = load_secret_file(config.approver_token_file, "ACS_GATEWAY_APPROVER_TOKEN_FILE")
-        except (ValueError, OSError) as e:
-            sys.stderr.write(f"acs-gateway: {e}\n")
-            return 2
+        assert approver_token is not None
+        secret = approver_token
         # The approver page (LAB-08). Same process and event loop as the model port, so an answer wakes the held
         # request directly. Opens after the model port's startup, like the admin port.
         servers.append(uvicorn.Server(uvicorn.Config(create_approver_app(approvals, secret, config.approver_host),

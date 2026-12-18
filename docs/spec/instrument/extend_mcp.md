@@ -31,8 +31,8 @@ Deployments MAY collapse MCP `tools/call` traffic into the generic `steps/toolCa
 8. The Guardian understands and processes the wrapped MCP response and sends the result back to agent **A**.
 9. Agent **A** interprets and enforces the response from guardian agent.
 
-!!! note "In release 0.1.5"
-    The reference adapters take the MAY path only. They send MCP `tools/call` through `steps/toolCallRequest` and `steps/toolCallResult`, and send nothing for the other MCP surfaces, so a Claude Code or Cursor session that uses MCP falls short of ACS-Core on those surfaces. No reference Guardian implements wrapped MCP. The [adapters README](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/README.md#the-acs-v010-emission-conformance-check) states the limitation.
+!!! note "In release 0.1.6"
+    The reference adapters take the MAY path only. They send MCP `tools/call` through `steps/toolCallRequest` and `steps/toolCallResult`, and send nothing for the other MCP surfaces, so a Claude Code or Cursor session that uses MCP falls short of ACS-Core on those surfaces. Both reference Guardians, the TypeScript AGT Guardian and the Go Guardian, accept wrapped `protocols/MCP/tools/call`. The [adapters README](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/README.md#the-acs-v010-emission-conformance-check) states the limitation.
 
 ## Examples
 

@@ -6,7 +6,7 @@ import {
   classifySessionFailure,
   DEFAULT_POSTURE,
 } from "../src/failure-posture.ts";
-import { GuardianTimeoutError } from "../src/guardian-client.ts";
+import { GuardianHttpRefusalError, GuardianInternalError, GuardianTimeoutError } from "../src/guardian-client.ts";
 import { SessionConfigStoreFailedError, type ResolvedSessionConfig } from "../src/handshake.ts";
 import type { SessionConfig } from "../src/session-config.ts";
 
@@ -24,10 +24,10 @@ function recordingSink(): { sink: AuditSink; events: PostureAuditEvent[] } {
       path: "test",
       write: (e) => {
         // Checked rather than cast: if this module ever starts writing the
-        // other arm, that is a change to what it records and it should fail
+        // another arm, that is a change to what it records and it should fail
         // here loudly rather than be narrowed away by an assertion.
-        if (e.outcome === "ungoverned") {
-          throw new Error(`applyFailurePosture wrote an ungoverned entry: ${JSON.stringify(e)}`);
+        if (e.outcome !== "proceeded" && e.outcome !== "blocked") {
+          throw new Error(`applyFailurePosture wrote an entry of another arm: ${JSON.stringify(e)}`);
         }
         events.push(e);
         return true;
@@ -376,6 +376,12 @@ describe("classifyDeliveryFailure — what came back instead of a decision", () 
     expect(classifyDeliveryFailure(new GuardianTimeoutError(5000)).kind).toBe("timeout");
   });
 
+  it("classifies an HTTP 4xx refusal as refused, not unknown (#32)", () => {
+    const { kind, message } = classifyDeliveryFailure(new GuardianHttpRefusalError(401, "Unauthorized"));
+    expect(kind).toBe("refused");
+    expect(message).toContain("HTTP 401");
+  });
+
   // MUST NOT be replaced with a synthetic error. A hand-built
   // `new TypeError(...)` would only prove classifyDeliveryFailure handles a
   // TypeError correctly, never that a real refused connection produces one.
@@ -406,23 +412,34 @@ describe("classifyDeliveryFailure — what came back instead of a decision", () 
       .toBe("transport");
   });
 
-  // An error code this host does not recognise as a refusal. It stays a
-  // delivery failure and keeps the posture, which is the deliberate limit of
-  // the enumerated refusal set: the shipped Guardian mints none of these
-  // today, but an intermediary or a non-conformant peer can, and guessing
-  // that every error object is the Guardian refusing would fail closed on an
-  // error the Guardian never sent.
-  it("classifies an error response whose code it does not recognise as a refusal", () => {
-    const { kind, message } = classifyDeliveryFailure({ code: -32601, message: "Method not found" });
-    expect(kind).toBe("error_without_decision");
-    expect(message).toContain("-32601");
+  // D-040: every JSON-RPC error is a refusal, whatever its code. An error
+  // object reaching the classifier is unsigned or is not -32603, so -32603
+  // itself is a refusal here.
+  it.each([-32601, -32602, -32603, -32100, -31999, "nope", undefined])("classifies %p, outside the server-error range, as a refusal", (code) => {
+    const { kind, message } = classifyDeliveryFailure({ code, message: "still a refusal" });
+    expect(kind).toBe("refused");
+    expect(message).toContain(String(code));
   });
 
-  // The four codes this deployment's Guardian mints for a request it will not
+  // The one error that keeps the posture: a -32603 whose signature verified,
+  // which the client hands over as GuardianInternalError.
+  it("keeps a signed -32603 a delivery failure", () => {
+    const { kind, message } = classifyDeliveryFailure(new GuardianInternalError("internal error"));
+    expect(kind).toBe("error_without_decision");
+    expect(message).toContain("-32603");
+  });
+
+  // A code no list here knows yet, such as the retryable overload code
+  // Discussion #257 proposes. A list would let it fall through to `proceed`.
+  it.each([-32008, -32050, -32099])("classifies the not-yet-registered %i as a refusal by its range", (code) => {
+    expect(classifyDeliveryFailure({ code, message: "server error" }).kind).toBe("refused");
+  });
+
+  // The codes ACS and this deployment reserve for a request the Guardian will not
   // decide (packages/guardian/src/server.ts). Asserted per code rather than
   // as a set, so a failure names which route regressed. client.test.ts drives
   // three of them against a real Guardian; this is the unit half.
-  it.each([-32700, -32010, -32011, -32020])("classifies the guardian's %i as a refusal, not a delivery failure", (code) => {
+  it.each([-32700, -32600, -32000, -32001, -32002, -32003, -32004, -32005, -32006, -32007, -32010, -32011, -32020])("classifies the guardian's %i as a refusal, not a delivery failure", (code) => {
     const { kind, message } = classifyDeliveryFailure({ code, message: "no" });
     expect(kind).toBe("refused");
     // The code an incident reviewer needs, in the field that reaches the
@@ -432,8 +449,12 @@ describe("classifyDeliveryFailure — what came back instead of a decision", () 
   });
 
   it("never throws on an unknown shape", () => {
-    expect(classifyDeliveryFailure(Object.create(null)).kind).toBe("unknown");
-    expect(classifyDeliveryFailure(undefined).kind).toBe("unknown");
+    expect(classifyDeliveryFailure(Object.create(null)).kind).toBe("refused");
+    expect(classifyDeliveryFailure(undefined).kind).toBe("refused");
+    // Valid JSON whose toString is not callable: printing it must not turn
+    // the refusal into "unknown", which follows the posture.
+    expect(classifyDeliveryFailure({ code: -32601, message: { toString: 0 } }).kind).toBe("refused");
+    expect(classifyDeliveryFailure({ code: { toString: 0 }, message: "x" }).kind).toBe("refused");
   });
 });
 
@@ -462,7 +483,7 @@ describe("applyFailurePosture — a guardian that was alive and refused the enve
     ).toBe("deny");
   });
 
-  it.each([-32700, -32010, -32011, -32020])("denies on %i, which the guardian mints for an envelope it will not decide", (code) => {
+  it.each([-32700, -32600, -32000, -32001, -32002, -32003, -32004, -32005, -32006, -32007, -32010, -32011, -32020])("denies on %i, which ACS reserves for an envelope the guardian will not decide", (code) => {
     const { sink } = recordingSink();
     expect(
       applyFailurePosture({ failure: { code, message: "no" }, session: SESSION("proceed"), audit: sink, ...CALL })
@@ -528,14 +549,14 @@ describe("applyFailurePosture — a guardian that was alive and refused the enve
     ).toBe("deny");
   });
 
-  // The other half of the split, asserted beside it: an error the host does
-  // not recognise as a refusal is still the wire's business, so `proceed`
-  // still proceeds. Without this, the refusal tests above would also pass if
-  // the fix had simply made every JSON-RPC error fail closed.
-  it("leaves an unrecognised error code on the posture path, where proceed still proceeds", () => {
+  // The other half of the split, asserted beside it: a signed -32603 is
+  // still the wire's business, so `proceed` still proceeds. Without this,
+  // the refusal tests above would also pass if the fix had simply made every
+  // JSON-RPC error fail closed.
+  it("leaves a signed -32603 on the posture path, where proceed still proceeds", () => {
     const { sink, events } = recordingSink();
     const decision = applyFailurePosture({
-      failure: { code: -32601, message: "Method not found" },
+      failure: new GuardianInternalError("internal error"),
       session: SESSION("proceed"),
       audit: sink,
       ...CALL,
@@ -543,6 +564,20 @@ describe("applyFailurePosture — a guardian that was alive and refused the enve
     expect(decision.decision).toBe("allow");
     expect(decision.reason_codes).toEqual(["decision_failure"]);
     expect(events[0]).toMatchObject({ outcome: "proceeded", failure: { kind: "error_without_decision" } });
+  });
+
+  // D-040: no other error follows the posture, the generic JSON-RPC codes
+  // and an unsigned -32603 included.
+  it.each([-32601, -32602, -32603])("blocks %i under proceed", (code) => {
+    const { sink, events } = recordingSink();
+    const decision = applyFailurePosture({
+      failure: { code, message: "no" },
+      session: SESSION("proceed"),
+      audit: sink,
+      ...CALL,
+    });
+    expect(decision.decision).toBe("deny");
+    expect(events[0]).toMatchObject({ outcome: "blocked", failure: { kind: "refused" } });
   });
 
   // A refusal is a delivery-stage event; the other two stages are host-side

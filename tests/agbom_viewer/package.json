@@ -1,7 +1,15 @@
 {
   "name": "agbom-viewer-tests",
   "private": true,
+  "scripts": {
+    "test:mapping": "node --test --test-reporter=spec evidence.test.mjs schema-validation.test.mjs",
+    "test:viewer": "node --test --test-reporter=spec server.test.mjs browser.test.mjs",
+    "test": "node --test --test-reporter=spec evidence.test.mjs schema-validation.test.mjs server.test.mjs browser.test.mjs"
+  },
   "devDependencies": {
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "ajv-formats-draft2019": "1.6.1",
     "playwright": "1.65.1"
   }
 }

@@ -12,6 +12,7 @@
   },
   {
     "id": "ledger-startup",
+    "phase": "startup",
     "role": "ledger",
     "label": "Startup",
     "acs": "example-ledger-agent_startup.acs.json",
@@ -22,12 +23,35 @@
   },
   {
     "id": "ledger-after-discovery",
+    "phase": "runtime",
     "role": "ledger",
     "label": "After tool discovery",
     "acs": "example-ledger-agent_after-discovery.acs.json",
     "cdx": "example-ledger-agent_after-discovery.cdx.json",
     "aiboms": [
       "example-ledger-model.aibom.json"
+    ]
+  },
+  {
+    "id": "filings-startup",
+    "phase": "startup",
+    "role": "filings",
+    "label": "Startup",
+    "acs": "example-filings-startup.acs.json",
+    "cdx": "example-filings-startup.cdx.json",
+    "aiboms": [
+      "example-filings-finbert-39fddf34.aibom.json"
+    ]
+  },
+  {
+    "id": "filings-after-model-update",
+    "phase": "runtime",
+    "role": "filings",
+    "label": "After model update",
+    "acs": "example-filings-after-model-update.acs.json",
+    "cdx": "example-filings-after-model-update.cdx.json",
+    "aiboms": [
+      "example-filings-finbert-2f829913.aibom.json"
     ]
   }
 ]
