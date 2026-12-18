@@ -50,7 +50,7 @@ ACS provides specification for detailed tracing of agent behavior. Traces are im
 | [OpenTelemetry](https://opentelemetry.io/) | [ACS with OpenTelemetry](./extend_opentelemetry.md) | Working draft |
 | [OCSF](https://ocsf.io/) | [ACS with OCSF](./extend_ocsf.md) | Working draft |
 
-In release 0.1.5, two components export OpenTelemetry spans: the TypeScript reference Guardian (AGT) and the OpenAI Responses API gateway. Both cover `steps/toolCallRequest` and `steps/toolCallResult`, and the gateway adds session and model-call spans. No component emits OCSF yet, and none makes an ACS-Trace conformance claim. [Trace with OpenTelemetry](./extend_opentelemetry.md#how-the-reference-guardian-produces-a-trace) shows both pipelines.
+In release 0.1.6, two components export OpenTelemetry spans: the TypeScript reference Guardian (AGT) and the OpenAI Responses API gateway. Both cover `steps/toolCallRequest` and `steps/toolCallResult`, and the gateway adds session and model-call spans. The AGT exporter can also write session and message spans, but a live run has none until its Guardian handles those steps. No component emits OCSF yet, and none makes an ACS-Trace conformance claim. [Trace with OpenTelemetry](./extend_opentelemetry.md#how-the-reference-guardian-produces-a-trace) shows both pipelines.
 
 ## Read Next
 

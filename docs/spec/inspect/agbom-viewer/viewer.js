@@ -805,22 +805,35 @@ function showLinkedModel(container, attachment, current, component, hits) {
   const [hit] = hits;
   const model = pairedModel(component, hit);
   const links = hits.map(({bomLink, path}) => ({...bomLink, path}));
-  const outcome = agbomModelEvidence.inspectModelIdentity(model, {record, aibom, aibomFile}, links);
   // A row whose model ID is ambiguous gets no verdict from the association
   // card, so a link to the association's AIBOM shows neither a resolved
   // component nor a verdict. A link to any other AIBOM keeps its own verdict.
   if (attachment.association && ambiguousModelId(current, component)) return;
-  if (outcome.entry && outcome.status !== 'Mismatch') {
-    container.append(element('p', '', 'BOM-Link model component · ', element('code', '', locate(aibom, outcome.path).path)));
-  } else if (!attachment.association) {
-    const facts = creditModelFacts(outcome.disagreements ?? [], component, hit);
-    container.append(element('strong', '', outcome.status),
-      ...(outcome.detail ? [element('p', 'diagnostics', outcome.detail)] : []),
+  const entries = agbomModelEvidence.modelEntries(aibom);
+  const documentLink = agbomModelEvidence.aibomDocumentLink(aibom);
+  const namedLinks = links.filter((link) => agbomModelEvidence.resolveReference(entries, link, documentLink).length);
+  // Judge the named entries together and show any broken fragments alongside their verdict.
+  const mixedLinks = namedLinks.length > 0 && namedLinks.length < links.length;
+  const outcome = agbomModelEvidence.inspectModelIdentity(model, {record, aibom, aibomFile},
+    mixedLinks ? namedLinks : links);
+  const showVerdict = ({status, detail, disagreements}) => {
+    const facts = creditModelFacts(disagreements ?? [], component, hit);
+    container.append(element('strong', '', status),
+      ...(detail ? [element('p', 'diagnostics', detail)] : []),
       ...identityEvidence(facts, {
         aibom: {label: 'AIBOM source', file: aibomFile},
         cdx: {label: 'CycloneDX AgBOM source', file: current.cdxFile},
         acs: {label: 'ACS AgBOM source', file: current.acsFile, prefix: component.path},
       }));
+  };
+  const showsComponent = outcome.entry && outcome.status !== 'Mismatch';
+  if (showsComponent) {
+    container.append(element('p', '', 'BOM-Link model component · ', element('code', '', locate(aibom, outcome.path).path)));
+  }
+  if (!attachment.association && (!showsComponent || mixedLinks)) showVerdict(outcome);
+  if (mixedLinks) {
+    const broken = links.filter((link) => !namedLinks.includes(link));
+    showVerdict(agbomModelEvidence.inspectModelIdentity(model, {record: {}, aibom, aibomFile}, broken));
   }
 }
 

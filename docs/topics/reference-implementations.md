@@ -1,12 +1,12 @@
 # Run a Guardian
 
-ACS is a contract between an agent and a Guardian, and release 0.1.5 ships working code on both sides of it. You can start a Guardian on your laptop, connect Claude Code, Cursor, NVIDIA NAT, OpenCode, Codex or any OpenAI Responses client to it without changing the agent's code, and watch it deny a destructive command. This page maps what ships and helps you pick a starting point. Each component's README owns its commands and details.
+ACS is a contract between an agent and a Guardian, and release 0.1.6 ships working code on both sides of it. You can start a Guardian on your laptop, connect Claude Code, Cursor, NVIDIA NAT, OpenCode, Codex or any OpenAI Responses client to it without changing the agent's code, and watch it deny a destructive command. This page maps what ships and helps you pick a starting point. Each component's README owns its commands and details.
 
 Everything here is a reference implementation. It shows the contract working and gives you something to test against. None of it is a production Guardian, and several features are lab conventions, which [the last section](#know-what-a-lab-convention-is) explains.
 
 ## See the whole system
 
-An **Observed Agent** is the agent under governance. Before it acts, it sends the proposed step to a **Guardian**, a separate service that evaluates policy and answers with one of five dispositions: `allow`, `deny`, `modify`, `ask` or `defer`. Release 0.1.5 implements specification v0.1.0, and every component below speaks that version of the wire.
+An **Observed Agent** is the agent under governance. Before it acts, it sends the proposed step to a **Guardian**, a separate service that evaluates policy and answers with one of five dispositions: `allow`, `deny`, `modify`, `ask` or `defer`. Release 0.1.6 implements specification v0.1.0, and every component below speaks that version of the wire.
 
 ```mermaid
 flowchart LR
@@ -22,7 +22,7 @@ flowchart LR
     CU -->|"hook command"| AD
     NAT -->|"middleware"| AD
     CX -->|"hook command"| AD
-    CC -->|"AGT shim"| TS["TypeScript AGT Guardian<br/>unsigned"]
+    CC -->|"AGT shim"| TS["TypeScript AGT Guardian<br/>own shims only"]
     OC -->|"AGT shim"| TS
     OC -->|"Go example"| G
     CX -->|"Go example"| G
@@ -41,21 +41,21 @@ Agents reach a Guardian in one of two ways. An **adapter** is a small program th
 
 ## Pick a Guardian
 
-Three Guardians ship in 0.1.5. The adapters and the gateway refuse an unsigned answer, so they work with the two Guardians that sign: the Python example Guardian and the Go Guardian. The TypeScript AGT Guardian signs nothing, so it works with its own Claude Code and OpenCode shims instead. No Cursor shim ships for it.
+Three Guardians ship in 0.1.6, and all three verify requests and sign answers with HMAC-SHA256, the ACS-Core baseline. The adapters and the gateway are documented and tested with two of them, the Python example Guardian and the Go Guardian. The TypeScript AGT Guardian works with its own Claude Code and OpenCode shims, which share its secret. No guide or test pairs it with the adapters, and no Cursor shim ships for it.
 
 The table's posture column needs two terms. When an agent connects, it opens with a **handshake**: its ClientHello says what it supports, and the Guardian's **ServerHello** answers with what the session will use. The ServerHello declares a **failure posture**, which says what the agent does when no usable decision arrives: `deny` blocks the step, and `proceed` lets it run. [Know what happens when the Guardian fails](#know-what-happens-when-the-guardian-fails) covers it in full.
 
 | Guardian | Where it lives | Policy | Signing | Failure posture it declares | Start here |
 |---|---|---|---|---|---|
 | Python example Guardian | `adapters/`, command `acs-example-guardian` | A short built-in rule table, or an OPA server you run | Verifies and signs HMAC-SHA256. Opt-in ML-DSA-65 decision signing | `deny` | [Example Guardian README](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/adapters/docs/guardian/README.md) |
-| TypeScript AGT Guardian | `reference-implementations/agt/`, command `bun run guardian` | Microsoft's Agent Governance Toolkit (AGT) stock Rego bundle | None yet, so the wire is unauthenticated | `proceed`, unless `ACS_ON_DECISION_FAILURE=deny` | [AGT reference implementation README](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt/README.md) |
+| TypeScript AGT Guardian | `reference-implementations/agt/`, command `bun run guardian` | Microsoft's Agent Governance Toolkit (AGT) stock Rego bundle | Verifies and signs HMAC-SHA256, and its shims need the same `ACS_HMAC_SECRET` and `ACS_HMAC_KEY_ID` | `proceed`, unless `ACS_ON_DECISION_FAILURE=deny` | [AGT reference implementation README](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt/README.md) |
 | Go Guardian | `reference-implementations/agt-go/`, command `make run` | The same AGT Rego policies through the AGT runtime. Also usable as a Go library | Verifies and signs HMAC-SHA256 | `deny`, set in `guardian.yaml` | [Go Guardian README](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt-go/README.md) |
 
 Start with the example Guardian if you want the shortest path from a fresh clone to a signed decision. It is a teaching artifact with a deliberately tiny policy, and its README's "What this is NOT" section says so plainly.
 
-Pick the TypeScript AGT Guardian to see a real policy engine with the fewest prerequisites, through its own host shims. It needs only `bun`, and the [repository README](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/README.md#run-it-and-tell-us-where-it-breaks) walks through a first deny in a few minutes. It evaluates two hooks, `steps/toolCallRequest` and `steps/toolCallResult`, and its README lists every gap requirement by requirement.
+Pick the TypeScript AGT Guardian to see a real policy engine with the fewest prerequisites, through its own host shims. It needs `bun` and a shared secret, and the [repository README](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/README.md#run-it-and-tell-us-where-it-breaks) walks through a first deny in a few minutes. It evaluates two hooks, `steps/toolCallRequest` and `steps/toolCallResult`, and its README lists every gap requirement by requirement.
 
-Pick the Go Guardian when you want AGT policy with signed traffic. Its answers match the TypeScript Guardian's on 49 recorded sessions, and its [differences page](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt-go/docs/differences.md) lists every deliberate difference. To connect the Claude Code, Cursor or NAT adapters to it, follow [Run with the reference adapters](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt-go/docs/adapters.md), because the two sides read the shared secret file differently.
+Pick the Go Guardian when you want AGT policy behind the reference adapters, or as a Go library. Its answers match the TypeScript Guardian's on 49 recorded sessions, and its [differences page](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt-go/docs/differences.md) lists every deliberate difference. To connect the Claude Code, Cursor or NAT adapters to it, follow [Run with the reference adapters](https://github.com/GenAI-Security-Project/agent-control-standard/blob/main/reference-implementations/agt-go/docs/adapters.md), because the two sides read the shared secret file differently.
 
 ## Connect your agent
 
@@ -76,7 +76,7 @@ The AGT Claude Code shim blocks a tool call when the hook itself fails to run, a
 
 ## Choose a policy backend
 
-ACS leaves the policy language to the deployment. The shipped Guardians give you three to try, and every one of them is deterministic. The specification also allows an optional LLM layer behind the deterministic one, and no 0.1.5 Guardian has one.
+ACS leaves the policy language to the deployment. The shipped Guardians give you three to try, and every one of them is deterministic. The specification also allows an optional LLM layer behind the deterministic one, and no 0.1.6 Guardian has one.
 
 The example Guardian's **built-in rules** deny a short list of destructive shell commands, writes to system paths, subagent spawns and unknown methods, and allow the rest. They exist to make the round trip work, and its README calls the path checks a best-effort lexical check, not a security boundary.
 
@@ -86,7 +86,7 @@ The TypeScript and Go Guardians run **AGT's Rego** policies, pinned to one upstr
 
 ## Know what happens when the Guardian fails
 
-A Guardian can crash, hang, or answer with something the agent can't verify. Every component in 0.1.5 except the TypeScript AGT Guardian fails closed by default: a step with no usable decision is blocked.
+A Guardian can crash, hang, or answer with something the agent can't verify. Every component in 0.1.6 except the TypeScript AGT Guardian fails closed by default: a step with no usable decision is blocked.
 
 The specification text still makes `proceed` the default ([§6.4](../spec/instrument/specification.md#64-honoring-decisions-normative), [§4.1](../spec/instrument/specification.md#41-handshake-failure-normative)). The project leads have since decided on deny ([D-036](../decisions/index.md#d-036-default-the-failure-posture-to-deny)), and only the agent's own configuration may opt back into `proceed` ([D-045](../decisions/index.md#d-045-only-the-observed-agents-own-configuration-can-opt-into-proceed)). The specification text does not reflect either decision yet. The shipped code follows the decisions, except where the table says otherwise.
 
@@ -96,9 +96,9 @@ The specification text still makes `proceed` the default ([§6.4](../spec/instru
 | Gateway | The call is removed or the result replaced, always. No ServerHello can loosen it |
 | Python example Guardian | Declares `deny` in its ServerHello. `ACS_ON_DECISION_FAILURE=proceed` makes it declare `proceed` |
 | Go Guardian | Declares `deny` in the reference `guardian.yaml` |
-| TypeScript AGT Guardian | Declares `proceed` unless `ACS_ON_DECISION_FAILURE=deny`, and its shims follow that declaration. The shims write every fail-open proceed to their audit log |
+| TypeScript AGT Guardian | Declares `proceed` unless `ACS_ON_DECISION_FAILURE=deny`, and its shims follow that declaration. The shims write every fail-open proceed to their audit log. An answer whose signature is invalid, or can't be checked, blocks the step whatever the posture |
 
-A refusal is different from silence. A bad signature or a mismatched id blocks the step whatever the posture says ([D-040](../decisions/index.md#d-040-split-decision-failures-from-refusals)). The project also decided that an HTTP 429 from the Guardian counts as a refusal ([D-046](../decisions/index.md#d-046-treat-http-429-as-a-refusal)). The gateway follows that decision and removes the call. The Claude Code, Codex, Cursor and NAT adapters do not yet: a 429 with no JSON-RPC body is a decision failure to them, so it follows the posture, which is `deny` unless the adapter's own configuration (the hook environment, or `default_deny` in NAT's `workflow.yml`) opts into `proceed`.
+A refusal is different from silence. A bad signature or a mismatched id blocks the step whatever the posture says ([D-040](../decisions/index.md#d-040-split-decision-failures-from-refusals)). The project also decided that an HTTP 429 from the Guardian counts as a refusal ([D-046](../decisions/index.md#d-046-treat-http-429-as-a-refusal)). The gateway follows that decision and removes the call. The AGT shims follow it too: an HTTP 4xx other than 408, a 429 included, blocks the step whatever the posture. The Claude Code, Codex, Cursor and NAT adapters do not yet: a 429 with no JSON-RPC body is a decision failure to them, so it follows the posture, which is `deny` unless the adapter's own configuration (the hook environment, or `default_deny` in NAT's `workflow.yml`) opts into `proceed`.
 
 ## Check what the test suites prove
 
@@ -114,9 +114,9 @@ A conformance claim in specification v0.1.0 is self-declared, and nobody verifie
 
 ## Know what a lab convention is
 
-Several 0.1.5 features were built for the project's December 9, 2026 guided lab, in places where specification v0.1.0 does not yet say what to do. The project calls each one a **lab convention**. A lab convention is off by default, makes no conformance claim, and may change when the specification settles the question.
+Several 0.1.6 features were built for the project's December 9, 2026 guided lab, in places where specification v0.1.0 does not yet say what to do. The project calls each one a **lab convention**. A lab convention is off by default, makes no conformance claim, and may change when the specification settles the question.
 
-The lab conventions in 0.1.5 are ML-DSA-65 decision signing with its key document and request hash, the OPA backend's input and verdict shape, the gateway's three modes, its tool digest in `tool.version`, the field that carries an approver's answer, and the transcript format. Each README marks its lab conventions and says what the specification leaves open. Build on them for experiments, not for anything you need to keep.
+The lab conventions in 0.1.6 are ML-DSA-65 decision signing with its key document and request hash, the OPA backend's input and verdict shape, the gateway's three modes, its tool digest in `tool.version`, the field that carries an approver's answer, and the transcript format. Each README marks its lab conventions and says what the specification leaves open. Build on them for experiments, not for anything you need to keep.
 
 ## Read Next
 
