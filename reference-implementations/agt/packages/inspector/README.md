@@ -45,6 +45,8 @@ A session chain entry prints as one line: the step number within the session, th
 
 An audit entry prints with its outcome and the failure that caused it. The banner is reprinted whenever an audit entry changes it. It shows the last posture an audit entry carried, which is the observed posture and not the negotiated one, the running count of fail-open proceeds, and the count of denies the host could not carry out (`unenforced`, #568), kept apart because none of them is a fail-open.
 
+An audit entry that names the call also prints the tool and the host's call id, as `tool="<tool>" call_id="<id>"`. An `unenforced` entry prints the tool on its own line, `unenforced="<tool>": ...`, and the call id under it. Each quoted value is a JSON string in printable ASCII: every other UTF-16 code unit, the quote and the backslash print as `\uXXXX`, so a character outside the Basic Multilingual Plane prints as two escapes.
+
 The three logs are tailed independently. The audit log's raw session id is never matched against the envelope log's derived one; the [host adapter README](../host-adapter/README.md#the-audit-log) says why they differ.
 
 ## Files
