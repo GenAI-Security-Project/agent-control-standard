@@ -382,16 +382,46 @@ describe("buildEnvelope", () => {
     it("throws, at load time, when a `by_tool` entry's `withhold` is malformed", () => {
       // A withhold the loader let through would be applied at the gate as
       // written: a key nothing reads, a path that adds a field the result
-      // does not have, or no case at all (#568).
-      const CASE = "notebook: { from: $.tool_response.file.cells, replacement: [] }";
+      // does not have, no case at all, or a case that withholds nothing (#568).
+      const CASE = "notebook: { from: $.tool_response.file.cells, replacement: [x] }";
       const AT = '"hooks\\.PostToolUse\\.outputs\\.by_tool\\.Read\\.withhold"';
+      const withCase = (body: string): string => `{ discriminator: $.tool_response.type, cases: { notebook: ${body} } }`;
+      const EXACTLY = 'must hold exactly "from" and "replacement"';
       for (const [withhold, cause] of [
         [`{ discriminator: $.tool_response.type, cases: { ${CASE} }, extra: 1 }`, 'declares \\["extra"\\]'],
         [
-          "{ discriminator: $.tool_response.type, cases: { notebook: { from: $.tool_input.file_path, replacement: x } } }",
+          withCase("{ from: $.tool_input.file_path, replacement: x }"),
           '"from" "\\$\\.tool_input\\.file_path" is not a field inside',
         ],
         ["{ discriminator: $.tool_response.type, cases: {} }", '"cases" is \\{\\}'],
+        ["7", "is 7 -- it must be a map"],
+        [
+          `{ discriminator: $.tool_input.file_path, cases: { ${CASE} } }`,
+          '"discriminator" "\\$\\.tool_input\\.file_path" is not a field inside "within"',
+        ],
+        [withCase("{ from: $.tool_response.file.cells }"), EXACTLY],
+        [withCase("{ from: $.tool_response.file.cells, replacement: null }"), EXACTLY],
+        [withCase("{ from: $.tool_response.file.cells, replacement: [x], extra: 1 }"), EXACTLY],
+        // The discriminator names the variant, not its content.
+        [
+          withCase("{ from: $.tool_response.type, replacement: nb }"),
+          '"from" "\\$\\.tool_response\\.type" is the discriminator',
+        ],
+        // The same path spelled another way resolves to the same field.
+        [
+          withCase("{ from: $.tool_response..type, replacement: nb }"),
+          '"from" "\\$\\.tool_response\\.\\.type" is the discriminator',
+        ],
+        // Nothing resolves below a discriminator, which holds a string.
+        [withCase("{ from: $.tool_response.type.name, replacement: x }"), "is the discriminator or a field below it"],
+        // `within` itself spelled as a field of it, and the entry's own leaf.
+        [withCase("{ from: $.tool_response.., replacement: x }"), '"from" "\\$\\.tool_response\\.\\." is not a field inside'],
+        [withCase("{ from: $.tool_response.file.content, replacement: x }"), 'is the entry\'s own "from"'],
+        [withCase("{ from: $.tool_response.file.content.text, replacement: x }"), 'is the entry\'s own "from"'],
+        // An empty list, map or string leaves nothing that says an output was withheld.
+        [withCase("{ from: $.tool_response.file.cells, replacement: [] }"), '"replacement" is empty'],
+        [withCase("{ from: $.tool_response.file.cells, replacement: {} }"), '"replacement" is empty'],
+        [withCase('{ from: $.tool_response.file.cells, replacement: "  " }'), '"replacement" is empty'],
       ] as const) {
         withHookmapFile(outputsWith(`{ Read: { ${READ}, withhold: ${withhold} } }`), (path) => {
           expect(() => loadHookmap(path)).toThrow(new RegExp(`${AT} .*${cause}`));
@@ -404,10 +434,46 @@ describe("buildEnvelope", () => {
       // reshape results nobody measured.
       const broken =
         `${POST_TOOL_USE}    outputs: { from: $.tool_response.stdout, within: $.tool_response, ` +
-        `withhold: { discriminator: $.tool_response.type, cases: { notebook: { from: $.tool_response.file.cells, replacement: [] } } } }\n`;
+        `withhold: { discriminator: $.tool_response.type, cases: { notebook: { from: $.tool_response.file.cells, replacement: [x] } } } }\n`;
       withHookmapFile(broken, (path) => {
         expect(() => loadHookmap(path)).toThrow(/"hooks\.PostToolUse\.outputs\.withhold" .*only a "by_tool" entry/);
       });
+    });
+    it("throws, at load time, when a mirror is `within` itself spelled another way", () => {
+      const broken = `${POST_TOOL_USE}    outputs: { from: $.tool_response.stdout, within: $.tool_response, mirrors: [$.tool_response..] }\n`;
+      withHookmapFile(broken, (path) => {
+        expect(() => loadHookmap(path)).toThrow(/outputs\.mirrors" entry "\$\.tool_response\.\." is not a field inside/);
+      });
+    });
+    it("throws, at load time, when a `by_tool` entry's `from` is its own `within` spelled another way", () => {
+      withHookmapFile(outputsWith("{ Read: { from: $.tool_response.., within: $.tool_response } }"), (path) => {
+        expect(() => loadHookmap(path)).toThrow(/is not a field inside its own "within"/);
+      });
+    });
+    it("throws, at load time, when a `withhold`'s `discriminator` is the entry's own `from` or a field below it", () => {
+      // A case applies only when the entry's own `from` is absent, and a
+      // discriminator there is absent with it, so no case could ever apply.
+      for (const discriminator of ["$.tool_response.file", "$.tool_response.file.type"]) {
+        const withhold = `{ discriminator: ${discriminator}, cases: { notebook: { from: $.tool_response.cells, replacement: [x] } } }`;
+        withHookmapFile(
+          outputsWith(`{ Read: { from: $.tool_response.file, within: $.tool_response, withhold: ${withhold} } }`),
+          (path) => {
+            expect(() => loadHookmap(path)).toThrow(
+              /\.Read\.withhold" "discriminator" "\$\.tool_response\.file(\.type)?" is the entry's own "from" or a field below it/,
+            );
+          },
+        );
+      }
+    });
+    it("throws, at load time, when a `by_tool` path names a reserved segment", () => {
+      // `resolvePath` refuses a reserved segment on every step, so the loader
+      // refuses the path at load.
+      withHookmapFile(
+        outputsWith("{ Read: { from: $.tool_response.constructor.x, within: $.tool_response.constructor } }"),
+        (path) => {
+          expect(() => loadHookmap(path)).toThrow(/by_tool\.Read\.from" .* is not a field inside its own "within"/);
+        },
+      );
     });
     it("throws, at load time, when a `by_tool` entry's `from` is not a field inside its own `within`", () => {
       withHookmapFile(outputsWith("{ Read: { from: $.tool_input.file_path, within: $.tool_response } }"), (path) => {
@@ -443,6 +509,41 @@ describe("buildEnvelope", () => {
       withHookmapFile(ok, (path) => {
         expect(() => loadHookmap(path)).not.toThrow();
       });
+    });
+    it("builds a result envelope when `from` and `within` spell the same path differently", () => {
+      // `resolvePath` reads a path with or without the leading `$.`, so the
+      // check that `from` sits inside `within` compares fields, not text.
+      const bare: HookmapHookEntry = {
+        acs_method: "steps/toolCallResult",
+        tool_name: "$.tool_name",
+        outputs: { from: "$.tool_response.stdout", within: "tool_response" },
+        exit_status: { literal: "success" },
+      };
+      const payload = {
+        session_id: "6c616a11-495a-4f05-878a-c1bfaa29f0e5",
+        hook_event_name: "PostToolUse",
+        tool_name: "Bash",
+        tool_response: { stdout: "ok", stderr: "" },
+      };
+      expect(() => buildEnvelope("PostToolUse", payload, { ...hookmap, hooks: { ...hookmap.hooks, PostToolUse: bare } })).not.toThrow();
+    });
+    it("builds a result envelope when `within` names the whole payload as `$.`", () => {
+      // `$.` and `$..stdout` resolve to the whole payload and its `stdout`
+      // field, as `$` and `$.stdout` do, so the check that `from` sits inside
+      // `within` accepts them.
+      const root: HookmapHookEntry = {
+        acs_method: "steps/toolCallResult",
+        tool_name: "$.tool_name",
+        outputs: { from: "$..stdout", within: "$." },
+        exit_status: { literal: "success" },
+      };
+      const payload = {
+        session_id: "6c616a11-495a-4f05-878a-c1bfaa29f0e5",
+        hook_event_name: "PostToolUse",
+        tool_name: "Bash",
+        stdout: "ok",
+      };
+      expect(() => buildEnvelope("PostToolUse", payload, { ...hookmap, hooks: { ...hookmap.hooks, PostToolUse: root } })).not.toThrow();
     });
     it("buildEnvelope itself no longer refuses a malformed `outputs.mirrors` -- only loadHookmap does", () => {
       const broken: HookmapHookEntry = {
@@ -1473,6 +1574,24 @@ describe("call_id: the real hookmaps, and the derivation pinned", () => {
     expect(() =>
       loadEdited((yaml) => yaml.slice(0, lastAt(yaml)) + yaml.slice(lastAt(yaml) + LINE.length)),
     ).toThrow(/declares "call_id" on some tool gates but not on \["PostToolUse"\]/);
+  });
+
+  it("refuses at load a tool_name that is no path, or that names a reserved segment", () => {
+    // The tool is read on every step, before anything is audited. A throw
+    // there ends each hook with no audit entry at all (#568).
+    const TOOL = "    tool_name: $.tool_name\n";
+    expect(() => loadEdited((yaml) => yaml.replace(TOOL, "    tool_name: 7\n"))).toThrow(
+      /tool_name" is 7 -- "tool_name" must be one JSONPath-lite string/,
+    );
+    expect(() => loadEdited((yaml) => yaml.replace(TOOL, "    tool_name: $.constructor\n"))).toThrow(
+      /tool_name" is not a usable path: .*reserved segment "constructor"/,
+    );
+    // A path with no segment names the whole payload, never a tool.
+    expect(() => loadEdited((yaml) => yaml.replace(TOOL, "    tool_name: $.\n"))).toThrow(
+      /tool_name" is not a usable path: .*names no field/,
+    );
+    // `resolvePath` reads a path with or without the leading `$.`.
+    expect(() => loadEdited((yaml) => yaml.replace(TOOL, "    tool_name: tool_name\n"))).not.toThrow();
   });
 
   it("refuses at load a call_id naming a reserved segment, which resolvePath would refuse on every step", () => {
