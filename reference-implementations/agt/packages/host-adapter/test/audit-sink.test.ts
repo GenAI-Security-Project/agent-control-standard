@@ -171,6 +171,51 @@ describe("createAuditSink", () => {
     },
   );
 
+  // The first write opens the log read-write to continue its numbering; every
+  // later write opens it write-only with its own flags, so this is the open the
+  // test above never reaches.
+  it.skipIf(process.platform === "win32")(
+    "refuses a symbolic link swapped in after the first write and leaves its target untouched (#71)",
+    () => {
+      const dir = scratch();
+      const target = join(dir, "target.txt");
+      const path = join(dir, "audit.jsonl");
+      const errors: unknown[] = [];
+      const previous = process.umask(0);
+      try {
+        writeFileSync(target, "original\n", { mode: 0o644 });
+        chmodSync(target, 0o644);
+
+        const sink = createAuditSink({ path, onError: (error) => errors.push(error) });
+        expect(sink.write(EVENT)).toBe(true);
+        unlinkSync(path);
+        symlinkSync(target, path);
+
+        expect(sink.write(EVENT)).toBe(false);
+        expect(errors).toHaveLength(1);
+        expect((errors[0] as NodeJS.ErrnoException).code).toBe("ELOOP");
+        expect(readFileSync(target, "utf8")).toBe("original\n");
+        expect((statSync(target).mode & 0o777).toString(8)).toBe("644");
+      } finally {
+        process.umask(previous);
+      }
+    },
+  );
+
+  // A superuser reads a 0200 file anyway, so the fallback would never run.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "still records an entry in a log its owner cannot read, then tightens it to 0600 (#71)",
+    () => {
+      const path = join(scratch(), "audit.jsonl");
+      writeFileSync(path, "");
+      chmodSync(path, 0o200);
+
+      expect(createAuditSink({ path }).write(EVENT)).toBe(true);
+      expect((statSync(path).mode & 0o777).toString(8)).toBe("600");
+      expect(readEntries(path).map((e) => e.seq)).toEqual([1]);
+    },
+  );
+
   it("records a blocked step too, so the Inspector's posture badge can distinguish the two outcomes", () => {
     const path = join(scratch(), "audit.jsonl");
     createAuditSink({ path }).write({ ...EVENT, posture: "deny", outcome: "blocked" });
