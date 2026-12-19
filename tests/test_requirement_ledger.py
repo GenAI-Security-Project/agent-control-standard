@@ -12,8 +12,10 @@ So this guard re-reads the spec and the code on every run:
 
 - every row quotes its requirement exactly, inside the section its ID names,
   under the bold item label it names;
-- every normative keyword and every bold item in a covered section has a row,
-  so a requirement added to the spec cannot go unrecorded;
+- every mandatory keyword (MUST, MUST NOT, REQUIRED, non-conformant) and every
+  bold item in a covered section has a row, so a requirement added to the spec
+  cannot go unrecorded. SHOULD and MAY items have no row: skipping one leaves a
+  deployment conformant;
 - every named test still exists, and every recorded mutation still applies,
   because its `find` text occurs exactly once in its file;
 - a row reads conformant only when it records a mutation; every other row
@@ -46,8 +48,9 @@ LEDGER = ROOT / "tests" / "conformance" / "ledger.yaml"
 FIELDS = {"id", "file", "section", "item", "keyword", "text", "role", "condition", "kills", "status"}
 STATUSES = {"conformant", "not-yet", "not-testable"}
 ROLES = {"guardian", "client", "both", "deployment"}
-# The keywords a requirement can carry in the spec text. "non-conformant" is how
-# the Liveness item states its requirement, so it counts like a MUST.
+# The keywords that make a requirement mandatory. "non-conformant" is how the
+# Liveness item states its requirement, so it counts like a MUST. SHOULD and MAY
+# are left out on purpose: a deployment that skips one is still conformant.
 NORMATIVE = re.compile(r"\bMUST(?: NOT)?\b|\bREQUIRED\b|\bnon-conformant\b")
 BOLD_ITEM = re.compile(r"^- \*\*(.+?)\*\*", re.MULTILINE)
 HEADING = re.compile(r"^(#{1,6}) +(.+?) *#*$", re.MULTILINE)
@@ -150,7 +153,7 @@ def problems(ledger: dict, read=lambda p: (ROOT / p).read_text(encoding="utf-8")
         if row["status"] != "conformant" and not str(row.get("status_note") or "").strip():
             found.append(f"{rid}: {row['status']} with no status_note saying what is missing")
 
-    # Every normative keyword and bold item in a covered section has a row.
+    # Every mandatory keyword and bold item in a covered section has a row.
     for (file, anchor), section_rows in covered.items():
         body = sections(read(file))[anchor]
         spans = []

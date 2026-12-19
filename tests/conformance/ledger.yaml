@@ -1,6 +1,10 @@
 # Requirement ledger for ACS v0.1.0 (issue #855, part of #33).
 #
-# One row per requirement. This first part covers the ACS-Core baseline in
+# One row per mandatory requirement: a MUST, MUST NOT or REQUIRED, or a case
+# the spec calls non-conformant. SHOULD and MAY items have no row, because a
+# deployment that skips one is still conformant. In the ACS-Core section these
+# are subagentStop, the additional hooks, the skill lifecycle hooks and MODIFY
+# support. This first part covers the ACS-Core baseline in
 # docs/spec/conformance.md; the other spec documents follow in later pull
 # requests. tests/test_requirement_ledger.py guards the structure below, and
 # tests/conformance/run_mutations.py re-runs every recorded mutation.
