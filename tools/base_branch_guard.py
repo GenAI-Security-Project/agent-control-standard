@@ -1,6 +1,6 @@
 """Let only promotions reach the publishing branch.
 
-`main` publishes the site and all 44 schema $id URIs on every merge. Every change lands on
+`main` publishes the site and all 46 schema $id URIs on every merge. Every change lands on
 `integration` first and reaches `main` only as a promotion, so `main` never holds content
 `integration` lacks. The guard checks the result of the merge, not the branch's own
 history, because that result is what publishes:
@@ -125,7 +125,7 @@ def check(kind: str, main: str, head: str, integration: str, run: GitRunner) -> 
 
 
 RETARGET = (
-    f"`{PUBLISHING_BRANCH}` publishes the site and all 44 schema $id URIs on merge, so every "
+    f"`{PUBLISHING_BRANCH}` publishes the site and all 46 schema $id URIs on merge, so every "
     "change lands on `integration` first and reaches it only as a promotion. Retarget this "
     "pull request at `integration`. To publish one merged pull request before the next full "
     "promotion, a project lead runs `uv run python tools/promote_pr.py <number>`. "
