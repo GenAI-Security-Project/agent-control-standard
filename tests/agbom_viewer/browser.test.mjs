@@ -71,7 +71,7 @@ test('public sample at the nested ACS path, with mobile keyboard review and exac
   assert.equal(await bodyText(page, '.brand strong'), 'OWASP ACS - AgBOM Viewer');
   assert.equal(await page.getByRole('link', { name: 'Back to Inspect' }).evaluate((link) => link.href),
     origin + '/docs/spec/inspect/');
-  assert.match(await bodyText(page, '#sample-json'), /"specVersion": "2\.0-dev"/);
+  assert.equal(JSON.parse(await bodyText(page, '#sample-json')).specVersion, '2.0-dev');
   assert.equal(await page.getByRole('link', { name: 'Local BOMs', exact: true }).count(), 0);
   assert.equal(await page.locator('#your-inventories').count(), 0);
   for (const path of ['/api/agbom', docsPath + 'api/agbom', docsPath + 'local.js']) {
@@ -472,7 +472,7 @@ test('local captures, comparison, pairing, partial data, events and original AIB
   assert.match(await bodyText(page, '#personal-artifacts .inventory-summary'), /<img src=/);
   assert.equal(await page.locator('img').count(), 0);
   assert.match(await bodyText(page, '#personal-artifacts'), /No CycloneDX export supplied/);
-  const goodCdx = { specFormat: 'CycloneDX', specVersion: '2.0', inventories: [{ subject: { refId: latest.agent.agent_id }, components: [] }],
+  const goodCdx = { specFormat: 'CycloneDX', specVersion: '2.0-dev', inventories: [{ subject: { refId: latest.agent.agent_id }, components: [] }],
     properties: [{ name: 'acs:generated_at', value: 'different' }] };
   await save('later/my-agent.cdx.json', goodCdx);
   await save('capture-index.json', { series: [{ id: 'explicit', label: 'Manual test series', captures: [
@@ -494,7 +494,7 @@ test('local captures, comparison, pairing, partial data, events and original AIB
   assert.match(await bodyText(page, '#personal-artifacts'), /inventory\/later\/my-agent.cdx.json/);
   await localAgent(page).selectOption('agent:partial');
   assert.equal(await localCapture(page).inputValue(), 'inventory/partial/my-agent.acs.json');
-  assert.match(await bodyText(page, '#personal-artifacts'), /Expected a valid CycloneDX 2.0 draft export/);
+  assert.match(await bodyText(page, '#personal-artifacts'), /Expected a valid CycloneDX 2.0-dev export/);
   await page.locator('#inventory-notices summary').click();
   assert.match(await bodyText(page, '#inventory-notices'), /\.provider is required and missing/);
   assert.match(await bodyText(page, '#inventory-notices'), /Ambiguous component ID/);

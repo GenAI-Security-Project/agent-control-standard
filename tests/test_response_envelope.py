@@ -10,6 +10,7 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
@@ -59,6 +60,22 @@ def test_a_decision_result_is_accepted():
 
 def test_a_server_hello_result_is_accepted():
     assert _response_envelope_validator().is_valid(_envelope(SERVER_HELLO))
+
+
+@pytest.mark.parametrize(("serialization", "accepted"), [
+    ("cyclonedx-2.0-dev", True),
+    ("cyclonedx-1.6", False),
+    ("cyclonedx-2.0", False),
+    ("spdx-3.0", True),
+    ("swid", True),
+])
+def test_acs_02_server_hello_agbom_serializations(serialization, accepted):
+    result = {
+        **SERVER_HELLO,
+        "negotiated_version": "0.2.0",
+        "agbom_serializations_supported": ["canonical", serialization],
+    }
+    assert _response_envelope_validator().is_valid(_envelope(result)) == accepted
 
 
 def test_a_decision_result_without_a_decision_is_rejected():

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://genai-security-project.github.io/agent-control-standard/schema/v0.1.0/agbom/document.json",
   "title": "ACS AgBOM Document",
-  "description": "Canonical AgBOM document. Wire-shape for the Inspect pillar. Serializations to CycloneDX 1.6, SPDX 3.0, and SWID are deterministic derivations from this canonical form (see inspect/format-mapping.json). The Observed Agent always emits this canonical form on the wire; the Guardian renders serializations on request from downstream consumers.",
+  "description": "Canonical AgBOM document for the Inspect pillar. The Observed Agent always sends this form on the wire. On request, the Guardian derives serializations for downstream consumers in CycloneDX 2.0-dev, SPDX 3.0, or SWID according to inspect/format-mapping.json.",
   "type": "object",
   "required": ["agbom_version", "agent", "components"],
   "properties": {
