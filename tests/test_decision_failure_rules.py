@@ -45,7 +45,7 @@ def test_a_decision_failure_follows_the_posture_and_a_refusal_never_does():
     assert "a decision with no signature" in honoring, "an unsigned result must refuse like an unsigned error"
     assert "A signed `-32603` is a decision failure only when it passes every check in the refusal list" in honoring
     assert "A step that got a decision failure MAY be retried the same way" in honoring
-    assert "is a fallback, not a refusal: the Observed Agent resends each step on its own" in honoring, "the batching fallback must not block"
+    assert "is a fallback, not a refusal, whether or not it is signed: the Observed Agent resends each step on its own" in honoring, "the batching fallback must not block, signed or unsigned"
     assert "The Observed Agent MUST NOT follow a redirect." in honoring
     assert "which covers every §17.1 code and any code added later" in honoring
     assert "fails `response-envelope.json`, an `allow` included" in honoring
@@ -75,7 +75,7 @@ def test_a_handshake_with_no_usable_answer_refuses_the_session_by_default():
 def test_no_page_still_says_the_default_is_proceed():
     stale = re.compile(r"default(?:s|ing)? (?:to |is )?`proceed`|`proceed` by default|'proceed' \(default\)|\"default\": \"proceed\""
                        r"|defaults \([^)]*: proceed|time(?:s|d)? out to `?allow|`proceed`, the specification's default|not yet in the spec text|still names `proceed`|fail-open with audit|proceeds by default|does not reflect that decision yet|which the specification text does not reflect yet"
-                       r"|still defaults? to `?proceed|default is still `?proceed")
+                       r"|still defaults? to `?proceed|default is still `?proceed|deny becomes the\s+default")
     # The decision log keeps superseded entries such as D-009 as they were, and the TypeScript AGT
     # docs still describe its own proceed default, which issue #722 tracks.
     kept = (ROOT / "docs" / "decisions" / "index.md", ROOT / "reference-implementations" / "agt")

@@ -219,7 +219,7 @@ A step ends in one of three ways:
 - **A decision failure.** No usable answer arrives within the negotiated timeout: either the Guardian stays silent, the connection fails, the TLS handshake fails (including alerts, since they cannot be differentiated from outages), an HTTP `408` or `5xx` arrives with no JSON-RPC body, or the Guardian answers with a signed `-32603` `Internal error`. A decision failure follows the failure posture below.
 - **A refusal or an integrity failure.** The Guardian answered, but not with a decision the agent may carry out. The Observed Agent MUST block the step whatever the posture, unless the step has nothing to block (below). These answers are:
     - any HTTP status other than `2xx`, `408` and `5xx`, whatever its body, such as a `3xx`, a `401` or a `429`;
-    - a JSON-RPC error with no valid signature;
+    - a JSON-RPC error with no valid signature, except a `-32600` that answers an array-shaped request (below);
     - a signed error other than `-32603`, which covers every §17.1 code and any code added later;
     - a decision with no signature, except the answer to `system/ping` (§13), or a response whose signature fails verification or whose `key_id` does not resolve;
     - a response whose JSON-RPC `id` or `result.request_id` does not match the request;
@@ -227,7 +227,7 @@ A step ends in one of three ways:
 
 Under `408` or `5xx`, a body that parses as a JSON-RPC 2.0 response object is judged as it would be under `2xx`, and any other body counts as no JSON-RPC body. The Observed Agent MUST NOT follow a redirect. A `1xx` is interim, so the step waits for the final status. A signed `-32603` is a decision failure only when it passes every check in the refusal list.
 
-A §17.1 recovery is a new request with a new `request_id`, judged on its own, and it runs within the time left of the step's negotiated timeout. A step that got a decision failure MAY be retried the same way. A `-32600` that answers an array-shaped request (§3) is a fallback, not a refusal: the Observed Agent resends each step on its own, the same way. A recovery that gets a verified decision in that time settles the step. Otherwise a refused step stays blocked, and a failed step follows the posture.
+A §17.1 recovery is a new request with a new `request_id`, judged on its own, and it runs within the time left of the step's negotiated timeout. A step that got a decision failure MAY be retried the same way. A `-32600` that answers an array-shaped request (§3) is a fallback, not a refusal, whether or not it is signed: the Observed Agent resends each step on its own, the same way. A recovery that gets a verified decision in that time settles the step. Otherwise a refused step stays blocked, and a failed step follows the posture.
 
 **Failure posture.** The posture is `deny` (fail-closed) unless the Observed Agent's own deployment configuration opts into `proceed` (fail-open). The Guardian's `on_decision_failure` (§4) can only make it stricter: `deny` overrides the agent's opt-in, and `proceed` or an absent field leaves the agent's setting in force. A Guardian serves many agents and is the party a denial of service targets, so the agent's own deployment decides whether disrupting the Guardian may let actions through. The negotiated timeout bounds every failure mode, and an unambiguous failure, such as a refused connection, MAY resolve immediately rather than waiting out the clock.
 
@@ -253,6 +253,8 @@ Under `deny` the record shows why the step was blocked, and under `proceed` it m
     - The gateway in enforce mode always denies, and no ServerHello can loosen it.
     - The example Guardian declares `on_decision_failure: deny` by default, and so does the Go Guardian's shipped `guardian.yaml`. The Go library declares `proceed` when its configuration leaves the field empty.
     - The TypeScript Guardian (AGT) declares `proceed`. Its shims block the step on an answer whose signature fails, and on an HTTP 4xx other than 408, a 429 included, whatever the posture.
+    - The TypeScript Guardian and its audit converter set `acs.failure.posture` from the declared posture, so a refusal the host blocked shows `fail_open` under `proceed`, and neither emits `unknown`.
+    - The Go Guardian answers `SIGNATURE_INVALID` unsigned even when it holds the request's key, where §17.1 now requires a signature.
 
     They differ from this section in other places too. [PR #616](https://github.com/GenAI-Security-Project/agent-control-standard/pull/616) brings the adapters in line, and [issue #722](https://github.com/GenAI-Security-Project/agent-control-standard/issues/722) tracks the Go and TypeScript hosts.
 
@@ -548,7 +550,7 @@ ACS uses standard [JSON-RPC 2.0 error codes](https://www.jsonrpc.org/specificati
 
 ### 17.1 ACS error code registry
 
-Every mandated refusal MUST map to a fixed code. The error object MUST carry JSON-RPC's `code` and `message`, and the Guardian MUST sign it in `error.signature` (§10) whenever it has a key to sign with. It has none for a `key_id` it cannot resolve, for a request it cannot parse or that carries no `session_id` when its keys are per session, or when its own signer fails, and then it sends the error unsigned. `data`, when present, is an object: it carries the per-code fields the table names and MAY carry a machine-readable `reason`. Every error in this registry is a refusal, so the Observed Agent blocks the step whatever the failure posture (§6.4), and each recovery below is a new request judged on its own.
+Every mandated refusal MUST map to a fixed code. The error object MUST carry JSON-RPC's `code` and `message`, and the Guardian MUST sign it in `error.signature` (§10) whenever it has a key to sign with. It has none for a `key_id` it cannot resolve, for a request it cannot parse or that carries no `session_id` when its keys are per session, or when its own signer fails, and then it sends the error unsigned. `data`, when present, is an object: it carries the per-code fields the table names and MAY carry a machine-readable `reason`. Every error in this registry is a refusal, so the Observed Agent blocks the step whatever the failure posture, unless the step has nothing to block (§6.4), and each recovery below is a new request judged on its own.
 
 | Code | Name | Raised when | Observed Agent recovery |
 |---|---|---|---|

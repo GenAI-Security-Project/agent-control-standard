@@ -26,7 +26,7 @@ A decision that arrives after the negotiated timeout changes nothing. The step s
 
 **Date:** 2026-11-30 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0
 
-At a hook that takes no `DENY`, and for a method outside `methods_evaluated` that the Observed Agent sends for audit, a refusal or a decision failure is recorded and the step's effect stands. A blocked `sessionStart` or `agbom/snapshot` ends the session, as a `DENY` there does. A `-32600` that answers an array-shaped request is the batching fallback of §3, not a refusal, so the Observed Agent resends each step on its own. A step that got a decision failure may be retried as a new request within its negotiated timeout, as a §17.1 recovery is. These settle cases the refusal rule of [D-040](#d-040-split-decision-failures-from-refusals) left open.
+At a hook that takes no `DENY`, and for a method outside `methods_evaluated` that the Observed Agent sends for audit, a refusal or a decision failure is recorded and the step's effect stands. A blocked `sessionStart` or `agbom/snapshot` ends the session, as a `DENY` there does. A `-32600` that answers an array-shaped request is the batching fallback of §3, not a refusal, whether or not it is signed, so the Observed Agent resends each step on its own. A step that got a decision failure may be retried as a new request within its negotiated timeout, as a §17.1 recovery is. These settle cases the refusal rule of [D-040](#d-040-split-decision-failures-from-refusals) left open.
 
 **Source:** [PR #603](https://github.com/GenAI-Security-Project/agent-control-standard/pull/603).
 
@@ -44,7 +44,7 @@ This corrects and extends [D-040](#d-040-split-decision-failures-from-refusals).
 
 **Date:** 2026-11-29 · **Decided by:** Spec lead · **Status:** decided, in release 0.2.0
 
-The Guardian signs every error it has a key for. It has none for a `key_id` it cannot resolve, for a request it cannot parse or that carries no `session_id` when its keys are per session, or when its own signer fails, and then it sends the error unsigned. The Observed Agent blocks an unsigned error like any other refusal, so this changes what conformance asks of the Guardian, not what the agent enforces. This widens the one exception in [D-039](#d-039-sign-every-request-and-response).
+The Guardian signs every error it has a key for. It has none for a `key_id` it cannot resolve, for a request it cannot parse or that carries no `session_id` when its keys are per session, or when its own signer fails, and then it sends the error unsigned. The Observed Agent blocks an unsigned error like any other refusal, except the batching fallback of [D-060](#d-060-settle-the-steps-that-have-nothing-to-block-the-batching-fallback-and-retries), so this changes what conformance asks of the Guardian, not what the agent enforces. This widens the one exception in [D-039](#d-039-sign-every-request-and-response).
 
 **Source:** [PR #603](https://github.com/GenAI-Security-Project/agent-control-standard/pull/603).
 
