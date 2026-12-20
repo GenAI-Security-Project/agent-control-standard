@@ -85,11 +85,15 @@ type PostureResolvedAuditEntry = AuditEntryIdentity & {
    * failed. Distinct from `failure`, which is the failure of the step the
    * entry is filed against. */
   session_failure?: { kind: string; message: string };
+  /** The call the line is about, in the names of the writer's host (#568).
+   * Each is null when the writer could not read it. */
+  tool?: string | null;
+  call_id?: string | null;
 };
 
 /** A posture `deny` the writer's host could not carry out: the agent received
- * the output (#568). The posture arm's fields plus the tool, which nothing
- * else on the line names -- see the writer's own `UnenforcedAuditEntry`. */
+ * the output (#568). The posture arm's fields, with `tool` required -- see
+ * the writer's own `UnenforcedAuditEntry`. */
 type UnenforcedAuditEntry = Omit<PostureResolvedAuditEntry, "outcome"> & {
   outcome: "unenforced";
   tool: string | null;
