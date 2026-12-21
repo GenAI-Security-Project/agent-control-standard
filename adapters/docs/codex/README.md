@@ -69,7 +69,7 @@ Review the exact hook with Codex `/hooks` and trust the project configuration. C
 | `ACS_AGENT_ID` | The deployment's own agent identity |
 | `ACS_DISABLED` | `1` sends nothing and lets every call proceed, audited as `acs_disabled_bypass` |
 
-A Guardian's negotiated `on_decision_failure: deny` also denies, and neither side can weaken the other's deny. A missing or unreadable secret, invalid hook input, an invalid signature, a mis-bound response and a refusal code deny under either posture. Each substitution and failure writes an `ACS_AUDIT` line.
+A Guardian's negotiated `on_decision_failure: deny` also denies, and neither side can weaken the other's deny. A missing or unreadable secret, invalid hook input, an invalid signature, a mis-bound response, an unreadable answer and a refusal code deny under either posture. Each substitution and failure writes an `ACS_AUDIT` line.
 
 When a valid ServerHello leaves `steps/toolCallRequest` out of `methods_evaluated`, the Guardian has not agreed to evaluate tool calls. The adapter records `method_not_evaluated`, sends no tool-call request, and leaves the decision to Codex's own permissions, even with `ACS_DEFAULT_DENY=1`.
 
