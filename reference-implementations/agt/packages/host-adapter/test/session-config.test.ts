@@ -64,25 +64,32 @@ describe("createFileSessionConfigStore — the session config store across proce
     }
   });
 
-  it("does not reuse a leftover 0644 .tmp-<pid> file as the session config (#71)", () => {
+  it("leaves an existing temporary file at a colliding name untouched and retries under a new name (#71)", () => {
     const dir = scratch();
     const path = sessionConfigPath(dir, "sess-1");
-    const staleTemp = `${path}.tmp-${process.pid}`;
+    const suffixes = ["aaaa", "bbbb"];
+    const leftover = `${path}.tmp-${process.pid}-aaaa`;
     const previous = process.platform === "win32" ? undefined : process.umask(0);
     try {
-      writeFileSync(staleTemp, "stale\n", { mode: 0o644 });
+      writeFileSync(leftover, "stale\n", { mode: 0o644 });
       if (process.platform !== "win32") {
-        chmodSync(staleTemp, 0o644);
+        chmodSync(leftover, 0o644);
       }
 
-      const store = createFileSessionConfigStore({ dir, sessionId: "sess-1" });
+      const store = createFileSessionConfigStore({
+        dir,
+        sessionId: "sess-1",
+        randomSuffix: () => suffixes.shift() as string,
+      });
       store.set(HELLO);
 
+      // Both names were drawn: the first collided with the leftover.
+      expect(suffixes).toEqual([]);
       expect(store.get()).toEqual(HELLO);
-      expect(readFileSync(staleTemp, "utf8")).toBe("stale\n");
+      expect(readFileSync(leftover, "utf8")).toBe("stale\n");
       if (process.platform !== "win32") {
         expect((statSync(path).mode & 0o777).toString(8)).toBe("600");
-        expect((statSync(staleTemp).mode & 0o777).toString(8)).toBe("644");
+        expect((statSync(leftover).mode & 0o777).toString(8)).toBe("644");
       }
     } finally {
       if (previous !== undefined) {

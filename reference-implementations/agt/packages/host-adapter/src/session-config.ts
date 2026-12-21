@@ -35,9 +35,11 @@ import { join } from "node:path";
 
 const CREATE_TEMP_FLAGS = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL;
 
-function createPrivateTempFile(prefix: string): { path: string; fd: number } {
+const randomTempSuffix = (): string => randomBytes(8).toString("hex");
+
+function createPrivateTempFile(prefix: string, suffix: () => string): { path: string; fd: number } {
   for (let attempt = 0; attempt < 16; attempt += 1) {
-    const candidate = `${prefix}${randomBytes(8).toString("hex")}`;
+    const candidate = `${prefix}${suffix()}`;
     try {
       const fd = openSync(candidate, CREATE_TEMP_FLAGS, 0o600);
       return { path: candidate, fd };
@@ -154,6 +156,9 @@ export type CreateFileSessionConfigStoreOptions = {
   dir: string;
   /** The host's session identifier. Untrusted: validated here, once. */
   sessionId: string;
+  /** The random tail of a temporary file's name. Tests fix it to force a name
+   * collision; production leaves it unset and gets 8 random bytes in hex. */
+  randomSuffix?: () => string;
 };
 
 /**
@@ -177,6 +182,7 @@ export type CreateFileSessionConfigStoreOptions = {
 export function createFileSessionConfigStore({
   dir,
   sessionId,
+  randomSuffix = randomTempSuffix,
 }: CreateFileSessionConfigStoreOptions): SessionConfigStore {
   const path = sessionConfigPath(dir, sessionId);
 
@@ -194,7 +200,7 @@ export function createFileSessionConfigStore({
     set(config: SessionConfig): void {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       const payload = `${JSON.stringify(config)}\n`;
-      const created = createPrivateTempFile(`${path}.tmp-${process.pid}-`);
+      const created = createPrivateTempFile(`${path}.tmp-${process.pid}-`, randomSuffix);
       let fd: number | undefined = created.fd;
       try {
         if (process.platform !== "win32") {
