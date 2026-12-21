@@ -317,7 +317,7 @@ Schema: [`hooks/session-end.json`](https://genai-security-project.github.io/agen
 
 Session termination, audit finalization. The Guardian seals the chain at this point.
 
-**Payload:** `reason` (`completed`, `cancelled`, `error`, `timeout`, `abandoned`), and optionally `final_chain_hash` and `summary`. `final_chain_hash` is the agent's own final chain hash, for the Guardian to check against its chain. `summary` carries the outcome, step count, errors, and `decision_failures`, the number of decision failures in each failure class (Specification §6.4).
+**Payload:** `reason` (`completed`, `cancelled`, `error`, `timeout`, `abandoned`), and optionally `final_chain_hash` and `summary`. `final_chain_hash` is the agent's own final chain hash, for the Guardian to check against its chain. `summary` carries the outcome, step count, errors, and `decision_failures`, the number of decision failures and refusals in each failure class (Specification §6.4).
 
 **Decision:** Audit only.
 

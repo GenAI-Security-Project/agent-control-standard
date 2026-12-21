@@ -64,7 +64,7 @@ The gateway asks the Guardian and records each decision, then forwards the traff
 
 The gateway applies every decision. In enforce mode the lab fails closed, so the gateway denies a step it can't get a decision for. <!-- claim:C-09 -->
 
-The v0.1.0 specification still defaults to proceed on a decision failure. The change to deny waits on issue #32. <!-- claim:C-14 -->
+The specification also defaults to deny on a decision failure, so the lab and the specification agree. <!-- claim:C-14 -->
 
 ## Transcript
 
