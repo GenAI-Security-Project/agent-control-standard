@@ -975,3 +975,74 @@ describe("the result gate, when a deny withholds a notebook in its own shape", (
     }
   });
 });
+
+describe("the result gate, when the Guardian refuses the hello", () => {
+  // A keyed shim whose key is not the Guardian's has its hello refused, so no
+  // session is negotiated. A notebook Read builds no step request, and a keyed
+  // shim with a refused hello fails closed on that: it withholds the notebook
+  // and audits it `blocked` under the default `proceed` posture (#568). The
+  // same Read with the Guardian's own key proceeds, so the refused hello is
+  // what withholds it. The Guardian declares `proceed` itself, so only the
+  // first test rests on a default, the shim's, and changes when it does.
+  // The test key of posture.test.ts: its constants are local to that file.
+  const GUARDIAN_KEY = Buffer.alloc(32, 0x61).toString("base64");
+  let keyed: StartedGuardian;
+  beforeAll(async () => {
+    keyed = await startGuardian({
+      port: 0,
+      manifestPath: "policy/manifest.yaml",
+      hmacSecret: GUARDIAN_KEY,
+      hmacKeyId: "test-key",
+      onDecisionFailure: "proceed",
+    });
+  });
+  afterAll(async () => {
+    await keyed.close();
+  });
+
+  it("withholds a notebook and audits it blocked, under the default proceed posture", async () => {
+    const out = await runHook(notebookReadPayload(), keyed.url, {
+      ACS_HMAC_SECRET: Buffer.alloc(32, 0x62).toString("base64"),
+      ACS_HMAC_KEY_ID: "test-key",
+    });
+
+    expect({ exitCode: out.exitCode, stderr: out.stderr }).toEqual({ exitCode: 0, stderr: "" });
+    const parsed = JSON.parse(out.stdout) as { decision: string; reason: string; hookSpecificOutput: Record<string, unknown> };
+    expect(parsed.decision).toBe("block");
+    expect(typeof parsed.reason).toBe("string");
+    expect(parsed.hookSpecificOutput).toEqual({
+      hookEventName: "PostToolUse",
+      updatedToolOutput: {
+        type: "notebook",
+        file: {
+          filePath: "/current/dir/note.ipynb",
+          cells: [{ cellType: "markdown", source: WITHHELD_OUTPUT, cell_id: "withheld" }],
+        },
+      },
+    });
+    expect(out.stdout).not.toContain("placeholder-not-a-secret");
+    const audit = auditEntries(out.dir);
+    expect(audit.map((entry) => entry.outcome)).toEqual(["blocked"]);
+    expect(audit[0]).toMatchObject({
+      posture: "proceed",
+      posture_source: "default",
+      session_failure: { kind: "handshake_failed" },
+    });
+  });
+
+  it("lets the same notebook through when the shim holds the Guardian's key", async () => {
+    const out = await runHook(notebookReadPayload(), keyed.url, {
+      ACS_HMAC_SECRET: GUARDIAN_KEY,
+      ACS_HMAC_KEY_ID: "test-key",
+    });
+
+    expect({ exitCode: out.exitCode, stderr: out.stderr }).toEqual({ exitCode: 0, stderr: "" });
+    expect(JSON.parse(out.stdout)).toEqual({
+      hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: expect.any(String) },
+    });
+    const audit = auditEntries(out.dir);
+    expect(audit.map((entry) => entry.outcome)).toEqual(["proceeded"]);
+    expect(audit[0]).toMatchObject({ posture: "proceed", posture_source: "negotiated" });
+    expect(audit[0]?.session_failure).toBeUndefined();
+  });
+});
