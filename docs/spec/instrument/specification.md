@@ -96,6 +96,8 @@ Required at session start, before any hook traffic. Wire method: `handshake/hell
 
 **Guardian Agent → Observed Agent (ServerHello):** `negotiated_version`, `methods_evaluated`, `selected_transport`, `signature_algorithms_supported`, `timeout_config` (default and per-method), `on_decision_failure` (a stricter failure posture the Guardian requires, §6.4), `skew_window_ms` (request-timestamp skew tolerance for replay protection, §10.3), `approver_types_supported`, `policy_requires_provenance`, `agbom_serializations_supported` (Inspect-pillar serialization formats the Guardian renders on request), `trace_emission` (whether the Guardian emits OTel and/or OCSF for the Trace pillar, plus optional OTLP collector endpoint), `profiles_accepted`.
 
+A method absent from `methods_evaluated` is not evaluated: the Observed Agent MAY send it for audit only, and its effect stands (§6.4).
+
 Version mismatch terminates with `UNSUPPORTED_VERSION` (`-32001`, §17.1). Unknown fields MUST be ignored. If the client declares `provenance_producer: "none"` and the Guardian's `policy_requires_provenance` is true, the Guardian MUST refuse the session at handshake time with `PROVENANCE_REQUIRED` (`-32002`, §17.1) rather than silently degrading enforcement.
 
 The sequence below shows the handshake: the Observed Agent sends ClientHello, the Guardian answers with ServerHello, and hook traffic begins only after negotiation succeeds.
@@ -252,7 +254,8 @@ Under `deny` the record shows why the step was blocked, and under `proceed` it m
     - The Go host adapter behind the Codex and OpenCode example hooks takes the posture the ServerHello declares and has no setting of its own, so it follows a Guardian's `proceed` and also proceeds when the ServerHello leaves the field out. It treats any HTTP status other than `200` as a decision failure.
     - The gateway in enforce mode always denies, and no ServerHello can loosen it.
     - The example Guardian declares `on_decision_failure: deny` by default, and so does the Go Guardian's shipped `guardian.yaml`. The Go library declares `proceed` when its configuration leaves the field empty.
-    - The TypeScript Guardian (AGT) declares `proceed`. Its shims block the step on an answer whose signature fails, and on an HTTP 4xx other than 408, a 429 included, whatever the posture.
+    - The TypeScript Guardian (AGT) declares `proceed`. Its shims block the step on an answer whose signature fails, and on an HTTP 4xx other than 408, a 429 included, whatever the posture. When no handshake completes, its shims proceed, since they have no startup posture of their own.
+    - The TypeScript host adapter (AGT) carries out `timeout_disposition: allow` on an expired ASK, so a Guardian that sends it gets an allow where §9 requires `DENY`.
     - The TypeScript Guardian and its audit converter set `acs.failure.posture` from the declared posture, so a refusal the host blocked shows `fail_open` under `proceed`, and neither emits `unknown`.
     - The Go Guardian answers `SIGNATURE_INVALID` unsigned even when it holds the request's key, where §17.1 now requires a signature.
 
