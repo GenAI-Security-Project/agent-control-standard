@@ -757,13 +757,13 @@ describe("unsupported tool approvals (D-043, #175)", () => {
     expect(audit).toContainEqual(expect.objectContaining({ outcome: "substituted", substituted: { decision: "ask", reason_code: "ask_unsupported" } }));
   });
 
-  it("blocks an expired ask even when timeout_disposition is allow", async () => {
+  it("blocks an expired ask whose timeout_disposition is allow, which the schema no longer accepts", async () => {
     const { server, hooks, audit } = setup({ reply: ask({ type: "human", id: "approver-1" }, { timeout_seconds: 1, timeout_disposition: "allow" }), deadlineMs: 4000 });
     await startRun(hooks);
     server.delayMs = 1200;
     const result = await callTool(hooks, { amount: 500 });
     expect(result).toMatchObject({ block: true });
-    expect(audit).toContainEqual(expect.objectContaining({ outcome: "substituted", substituted: { decision: "ask", reason_code: "ask_unsupported" } }));
+    expect(audit.at(-1)).toMatchObject({ outcome: "blocked", failure: { kind: "decision_invalid" } });
   });
 
   it("records an expired defer as defer_unsupported, not as a plain deny", async () => {
