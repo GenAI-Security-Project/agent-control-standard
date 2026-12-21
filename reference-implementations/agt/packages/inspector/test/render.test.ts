@@ -379,10 +379,92 @@ describe("renderAuditEntry", () => {
       { color: false },
     );
     expect(line).toContain("UNENFORCED");
-    expect(line).toContain("unenforced=Read");
+    expect(line).toContain('unenforced="Read":');
     expect(line).not.toContain("BLOCKED");
     expect(line).toContain("posture=deny/negotiated");
     expect(line).toContain("failure=host_configuration");
+  });
+
+  const postureEntry = { seq: 5, recorded_at: "2026-08-10T12:00:04.000Z", session_id: "s", method: null, rpc_id: null,
+    posture: "deny", posture_source: "negotiated", failure: { kind: "host_configuration", message: "x" } } as const;
+  const render = (rest: object): string => renderAuditEntry({ ...postureEntry, ...rest } as Parameters<typeof renderAuditEntry>[0], { color: false });
+  const labelLine = (labels: object): string => render({ outcome: "blocked", ...labels }).split("\n")[1] ?? "";
+
+  // With no request built the header reads `(no method)`. The host's own names
+  // for the call are what an operator pairs the entry by (#568). Some rows are
+  // a tool label made to look like a tool and an id. Others differ from `Read`,
+  // or from no label, by a character that the quotes and the escapes show. The
+  // backslash row is the text of an escape, which must not print as the escape.
+  it("prints the tool and the call id as two named, quoted fields", () => {
+    const zeroWidthSpace = String.fromCodePoint(0x200b);
+    const backslash = String.fromCodePoint(0x5c);
+    const rows: [object, string][] = [
+      [{ tool: "Read", call_id: "toolu_01" }, 'tool="Read" call_id="toolu_01"'],
+      [{ tool: "Read toolu_01" }, 'tool="Read toolu_01"'],
+      [{ tool: 'Read" call_id="toolu_01' }, 'tool="Read\\u0022 call_id=\\u0022toolu_01"'],
+      [{ tool: "Read" }, 'tool="Read"'],
+      [{ call_id: "toolu_01" }, 'call_id="toolu_01"'],
+      [{ tool: "" }, 'tool=""'],
+      [{ call_id: "" }, 'call_id=""'],
+      [{ tool: "Read" + zeroWidthSpace }, 'tool="Read\\u200b"'],
+      [{ tool: String.fromCodePoint(0x202e) + "Read" }, 'tool="\\u202eRead"'],
+      [{ tool: " Read" }, 'tool=" Read"'],
+      [{ tool: zeroWidthSpace }, 'tool="\\u200b"'],
+      [{ tool: "Read" + backslash + "u200b" }, 'tool="Read\\u005cu200b"'],
+    ];
+    for (const [labels, line] of rows) {
+      expect(labelLine(labels)).toBe(line);
+    }
+  });
+
+  // A line break or a terminal control character in a value read from the log
+  // would start what looks like another entry. An empty label is still a label
+  // the log has. A missing or null one prints no field, and reads as unknown
+  // on the unenforced line.
+  it("prints every label on one line, an empty one too, and no field for a missing one", () => {
+    expect(labelLine({ tool: "Re\nad", call_id: "a\u001bEb" })).toBe('tool="Re\\u000aad" call_id="a\\u001bEb"');
+    expect(labelLine({ tool: "\n", call_id: "toolu_01" })).toBe('tool="\\u000a" call_id="toolu_01"');
+    expect(render({ outcome: "unenforced", tool: "Re\nad", call_id: "c" })).toContain('unenforced="Re\\u000aad":');
+    expect(render({ outcome: "unenforced", tool: "" })).toContain('unenforced="":');
+    expect(render({ outcome: "unenforced", tool: null })).toContain("unenforced=(unknown tool):");
+    expect(render({ outcome: "unenforced" })).toContain("unenforced=(unknown tool):");
+    const unnamed = render({ outcome: "blocked", tool: null, call_id: null });
+    expect(unnamed).not.toContain("tool=");
+    expect(unnamed).not.toContain("call_id=");
+  });
+
+  // Every code point, lone surrogates included, in blocks of 4096, at the three
+  // places a label prints: the tool, the call id and the unenforced line. A
+  // quoted text is printable ASCII with no quote and no backslash but the one
+  // of an escape, so it always parses, and a block that prints anything else is
+  // named. Measured with Bun 1.4.5 on 2 CPUs: 1.72 s and 1.85 s inside the
+  // full suite. The limit is for a slower runner.
+  it("prints any label in printable ASCII, and the quoted text reads back as the label", () => {
+    const quotedText = /"(?:[\x20\x21\x23-\x5b\x5d-\x7e]|\\u[0-9a-f]{4})*"/.source;
+    const labelLineShape = new RegExp(`^tool=(${quotedText}) call_id=(${quotedText})$`);
+    const unenforcedLineShape = new RegExp(`^unenforced=(${quotedText}): the deny `);
+    const wrong: string[] = [];
+    for (let start = 0; start <= 0x10ffff; start += 0x1000) {
+      const label = String.fromCodePoint(...Array.from({ length: 0x1000 }, (_, offset) => start + offset));
+      const unenforcedLine = render({ outcome: "unenforced", tool: label }).split("\n")[1] ?? "";
+      const printed = [
+        ...(labelLineShape.exec(labelLine({ tool: label, call_id: label })) ?? []).slice(1),
+        ...(unenforcedLineShape.exec(unenforcedLine) ?? []).slice(1),
+      ];
+      if (printed.length !== 3 || printed.some((text) => JSON.parse(text) !== label)) {
+        wrong.push(`U+${start.toString(16)}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  }, 30_000);
+
+  // The unenforced line names the tool, so the line under it names only the id.
+  it("prints an unenforced entry's tool on its own line and the call id under it", () => {
+    expect(render({ outcome: "unenforced", tool: "Read", call_id: "toolu_01" }).split("\n").slice(1)).toEqual([
+      'unenforced="Read": the deny could not be carried out, and the agent received the output',
+      'call_id="toolu_01"',
+      "failure=host_configuration: x",
+    ]);
   });
 
   // Rendering `method` verbatim from the entry would print a host's event

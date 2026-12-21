@@ -302,6 +302,20 @@ export function renderPostureBadge(state: PostureBadgeState, options: RenderOpti
   ].join("  ");
 }
 
+/** A label read from the log, between quotes and in printable ASCII. Every
+ * other UTF-16 code unit, the quote and the backslash print as `\uXXXX`:
+ * `JSON.stringify` would leave a character that does not show, or that looks
+ * like another one, to pass for a different label. The quoted text is still a
+ * JSON string that reads back as the label. No text at all, not even the
+ * quotes, when the log has no string there: both callers test for that. */
+function quoted(label: unknown): string {
+  if (typeof label !== "string") {
+    return "";
+  }
+  const escaped = label.replace(/[^\x20-\x7e]|["\\]/g, (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return `"${escaped}"`;
+}
+
 /**
  * One audit-log line as a header plus the reason it was written. Every
  * AuditEntry carries an `outcome`, and the four are rendered distinctly
@@ -380,14 +394,23 @@ export function renderAuditEntry(entry: AuditEntry, options: RenderOptions = {})
     entry.outcome === "unenforced"
       ? [
           paint(
-            `unenforced=${entry.tool ?? "(unknown tool)"}: the deny could not be carried out, and the agent received the output`,
+            `unenforced=${quoted(entry.tool) || "(unknown tool)"}: the deny could not be carried out, and the agent received the output`,
             DIM,
             color,
           ),
         ]
       : [];
 
-  return [header, ...unenforcedLine, failureLine, ...sessionLine].join("\n");
+  // Names the call, so the entry pairs with the host's record of it (#568).
+  // The unenforced line above already names the tool. A log written before
+  // these fields existed prints nothing here. Each label carries its name, so
+  // a tool label that ends in what looks like an id cannot pass for both.
+  const tool = entry.outcome === "unenforced" ? "" : quoted(entry.tool);
+  const callId = quoted(entry.call_id);
+  const named = [tool && `tool=${tool}`, callId && `call_id=${callId}`].filter(Boolean);
+  const callLine = named.length === 0 ? [] : [paint(named.join(" "), DIM, color)];
+
+  return [header, ...unenforcedLine, ...callLine, failureLine, ...sessionLine].join("\n");
 }
 
 /** How many leading characters of a `SessionContextLogEntry` hash
