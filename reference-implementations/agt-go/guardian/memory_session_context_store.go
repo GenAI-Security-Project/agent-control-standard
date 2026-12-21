@@ -5,7 +5,6 @@ import (
 	"context"
 	jsonv2 "encoding/json/v2"
 	"fmt"
-	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -280,9 +279,7 @@ func (m *MemorySessionContextStore) Conclude(_ context.Context, sessionID string
 	if c.Deferred {
 		s.state.Deferrals++
 	}
-	if c.MCPCalls != nil {
-		s.state.MCPCalls = maps.Clone(c.MCPCalls)
-	}
+	s.state.MCPCalls = s.state.MCPCalls.Apply(c)
 	if c.PolicyState != nil {
 		s.state.PolicyState = slices.Clone(c.PolicyState)
 	}
@@ -349,7 +346,6 @@ func (s Session) clone() (Session, error) {
 			out.Lineage[k] = slices.Clone(v)
 		}
 	}
-	out.MCPCalls = maps.Clone(s.MCPCalls)
 	out.PolicyState = slices.Clone(s.PolicyState)
 	return out, nil
 }

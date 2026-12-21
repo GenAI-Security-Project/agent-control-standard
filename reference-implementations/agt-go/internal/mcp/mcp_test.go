@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
+	"strings"
 	"testing"
 )
 
@@ -65,7 +67,7 @@ func TestReadToolCall(t *testing.T) {
 		want    ToolCall
 	}{
 		"request":        {`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"Read","arguments":{}}}`, ToolCall{ID: "3", Tool: "Read"}},
-		"request_no_id":  {`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"Read"}}`, ToolCall{Tool: "Read"}},
+		"null_arguments": {`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"Read","arguments":null}}`, ToolCall{ID: "3", Tool: "Read"}},
 		"response":       {`{"jsonrpc":"2.0","id":3,"result":{"content":[]}}`, ToolCall{ID: "3", Response: true}},
 		"equivalent_id":  {`{"jsonrpc":"2.0","id":3.0,"result":{"content":[]}}`, ToolCall{ID: "3", Response: true}},
 		"escaped_string": {`{"jsonrpc":"2.0","id":"a","result":{"content":[]}}`, ToolCall{ID: `"a"`, Response: true}},
@@ -78,10 +80,88 @@ func TestReadToolCall(t *testing.T) {
 			}
 		})
 	}
-	if _, err := ReadToolCall(json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":7}}`)); err == nil {
-		t.Fatal("a tool name that is not a string was read")
+	for name, params := range map[string]string{
+		"number": `,"params":{"name":7}`, "null": `,"params":{"name":null}`, "missing": `,"params":{"arguments":{}}`, "no_params": ``,
+		"arguments_a_list": `,"params":{"name":"Read","arguments":[]}`, "arguments_a_string": `,"params":{"name":"Read","arguments":"x"}`,
+	} {
+		if _, err := ReadToolCall(json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"tools/call"` + params + `}`)); err == nil {
+			t.Fatalf("a tools/call with %s was read", name)
+		}
 	}
-	if err := (Handler{}).Check("tools/call", json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":7}}`)); err == nil {
-		t.Fatal("the handler accepted a tools/call whose tool name is not a string")
+	if _, err := ReadToolCall(json.RawMessage(`{"jsonrpc":"2.0","method":"tools/call","params":{"name":"Read"}}`)); err == nil {
+		t.Fatal("a tools/call request without an id was read")
+	}
+	// The message is well-formed JSON-RPC, so the Guardian decides the call and denies it.
+	if err := (Handler{}).Check("tools/call", json.RawMessage(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":7}}`)); err != nil {
+		t.Fatalf("the handler refused a well-formed tools/call whose tool name is not a string: %v", err)
+	}
+}
+
+func TestReadCancelledID(t *testing.T) {
+	for name, tt := range map[string]struct {
+		payload string
+		want    string
+		fails   bool
+	}{
+		"number":          {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`, want: "7"},
+		"equivalent":      {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7.0}}`, want: "7"},
+		"string":          {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"a","reason":"x"}}`, want: `"a"`},
+		"empty_string":    {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":""}}`, want: `""`},
+		"no_params":       {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled"}`},
+		"no_request_id":   {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{}}`},
+		"reason_a_number": {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7,"reason":1}}`, fails: true},
+		"object_id":       {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":{}}}`, fails: true},
+		"null_id":         {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":null}}`, fails: true},
+		"params_a_list":   {payload: `{"jsonrpc":"2.0","method":"notifications/cancelled","params":[1]}`, fails: true},
+		"has_an_id":       {payload: `{"jsonrpc":"2.0","id":1,"method":"notifications/cancelled","params":{"requestId":7}}`, fails: true},
+		"a_response":      {payload: `{"jsonrpc":"2.0","id":1,"result":{},"params":{"requestId":7}}`, fails: true},
+		"another_method":  {payload: `{"jsonrpc":"2.0","method":"tools/list","params":{"requestId":7}}`, fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := ReadCancelledID(json.RawMessage(tt.payload))
+			if (err != nil) != tt.fails || got != tt.want {
+				t.Fatalf("got %q, %v; want %q, fails %v", got, err, tt.want, tt.fails)
+			}
+		})
+	}
+}
+
+// A number id longer than 64 characters, or with an exponent beyond 64, is
+// refused before it is read as an exact rational, which costs milliseconds
+// for an exponent such as -999999.
+func TestCorrelationIDBoundsTheWorkOfANumber(t *testing.T) {
+	for _, id := range []string{`1e-999999`, `1e+65`, `1E99999`, `1` + strings.Repeat("0", 64)} {
+		if _, err := CorrelationID(jsontext.Value(id)); err == nil || !strings.Contains(err.Error(), "at most 64") {
+			t.Fatalf("%s: %v, want the length and exponent bound", id, err)
+		}
+	}
+	if _, err := CorrelationID(jsontext.Value(`100e-2`)); err != nil {
+		t.Fatalf("100e-2 is the integer 1: %v", err)
+	}
+}
+
+// RFC 8785 writes a number as an IEEE 754 double, so two ids that differ
+// beyond a double's precision would canonicalize to one. An id that is a
+// number must therefore be a safe integer: an integer below 2^53 in
+// magnitude, which a double holds exactly.
+func TestCorrelationIDRequiresSafeIntegers(t *testing.T) {
+	for id, ok := range map[string]bool{
+		`9007199254740991`:    true,
+		`-9007199254740991`:   true,
+		`3.0`:                 true,
+		`1e2`:                 true,
+		`"9007199254740993"`:  true,
+		`1.5`:                 false,
+		`1.00000000000000001`: false,
+		`9007199254740992`:    false,
+		`9007199254740993`:    false,
+		`-9007199254740993`:   false,
+		`1e300`:               false,
+		`1e999999999`:         false,
+	} {
+		_, err := CorrelationID(jsontext.Value(id))
+		if (err == nil) != ok {
+			t.Errorf("CorrelationID(%s) = %v, want ok=%v", id, err, ok)
+		}
 	}
 }
