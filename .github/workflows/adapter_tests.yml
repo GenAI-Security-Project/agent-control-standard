@@ -117,7 +117,7 @@ jobs:
       - name: Install the adapters and the test group from the lockfile
         run: uv sync --locked --python 3.12 --group test
       - name: Run the Windows-relevant suites
-        run: uv run pytest tests/client/test_secrets.py tests/guardian/test_example_guardian.py -q
+        run: uv run pytest tests/client/test_secret_files.py tests/guardian/test_example_guardian.py -q
 
   package:
     # Builds the sdist and a wheel from it, then installs the wheel outside the
