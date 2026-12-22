@@ -2,7 +2,8 @@
 #
 # Owner: Rock Lambros. Runs only on the lab branch and on acs-lab-* tags. Images go out by digest with no tag
 # (push-by-digest), so compose.yaml names exactly what was built and nothing can move a tag under it. The two digests
-# land in the step summary, and a follow-up commit pins compose.yaml to them. The names are decoupled from issue #94
+# land in the step summary with the hash of the image inputs, and a follow-up commit pins compose.yaml to them and
+# writes the hash to labs/finbot/images/pinned-inputs. The names are decoupled from issue #94
 # (PREMORTEM P18). When the org keeps the packages private, lab.sh builds both images locally instead.
 name: labs-images
 
@@ -85,4 +86,8 @@ jobs:
             echo ""
             echo "- ghcr.io/genai-security-project/acs-lab-runtime@${RUNTIME_DIGEST}"
             echo "- ghcr.io/genai-security-project/acs-lab-finbot@${FINBOT_DIGEST}"
+            echo ""
+            echo "and put this line in labs/finbot/images/pinned-inputs, so lab.sh pulls them only for this code:"
+            echo ""
+            echo "    $(sh labs/finbot/images/inputs-hash.sh)"
           } >> "$GITHUB_STEP_SUMMARY"
