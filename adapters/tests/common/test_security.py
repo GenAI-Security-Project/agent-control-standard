@@ -606,13 +606,18 @@ class Item21_AdapterDegradedBootstrap(unittest.TestCase):
                             "tool_name": "Bash", "tool_input": {"command": "rm -rf /home/u"}})
 
         for form, argv in self._commands("acs-cursor-hook", "acs.integrations.cursor.hook"):
-            for gate in ("preToolUse", "subagentStart"):
+            for gate in ("preToolUse", "subagentStart", "beforeReadFile", "beforeTabFileRead"):
                 with self.subTest(form=form, ACS_DEFAULT_DENY="1", event=gate):
                     p, records = self._run(argv + [gate], event, ACS_DEFAULT_DENY="1")
                     self.assertEqual(p.returncode, 0, p.stderr)
-                    self.assertEqual(json.loads(p.stdout)["permission"], "deny",
+                    body = json.loads(p.stdout)
+                    self.assertEqual(body["permission"], "deny",
                         "an unloadable Cursor adapter under deny posture must deny "
                         "the gate event, not exit 1 with no JSON (which proceeds)")
+                    if gate == "beforeTabFileRead":
+                        self.assertEqual(set(body), {"permission"})
+                    elif gate == "beforeReadFile":
+                        self.assertEqual(set(body), {"permission", "user_message"})
                     self._unavailable_record(records, "event", gate, "deny")
 
             with self.subTest(form=form, ACS_DEFAULT_DENY="1", event="beforeSubmitPrompt"):

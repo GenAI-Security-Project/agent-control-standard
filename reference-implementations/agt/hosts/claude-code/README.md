@@ -72,6 +72,10 @@ So the request gate also writes the Guardian's `reasoning` to `additionalContext
 
 At `PostToolUse` the tool has already run, and Claude Code's `block` alone withholds nothing. So a `deny`, an `ask` or a `defer` at the result gate replaces the output, and a `modify` applies the redaction to the output the model will see. A modification the host cannot apply, or a `modified_content` replacement, is refused, and the refusal withholds. A `defer` renders as `deny` at both gates, because Claude Code has no deferral state.
 
+A `Read` result with no text leaf can still be withheld in its own shape when the hookmap's `withhold` has a case for its `type`. The notebook has one: its cells become one cell carrying `[OUTPUT WITHHELD BY POLICY]`, the shape Claude Code 2.1.325 accepts for a notebook (#568). An image or a PDF has no case yet, so under a `deny` posture one ends the hook with exit 2 and is audited `unenforced`.
+
+A withholding keeps every other field of the result, so a field a later Claude Code version adds to a notebook result would be delivered as it is. The loader checks the shape of a `withhold`, and the gate refuses a replacement of another kind than the field it replaces. Neither checks that `from` is the field holding the content, or the items of a list: the hookmap is trusted configuration.
+
 ## The hookmap
 
 `claude-code.hookmap.yaml` is the only file in this tree, besides the shim, that is specific to Claude Code. It is pure data. It maps `PreToolUse` to `steps/toolCallRequest` and `PostToolUse` to `steps/toolCallResult`, says where the tool name, the arguments and the output sit in Claude Code's payload, and declares how each ACS decision renders at each event. Its comments record what was measured about Claude Code's hook protocol.
