@@ -16,7 +16,7 @@ establish full ACS-Core conformance or close the broader dogfooding task.
 | ACS checkout | `7d2dd3c69f82ec7565eef49b1609906deba1ef6b`, `integration` |
 | ACS wire version | `0.1.0` |
 | Host | OpenCode `1.18.30`, macOS `26.6.2` arm64 |
-| Guardian runtime | Bun `1.3.11`, matching the repository's CI pin |
+| Guardian runtime | Bun `1.4.2`; CI pinned `1.3.11` at this checkout |
 | AGT SDK | `agent-control-specification` `0.3.1-beta.0` |
 | AGT policy source | `81955d48025c6b11deb3fc9dabf89f74f4145775`, verified with `bun run verify:pin` |
 | Policy configuration | Unchanged `policy/manifest.yaml` and `policy/lib/data.json` |
@@ -64,7 +64,7 @@ those transcripts are not part of this report.
 
 ## Reproduce the runs
 
-Install Bun `1.3.11`, OpenCode `1.18.30`, and Python 3. Put `bun` and `opencode` on
+Install Bun `1.4.2`, OpenCode `1.18.30`, and Python 3. Put `bun` and `opencode` on
 `PATH`. From `reference-implementations/agt`, install the locked dependencies:
 
 ```sh
@@ -88,9 +88,9 @@ As a check on the fixture, a separate run with the plugin removed completed both
 shell commands but failed evidence validation because no Guardian responses existed.
 
 The fixture selects `--dir` and `--model stub/model-1` explicitly, sets matching
-`PWD`, and uses scratch XDG directories. OpenCode's own permission configuration
-permits `bash` so the ACS decision determines these tool outcomes. Other tools are
-denied. Installation or first-run dependency resolution may need network access;
+`PWD`, and uses a scratch `HOME` and scratch XDG directories. OpenCode's own
+permission configuration permits `bash` so the ACS decision determines these tool
+outcomes. Other tools are denied. Installation or first-run dependency resolution may need network access;
 model requests use the local endpoint. No model account is required.
 
 This is an opt-in dogfooding fixture, outside the CI test suite. It starts real
@@ -100,8 +100,11 @@ upgrade the host, edit user configuration, or change Guardian behavior.
 ## Limits and follow-up
 
 No new ACS behavior/specification disagreement appeared in these cases. The
-reference implementation still documents its missing signatures, replay protection,
-and other ACS-Core gaps in the [requirement table](../README.md#what-this-project-is-and-is-not).
+Guardian's responses in these runs are unsigned. The reference implementation
+documents its missing signatures, replay protection, and other ACS-Core gaps in the
+[requirement table](../README.md#what-this-project-is-and-is-not), and
+[#184](https://github.com/GenAI-Security-Project/agent-control-standard/issues/184)
+tracks the signing and replay gaps.
 
 This run checks a live decision and an established session's transport failure.
 It does not cover handshake failure, restart continuity, timeouts, malformed

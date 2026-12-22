@@ -29,7 +29,9 @@ if not bun or not opencode:
 root.mkdir(parents=True)
 # Use only the environment needed for local executables. Do not inherit provider
 # credentials or host settings. PWD and --dir must agree with subprocess cwd.
-env = {key: os.environ[key] for key in ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'SHELL'] if key in os.environ}
+env = {key: os.environ[key] for key in ['PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'SHELL'] if key in os.environ}
+env['HOME'] = str(root / 'home')
+(root / 'home').mkdir()
 env['PWD'] = str(root.resolve())
 for kind in ['DATA', 'CACHE', 'CONFIG', 'STATE']:
     env[f'XDG_{kind}_HOME'] = str(root / ('xdg-' + kind.lower()))
@@ -113,7 +115,8 @@ try:
     with (root / 'host.jsonl').open('w') as stdout, (root / 'host.stderr').open('w') as stderr:
         result = subprocess.run([opencode, 'run', '--dir', str(root), '--model', 'stub/model-1',
                                  '--title', 'ACS decision-honoring fixture', '--format', 'json', 'Run the conformance fixture.'],
-                                cwd=root, env=env, stdout=stdout, stderr=stderr, timeout=180)
+                                cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+                                timeout=180)
     if result.returncode:
         raise RuntimeError(f'OpenCode exited {result.returncode}; inspect {root / "host.stderr"}')
 
