@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import stat
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -274,8 +275,8 @@ class HmacSecretFile(unittest.TestCase):
             load_hmac_secret()
 
 
-class WindowsRule(unittest.TestCase):
-    """Windows has no mode bits, so the owner-only rule refuses unless the operator opts in, and says so."""
+class WindowsUnreadableAcl(unittest.TestCase):
+    """As on POSIX, a check that cannot run refuses; the Windows opt-in covers only that case, and warns."""
 
     def setUp(self) -> None:
         patcher = mock.patch.object(_secrets, "_IS_WINDOWS", True)
@@ -283,18 +284,136 @@ class WindowsRule(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_refused_without_the_opt_in(self) -> None:
-        with mock.patch.dict(os.environ, {_secrets._ALLOW_UNCHECKED_ENV: ""}):
-            problem = owner_only(SETTING, "C:/key", 0o666)
+        with mock.patch.dict(os.environ, {_secrets._ALLOW_UNCHECKED_ENV: ""}), \
+                mock.patch.object(_secrets, "_windows_acl_problem", side_effect=_secrets._WindowsAclUnreadable("denied")):
+            problem = owner_only(SETTING, "C:/key", 0o666, 0)
         self.assertIn(_secrets._ALLOW_UNCHECKED_ENV, problem)
+        self.assertIn("could not be read", problem)
 
     def test_the_opt_in_warns_and_passes(self) -> None:
         with mock.patch.dict(os.environ, {_secrets._ALLOW_UNCHECKED_ENV: "1"}), \
+                mock.patch.object(_secrets, "_windows_acl_problem", side_effect=_secrets._WindowsAclUnreadable("denied")), \
                 mock.patch("sys.stderr") as stderr:
-            self.assertIsNone(owner_only(SETTING, "C:/key", 0o666))
+            self.assertIsNone(owner_only(SETTING, "C:/key", 0o666, 0))
         self.assertIn("was not checked", "".join(c.args[0] for c in stderr.write.call_args_list))
 
+    def test_no_descriptor_is_not_checked_either(self) -> None:
+        with mock.patch.dict(os.environ, {_secrets._ALLOW_UNCHECKED_ENV: ""}):
+            problem = owner_only(SETTING, "C:/key", 0o666)
+        self.assertIn("could not be read", problem)
+
     def test_the_public_rule_checks_nothing_on_windows(self) -> None:
-        self.assertIsNone(not_writable_by_others(SETTING, "C:/keys.json", 0o666))
+        self.assertIsNone(not_writable_by_others(SETTING, "C:/keys.json", 0o666, 0))
+
+
+@unittest.skipUnless(os.name == "nt", "the Windows ACL check reads NTFS DACLs")
+class WindowsAcl(unittest.TestCase):
+    """On Windows, a secret's DACL is read through the open descriptor: only this user, SYSTEM and Administrators."""
+
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dir = directory.name
+        patcher = mock.patch.dict(os.environ, {_secrets._ALLOW_UNCHECKED_ENV: ""})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        user = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        self.user_sid = user.rsplit(",", 1)[-1].strip('" ')     # e.g. "host\name","S-1-5-21-...-1001"
+
+    def write(self, name: str = "secret.key", directory: str | None = None) -> str:
+        path = os.path.join(directory or self.dir, name)
+        with open(path, "wb") as f:
+            f.write(b"a" * 65)
+        return path
+
+    def icacls(self, path: str, *args: str) -> None:
+        result = subprocess.run(["icacls", path, *args], capture_output=True)
+        if result.returncode != 0:
+            output = (result.stdout + result.stderr).decode(errors="replace")
+            self.fail(f"icacls {' '.join(args)} failed: {output}")
+
+    def test_a_file_only_the_user_can_read_is_read(self) -> None:
+        path = self.write()
+        self.icacls(path, "/inheritance:r", "/grant:r", f"*{self.user_sid}:R")
+        self.assertEqual(read(path), b"a" * 65)
+
+    def test_an_owner_rights_entry_is_read(self) -> None:
+        # Some Windows versions write the OWNER RIGHTS SID (S-1-3-4) next to the user; it stands for the file's
+        # owner, which the check already requires to be one of the three allowed principals.
+        path = self.write()
+        self.icacls(path, "/inheritance:r", "/grant:r", f"*{self.user_sid}:R",
+                    "/grant", f"*{_secrets._OWNER_RIGHTS_SID}:R")
+        self.assertEqual(read(path), b"a" * 65)
+
+    def test_system_and_administrators_may_also_be_named(self) -> None:
+        path = self.write()
+        self.icacls(path, "/inheritance:r", "/grant:r", f"*{self.user_sid}:R",
+                    "/grant", "*S-1-5-18:F", "/grant", "*S-1-5-32-544:F")
+        self.assertEqual(read(path), b"a" * 65)
+
+    def test_another_trustee_with_access_is_refused(self) -> None:
+        for sid in ("S-1-1-0", "S-1-5-32-545", "S-1-5-11"):    # Everyone, Users, Authenticated Users
+            path = self.write(f"secret-{sid}.key")
+            self.icacls(path, "/inheritance:r", "/grant:r", f"*{self.user_sid}:F", "/grant", f"*{sid}:R")
+            with self.subTest(sid=sid), self.assertRaisesRegex(Refused, sid):
+                read(path)
+
+    def test_access_inherited_from_the_directory_is_refused(self) -> None:
+        shared = os.path.join(self.dir, "inherited")
+        os.mkdir(shared)
+        self.icacls(shared, "/inheritance:r", "/grant:r", f"*{self.user_sid}:(OI)(CI)F",
+                    "/grant", "*S-1-1-0:(OI)(CI)(RX)")
+        path = self.write(directory=shared)
+        with self.assertRaisesRegex(Refused, "S-1-1-0"):
+            read(path)
+
+    def test_inherited_access_that_names_only_the_user_is_read(self) -> None:
+        private = os.path.join(self.dir, "private")
+        os.mkdir(private)
+        self.icacls(private, "/inheritance:r", "/grant:r", f"*{self.user_sid}:(OI)(CI)F")
+        path = self.write(directory=private)
+        self.assertEqual(read(path), b"a" * 65)
+
+    def test_a_non_ascii_path_is_read(self) -> None:
+        directory = os.path.join(self.dir, "密钥目录")
+        os.mkdir(directory)
+        path = self.write("机密.txt", directory=directory)
+        self.icacls(path, "/inheritance:r", "/grant:r", f"*{self.user_sid}:R")
+        self.assertEqual(read(path), b"a" * 65)
+
+    def test_a_file_owned_by_another_principal_is_refused(self) -> None:
+        # ntdll.dll is owned by TrustedInstaller (S-1-5-80-...), which is neither this user nor SYSTEM nor
+        # Administrators, and its DACL names TrustedInstaller too; whoever owns a file can rewrite its DACL.
+        windows = os.environ.get("SystemRoot") or os.environ.get("windir")
+        if not windows:
+            self.skipTest("no SystemRoot")
+        path = os.path.join(windows, "System32", "ntdll.dll")
+        if not os.path.exists(path):
+            self.skipTest("ntdll.dll not found")
+        with self.assertRaisesRegex(Refused, "is owned by S-1-5-80-"):
+            read(path)
+
+    def test_a_null_dacl_is_refused(self) -> None:
+        import ctypes
+
+        path = self.write("null.key")
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        advapi32.SetNamedSecurityInfoW.argtypes = [ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_ulong,
+                                                    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                                    ctypes.c_void_p]
+        advapi32.SetNamedSecurityInfoW.restype = ctypes.c_ulong
+        rc = advapi32.SetNamedSecurityInfoW(path, 1, 0x4, None, None, None, None)   # SE_FILE_OBJECT, DACL
+        self.assertEqual(rc, 0, f"SetNamedSecurityInfoW failed with {rc}")
+        with self.assertRaisesRegex(Refused, "NULL DACL"):
+            read(path)
+
+    def test_a_descriptor_without_a_handle_is_refused(self) -> None:
+        path = self.write()
+        self.icacls(path, "/inheritance:r", "/grant:r", f"*{self.user_sid}:R")
+        with mock.patch("msvcrt.get_osfhandle", side_effect=OSError(9, "Bad file descriptor")), \
+                self.assertRaisesRegex(Refused, "could not be read"):
+            read(path)
 
 
 if __name__ == "__main__":

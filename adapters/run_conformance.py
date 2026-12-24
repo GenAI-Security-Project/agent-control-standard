@@ -82,6 +82,38 @@ EXPECTED_SKIPS = frozenset({
      "unittest.loader.ModuleSkipped.tests.benchmarks.test_signature_benchmark",
      "the pqc extra is not installed: ML-DSA-65 needs cryptography 50 (uv sync --extra pqc), "
      "which can't share an environment with the nat extra"),
+    # The real Windows ACL check needs an NTFS DACL and icacls, so its tests skip where os.name != "nt".
+    # These suites run on Linux; the Windows tests are run on a Windows machine.
+    ("client",
+     "tests.client.test_secret_files.WindowsAcl.test_a_descriptor_without_a_handle_is_refused",
+     "the Windows ACL check reads NTFS DACLs"),
+    ("client",
+     "tests.client.test_secret_files.WindowsAcl.test_a_file_only_the_user_can_read_is_read",
+     "the Windows ACL check reads NTFS DACLs"),
+    ("client",
+     "tests.client.test_secret_files.WindowsAcl.test_a_file_owned_by_another_principal_is_refused",
+     "the Windows ACL check reads NTFS DACLs"),
+    ("client",
+     "tests.client.test_secret_files.WindowsAcl.test_a_non_ascii_path_is_read",
+     "the Windows ACL check reads NTFS DACLs"),
+    ("client",
+     "tests.client.test_secret_files.WindowsAcl.test_a_null_dacl_is_refused",
+     "the Windows ACL check reads NTFS DACLs"),
+    ("client",
+     "tests.client.test_secret_files.WindowsAcl.test_an_owner_rights_entry_is_read",
+     "the Windows ACL check reads NTFS DACLs"),
+    ("client",
+     "tests.client.test_secret_files.WindowsAcl.test_access_inherited_from_the_directory_is_refused",
+     "the Windows ACL check reads NTFS DACLs"),
+    ("client",
+     "tests.client.test_secret_files.WindowsAcl.test_another_trustee_with_access_is_refused",
+     "the Windows ACL check reads NTFS DACLs"),
+    ("client",
+     "tests.client.test_secret_files.WindowsAcl.test_inherited_access_that_names_only_the_user_is_read",
+     "the Windows ACL check reads NTFS DACLs"),
+    ("client",
+     "tests.client.test_secret_files.WindowsAcl.test_system_and_administrators_may_also_be_named",
+     "the Windows ACL check reads NTFS DACLs"),
 })
 
 

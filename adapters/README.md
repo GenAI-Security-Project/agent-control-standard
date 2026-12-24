@@ -35,7 +35,7 @@ Running the Guardian, in a terminal window, under `launchd` or `systemd`, or in 
 
 ## Windows: the secret-file check
 
-On Windows, the shared permission check refuses secret files by default in every adapter and in the example Guardian. Windows reports ordinary file modes as `0o666`, so the check cannot verify mode `0600`. Restrict the key file's NTFS ACL first, then opt in:
+Windows reports ordinary file modes as `0o666`, so the shared permission check reads the secret file's owner and NTFS DACL through the descriptor it already opened, with `GetSecurityInfo`. The file must be owned by the user the process runs as, `SYSTEM` (`S-1-5-18`) or `Administrators` (`S-1-5-32-544`), since an owner can rewrite the ACL; access for the same three principals is accepted. An entry for anyone else, an entry the check cannot evaluate, and a file with no DACL at all (a NULL DACL) are refused, and so is an ACL the check cannot read. FAT32 and exFAT store no ACLs: Windows reports a NULL DACL there and names `Everyone` as the owner, so a secret on such a volume is refused and has to move to NTFS. A file created for a single user looks like this:
 
 ```bat
 icacls "%ACS_HMAC_SECRET_FILE%" /inheritance:r /grant:r "%USERNAME%:R"
@@ -45,7 +45,7 @@ icacls "%ACS_HMAC_SECRET_FILE%" /inheritance:r /grant:r "%USERNAME%:R"
 icacls $env:ACS_HMAC_SECRET_FILE /inheritance:r /grant:r "${env:USERNAME}:R"
 ```
 
-Then set `ACS_ALLOW_UNCHECKED_KEY_PERMS=1` in the same environment. Every process that starts with the opt-in set prints a warning to stderr; the refusal stays the default.
+`ACS_ALLOW_UNCHECKED_KEY_PERMS=1` applies only when Windows will not give the ACL to the check at all, for example when `GetSecurityInfo` fails: it then lets the process start and prints a warning to stderr. It does not override an ACL that was read — another trustee, a NULL DACL (including FAT32 and exFAT), an owner outside the three principals — and those refusals stay the default.
 
 ## Secret and trusted files
 
@@ -59,7 +59,7 @@ Then set `ACS_ALLOW_UNCHECKED_KEY_PERMS=1` in the same environment. Every proces
 
 If you set up a secret before this release, the reader now also checks the file's directory, which it didn't before. A secret in a directory another user owns is refused. A world-writable directory without the sticky bit is refused. A directory the process can't open for reading, such as a root-owned directory with mode 0711, is refused as unreadable, since the reader opens the directory before the file. The file itself must now be a regular file, so a FIFO is refused, and a file larger than its cap is refused as unreadable. A root-owned secret is now accepted. Move a refused secret into a directory you own, for example one made with `mkdir -p -m 700 ~/.acs`.
 
-Windows has no owner, group, or other bits, so only the symlink and regular-file checks run there, and a secret also needs the opt-in below.
+Windows has no owner, group, or other bits. For a secret the reader checks the file's DACL instead, as described above; for a key document no write check runs there.
 
 ## ML-DSA-65 signing: the `pqc` extra
 
