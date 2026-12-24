@@ -1,0 +1,413 @@
+# Requirement ledger for ACS v0.1.0 (issue #855, part of #33).
+#
+# One row per mandatory requirement: a MUST, MUST NOT or REQUIRED, or a case
+# the spec calls non-conformant. SHOULD and MAY items have no row, because a
+# deployment that skips one is still conformant. In the ACS-Core section these
+# are subagentStop, the additional hooks, the skill lifecycle hooks and MODIFY
+# support. The sentence "ACS-Core deployments validate hook payloads against the
+# base schemas" has no row either: it carries no requirement keyword and sits
+# outside the list the section makes mandatory. If the spec states it as a MUST,
+# the guard fails until it has a row.
+#
+# This first part covers the ACS-Core baseline in docs/spec/conformance.md; the
+# other spec documents follow in later pull requests.
+# tests/test_requirement_ledger.py guards the structure below, and
+# tests/conformance/run_mutations.py re-runs every recorded mutation.
+#
+# Row fields:
+#   id           <section anchor>/<item>[/<part>]. The section anchor is the
+#                heading's anchor in `file`. The item is the slug of the bold
+#                label the requirement sits under, so the ID survives edits to
+#                the text around it.
+#   file         The spec document, relative to the repository root.
+#   section      The heading anchor, as the docs site builds it.
+#   item         The bold label in that section, or null for text outside one.
+#                The guard looks for `text` inside that item only.
+#   keyword      The normative keyword. "MUST (ACS-Core)" marks an item the
+#                section's opening sentence makes mandatory without a keyword
+#                of its own.
+#   text         The requirement exactly as the file states it.
+#   role         Who must satisfy it: guardian, client (the Observed Agent or
+#                its adapter), both, or deployment.
+#   condition    When the row applies; null means always.
+#   kills        Tests that check the row. Each names a test node and, once a
+#                run has killed one, the mutation it kills: an exact `find` ->
+#                `replace` in one file, which the test passes without and fails
+#                with.
+#   status       conformant: the recorded mutations cover the whole row, on each
+#                side its role names, and every one is killed.
+#                not-yet: no killed mutation yet, or one that covers only part
+#                of the row. The note says what is missing. The guard pins
+#                these rows by ID, so opening or closing a gap updates its list.
+#                not-applicable: the row's condition is false for the reference
+#                stack. The note says why.
+#                not-testable: states a guarantee or an umbrella rather than a
+#                behaviour; the note says what checks it instead.
+#   status_note  Required unless the row is conformant.
+#
+# Status describes the reference stack under adapters/ (the example Guardian
+# and the reference adapters), which is what the named tests run against. It
+# does not certify any other deployment.
+
+spec_version: 0.1.0
+
+requirements:
+
+  - id: acs-core-mandatory-baseline/scope
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: null
+    keyword: MUST
+    text: "A v0.1.0-conformant deployment MUST implement ACS-Core."
+    role: deployment
+    condition: null
+    kills: []
+    status: not-testable
+    status_note: >-
+      Umbrella for the rows below. It holds when every applicable row in this
+      section is conformant, so it has no test of its own.
+
+  - id: acs-core-mandatory-baseline/handshake
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Handshake
+    keyword: MUST (ACS-Core)
+    text: "`handshake/hello` with ClientHello/ServerHello ([Specification \u00a74](./instrument/specification.md#4-capability-negotiation-handshake))."
+    role: both
+    condition: null
+    kills:
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core01_Handshake::test_handshake_returns_server_hello
+        mutation:
+          file: adapters/src/acs/guardian/example_guardian.py
+          find: "        \"negotiated_version\": ACS_VERSION,\n        \"methods_evaluated\""
+          replace: "        \"methods_evaluated\""
+    status: not-yet
+    status_note: >-
+      The Guardian half is killed: a ServerHello without negotiated_version
+      fails the test. The client half, an adapter sending a schema-valid
+      ClientHello, has no killed mutation yet.
+
+  - id: acs-core-mandatory-baseline/request-response-envelope/format
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Request/response envelope
+    keyword: MUST (ACS-Core)
+    text: "JSON-RPC 2.0 with ACS extensions ([\u00a73](./instrument/specification.md#3-wire-format))."
+    role: both
+    condition: null
+    kills:
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core03_HookTaxonomyMinimum::test_guardian_rejects_malformed_envelope_on_the_wire
+    status: not-yet
+    status_note: >-
+      The named test checks that the Guardian refuses a malformed envelope. No
+      mutation of the envelope format has been run against it yet.
+
+  - id: acs-core-mandatory-baseline/request-response-envelope/required-fields
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Request/response envelope
+    keyword: MUST (ACS-Core)
+    text: "`request_id`, `timestamp`, `acs_version`, `metadata` required on every request."
+    role: client
+    condition: null
+    kills: []
+    status: not-yet
+    status_note: >-
+      No killed mutation yet. Core02 checks the request schema with envelopes
+      the harness builds, not the envelopes an adapter sends.
+
+  - id: acs-core-mandatory-baseline/hook-taxonomy/minimum
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Hook taxonomy
+    keyword: MUST (ACS-Core)
+    text: "At minimum: `sessionStart`, `userMessage` or `agentTrigger`, `toolCallRequest`, `toolCallResult`, `agentResponse`, `sessionEnd`, `subagentStart`."
+    role: client
+    condition: null
+    kills:
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core03_HookTaxonomyMinimum::test_each_minimum_hook_returns_known_disposition
+    status: not-yet
+    status_note: >-
+      The named test checks that the Guardian answers each minimum hook. The
+      requirement binds the client to emit them, and no mutation of an
+      adapter's emission has been run yet.
+
+  - id: acs-core-mandatory-baseline/hook-taxonomy/subagent-start
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Hook taxonomy
+    keyword: MUST
+    text: "A subagent-capable client MUST emit `subagentStart` when it spawns a sub-agent; a client whose framework has no sub-agent abstraction has nothing to emit."
+    role: client
+    condition: the client's framework can spawn sub-agents
+    kills: []
+    status: not-yet
+    status_note: No test or killed mutation yet.
+
+  - id: acs-core-mandatory-baseline/dispositions/must-support
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Dispositions
+    keyword: MUST
+    text: "Four MUST-support: ALLOW, DENY, ASK, DEFER, with required fields per [\u00a76](./instrument/specification.md#6-disposition-vocabulary)."
+    role: both
+    condition: null
+    kills:
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core04b_DispositionsLiveThroughAdapters::test_ask_and_defer_deny_on_cursor_pre_tool_use
+    status: not-yet
+    status_note: >-
+      Core04 checks the required fields against the response schema, and
+      Core04b runs ASK and DEFER through the adapters. No mutation has been run
+      against either yet.
+
+  - id: acs-core-mandatory-baseline/dispositions/modify-composition
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Dispositions
+    keyword: MUST
+    text: "deployments that implement MODIFY MUST follow the MODIFY composition rules ([\u00a76.3](./instrument/specification.md#63-modify-composition-normative))"
+    role: both
+    condition: the deployment implements MODIFY
+    kills:
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core04c_PromptGateAndMergeFailClosed::test_contradictory_modify_fails_closed
+    status: not-yet
+    status_note: No mutation of the composition rules has been run yet.
+
+  - id: acs-core-mandatory-baseline/dispositions/modify-incapable
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Dispositions
+    keyword: MUST (ACS-Core)
+    text: "deployments that do not implement MODIFY are handled per [\u00a76.5](./instrument/specification.md#65-modify-incapable-clients-normative) (the Guardian substitutes `DENY` with `reason_codes: [\"modify_unsupported\"]` and an audit event recording the substitution, determined by deployment-defined means rather than a wire declaration, mirroring the \u00a79.2 precedent for ASK)."
+    role: guardian
+    condition: the client cannot apply MODIFY
+    kills:
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core04d_ModifyUnsupported::test_a_modify_the_host_cannot_apply_is_denied_and_recorded
+        mutation:
+          file: adapters/src/acs/client/_audit.py
+          find: "    audit_event(\"modify_unsupported\", reason_codes=[\"modify_unsupported\"], detail=detail, **fields)"
+          replace: "    pass"
+    status: not-yet
+    status_note: >-
+      The killed mutation covers the client's fallback in section 6.5: a client that
+      receives a MODIFY it cannot apply denies and records the audit event.
+      This row binds the Guardian, which substitutes DENY before answering. The
+      example Guardian has no way to learn that a client is MODIFY-incapable,
+      so that half has no test.
+
+  - id: acs-core-mandatory-baseline/sessioncontext-and-intent/context-entry-chain
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: SessionContext and Intent
+    keyword: MUST (ACS-Core)
+    text: "`session_id`, `chain_hash` (rolling SHA-256), append-only ContextEntry chain"
+    role: guardian
+    condition: null
+    kills: []
+    status: not-yet
+    status_note: >-
+      The example Guardian builds each ContextEntry to compute the next hash and
+      then drops it, keeping only the head (`previous_hash`), so no test can read
+      the chain back or show that it is append-only. The chain-head row covers
+      the rolling hash.
+
+  - id: acs-core-mandatory-baseline/sessioncontext-and-intent/chain-head
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: SessionContext and Intent
+    keyword: MUST (ACS-Core)
+    text: "with the Guardian publishing the chain head (`chain_hash`) on responses for content-bearing steps ([\u00a78](./instrument/specification.md#8-sessioncontext-and-intent))."
+    role: guardian
+    condition: null
+    kills:
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core05_SessionContext::test_response_carries_chain_hash
+        mutation:
+          file: adapters/src/acs/guardian/example_guardian.py
+          find: "        \"chain_hash\": chain_hash,\n    }\n"
+          replace: "    }\n"
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core05_SessionContext::test_chain_externally_recomputable_across_3_entries
+        mutation:
+          file: adapters/src/acs/guardian/example_guardian.py
+          find: "    prev_bytes = bytes.fromhex(previous_hash) if previous_hash else b\"\""
+          replace: "    prev_bytes = b\"\""
+    status: conformant
+
+  - id: acs-core-mandatory-baseline/sessioncontext-and-intent/intent
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: SessionContext and Intent
+    keyword: MUST (ACS-Core)
+    text: "Intent is optional but normative when IBAC is the enforcement paradigm."
+    role: deployment
+    condition: IBAC is the enforcement paradigm
+    kills: []
+    status: not-applicable
+    status_note: >-
+      Applies only where IBAC is the enforcement paradigm. The reference stack
+      does not enforce by IBAC.
+
+  - id: acs-core-mandatory-baseline/replay-protection/request-fields
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Replay protection
+    keyword: MUST (ACS-Core)
+    text: "`request_id` (UUID) and `timestamp` on every request"
+    role: client
+    condition: null
+    kills: []
+    status: not-yet
+    status_note: >-
+      No killed mutation yet; the same gap as request-response-envelope/required-fields.
+
+  - id: acs-core-mandatory-baseline/replay-protection/reject
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Replay protection
+    keyword: MUST
+    text: "Guardians MUST reject replays per [\u00a710.3](./instrument/specification.md#103-replay-protection)."
+    role: guardian
+    condition: null
+    kills:
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core06_ReplayProtection::test_duplicate_request_id_rejected_with_32005
+        mutation:
+          file: adapters/src/acs/guardian/example_guardian.py
+          find: "        if request_id in st.seen_request_ids:\n"
+          replace: "        if False:\n"
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core06_ReplayProtection::test_timestamp_outside_window_rejected_with_32006
+        mutation:
+          file: adapters/src/acs/guardian/example_guardian.py
+          find: "        raise GuardianError(-32006, f\"TIMESTAMP_OUT_OF_WINDOW: {int(delta_ms)}ms > {SKEW_WINDOW_MS}ms\")"
+          replace: "        pass"
+    status: conformant
+
+  - id: acs-core-mandatory-baseline/baseline-integrity/signature
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Baseline integrity
+    keyword: MUST (ACS-Core)
+    text: "every request and response carries a signature over the canonical envelope ([\u00a710](./instrument/specification.md#10-cryptographic-signatures))."
+    role: both
+    condition: null
+    kills:
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core07_BaselineIntegrity::test_response_is_signed_and_verifies
+        mutation:
+          file: adapters/src/acs/guardian/example_guardian.py
+          find: "        _sign_response(envelope, session_id, request)\n        return envelope\n    except CANONICALIZATION_ERRORS:"
+          replace: "        return envelope\n    except CANONICALIZATION_ERRORS:"
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core07_BaselineIntegrity::test_tampered_request_signature_invalid
+        mutation:
+          file: adapters/src/acs/guardian/example_guardian.py
+          find: "    if not verify_signature(envelope, session_id=session_id):\n"
+          replace: "    if False:\n"
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core04b_DispositionsLiveThroughAdapters::test_ask_is_native_on_claude_pretooluse
+        mutation:
+          file: adapters/src/acs/client/_exchange.py
+          find: "        sign_envelope(request, session_id=session_id)\n"
+          replace: "        pass\n"
+    status: conformant
+
+  - id: acs-core-mandatory-baseline/decision-honoring/wait-and-apply
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Decision honoring
+    keyword: MUST
+    text: "the Observed Agent MUST wait for the Guardian's decision up to the negotiated timeout and apply it"
+    role: client
+    condition: null
+    kills:
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core08_DecisionHonoringAdapter::test_adapter_waits_for_a_slow_guardian
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core08b_NegotiatedDecisionTimeout::test_shell_adapters_apply_the_negotiated_deadline
+    status: not-yet
+    status_note: No mutation of the adapters' wait or apply path has been run yet.
+
+  - id: acs-core-mandatory-baseline/decision-honoring/failure-posture
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Decision honoring
+    keyword: MUST
+    text: "on a decision failure (timeout, transport failure, or an error without a decision) it applies the `on_decision_failure` posture (default `proceed`, fail-open)"
+    role: client
+    condition: null
+    kills:
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core08_DecisionHonoringAdapter::test_guardian_error_under_fail_closed_emits_deny
+    status: not-yet
+    status_note: >-
+      No mutation has been run yet. The text still reads default `proceed`;
+      D-036 decided deny, and the reference adapters already default to deny.
+      This row follows the text until the text changes.
+
+  - id: acs-core-mandatory-baseline/decision-honoring/failure-audit
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Decision honoring
+    keyword: MUST
+    text: "records every decision failure as an audit event, fail-open or fail-closed ([\u00a76.4](./instrument/specification.md#64-honoring-decisions-normative))"
+    role: client
+    condition: null
+    kills: []
+    status: not-yet
+    status_note: No test or killed mutation yet.
+
+  - id: acs-core-mandatory-baseline/decision-honoring/handshake-failure
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Decision honoring
+    keyword: MUST (ACS-Core)
+    text: "Handshake failure follows the deployment's startup posture ([\u00a74.1](./instrument/specification.md#41-handshake-failure-normative))."
+    role: client
+    condition: null
+    kills: []
+    status: not-yet
+    status_note: No test or killed mutation yet.
+
+  - id: acs-core-mandatory-baseline/liveness/declared-mechanism
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Liveness
+    keyword: non-conformant
+    text: "Omitting `system/ping` without a declared alternative is non-conformant"
+    role: deployment
+    condition: null
+    kills:
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core09_SystemPing::test_ping_returns_allow
+        mutation:
+          file: adapters/src/acs/guardian/example_guardian.py
+          find: "def evaluate_ping(params: dict, request_id: str) -> dict:\n"
+          replace: "def evaluate_ping(params: dict, request_id: str) -> dict:\n    raise GuardianError(-32601, \"Method not found\")\n"
+    status: not-yet
+    status_note: >-
+      The killed mutation covers the Guardian answering system/ping. Nothing
+      yet checks that the Observed Agent declares and sends it, or names an
+      alternative.
+
+  - id: acs-core-mandatory-baseline/wrapped-mcp/mcp-sessions
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: Wrapped MCP
+    keyword: MUST
+    text: "`protocols/MCP/*` ([Hooks](./instrument/hooks.md#protocolsmcp)) MUST be implemented by deployments whose sessions involve MCP at any point (tools, resources, prompts, notifications), so that `protocols/MCP/resources/read` \u2014 the canonical prompt-injection ingress for attacker-controlled external content \u2014 is not bypassed."
+    role: deployment
+    condition: the session involves MCP at any point
+    kills:
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core10_WrappedMcp::test_guardian_returns_structured_response_for_mcp
+    status: not-yet
+    status_note: >-
+      Known gap, as the note in conformance.md says: the reference adapters
+      send MCP tool calls through steps/toolCallRequest and steps/toolCallResult
+      and send nothing for the other MCP surfaces. The named test only checks
+      that the Guardian answers a protocols/MCP method.
+
+  - id: acs-core-mandatory-baseline/guarantee
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: null
+    keyword: MUST
+    text: "What \"ACS-Core conformant\" guarantees: the channel is authenticated and the Observed Agent honors the Guardian's decisions on the four MUST-support dispositions (ALLOW, DENY, ASK, DEFER)."
+    role: deployment
+    condition: null
+    kills: []
+    status: not-testable
+    status_note: >-
+      States what the rows above add up to rather than a behaviour of its own.
+      It is checked through the baseline-integrity, dispositions and
+      decision-honoring rows.
