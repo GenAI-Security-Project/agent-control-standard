@@ -10,8 +10,8 @@ it, and the build would stay green.
 
 So this guard re-reads the spec and the code on every run:
 
-- every row quotes its requirement exactly, inside the section its ID names,
-  under the bold item label it names;
+- every row quotes its requirement exactly, inside the bold item its ID names,
+  or outside every item when it names none;
 - every mandatory keyword (MUST, MUST NOT, REQUIRED, non-conformant) and every
   bold item in a covered section has a row, so a requirement added to the spec
   cannot go unrecorded. SHOULD and MAY items have no row: skipping one leaves a
@@ -19,13 +19,15 @@ So this guard re-reads the spec and the code on every run:
 - every named test still exists, and every recorded mutation still applies,
   because its `find` text occurs exactly once in its file;
 - a row reads conformant only when it records a mutation; every other row
-  carries a note that says what is missing.
-- every applicable row has a killing test. Until the backlog is empty this
-  is an expected failure that names the rows still missing one.
+  carries a note that says what is missing or, for a not-applicable row, why
+  its condition is false for the reference stack;
+- the not-yet rows are exactly the ones pinned in `NOT_YET`, so a new gap fails
+  the build and closing one updates the list.
 
 What it does not check is that each mutation is still killed, because that runs
 the adapters suite in its own environment. `tests/conformance/run_mutations.py`
 does that, and a reviewer runs it when a row's status changes.
+`tests/test_run_mutations.py` checks the script itself.
 
 Each rule below also runs against a deliberately broken copy of the ledger, so
 a rule that stops firing fails here rather than passing quietly.
@@ -46,14 +48,36 @@ ROOT = Path(__file__).resolve().parent.parent
 LEDGER = ROOT / "tests" / "conformance" / "ledger.yaml"
 
 FIELDS = {"id", "file", "section", "item", "keyword", "text", "role", "condition", "kills", "status"}
-STATUSES = {"conformant", "not-yet", "not-testable"}
+STATUSES = {"conformant", "not-yet", "not-testable", "not-applicable"}
 ROLES = {"guardian", "client", "both", "deployment"}
 # The keywords that make a requirement mandatory. "non-conformant" is how the
 # Liveness item states its requirement, so it counts like a MUST. SHOULD and MAY
 # are left out on purpose: a deployment that skips one is still conformant.
 NORMATIVE = re.compile(r"\bMUST(?: NOT)?\b|\bREQUIRED\b|\bnon-conformant\b")
-BOLD_ITEM = re.compile(r"^- \*\*(.+?)\*\*", re.MULTILINE)
+# One bullet: the label, then its text up to the next bullet or the paragraph after the list.
+BOLD_ITEM = re.compile(r"^- \*\*(.+?)\*\*(.*?)(?=^- |\n\n(?=\S)|\Z)", re.MULTILINE | re.DOTALL)
 HEADING = re.compile(r"^(#{1,6}) +(.+?) *#*$", re.MULTILINE)
+
+# The rows with no killed mutation yet, or with one that covers only part of the
+# row. Recording a new gap adds its ID here, and closing one removes it.
+NOT_YET = {
+    "acs-core-mandatory-baseline/handshake",
+    "acs-core-mandatory-baseline/request-response-envelope/format",
+    "acs-core-mandatory-baseline/request-response-envelope/required-fields",
+    "acs-core-mandatory-baseline/hook-taxonomy/minimum",
+    "acs-core-mandatory-baseline/hook-taxonomy/subagent-start",
+    "acs-core-mandatory-baseline/dispositions/must-support",
+    "acs-core-mandatory-baseline/dispositions/modify-composition",
+    "acs-core-mandatory-baseline/dispositions/modify-incapable",
+    "acs-core-mandatory-baseline/sessioncontext-and-intent/context-entry-chain",
+    "acs-core-mandatory-baseline/replay-protection/request-fields",
+    "acs-core-mandatory-baseline/decision-honoring/wait-and-apply",
+    "acs-core-mandatory-baseline/decision-honoring/failure-posture",
+    "acs-core-mandatory-baseline/decision-honoring/failure-audit",
+    "acs-core-mandatory-baseline/decision-honoring/handshake-failure",
+    "acs-core-mandatory-baseline/liveness/declared-mechanism",
+    "acs-core-mandatory-baseline/wrapped-mcp/mcp-sessions",
+}
 
 
 def item_slug(label: str) -> str:
@@ -73,6 +97,17 @@ def sections(markdown: str) -> dict[str, str]:
                 break
         out[slugify(match.group(2), "-")] = markdown[match.end():end]
     return out
+
+
+def locate(body: str, item: str | None, text: str) -> int:
+    """Where `text` sits in the named item of a section, or outside every item when `item` is None; -1 when it does not."""
+    items = list(BOLD_ITEM.finditer(body))
+    if item is not None:
+        return next((body.find(text, m.start(2), m.end(2)) for m in items if m.group(1) == item), -1)
+    start = body.find(text)
+    while start >= 0 and any(m.start() < start + len(text) and start < m.end() for m in items):
+        start = body.find(text, start + 1)
+    return start
 
 
 def _test_exists(node: str) -> bool:
@@ -128,8 +163,9 @@ def problems(ledger: dict, read=lambda p: (ROOT / p).read_text(encoding="utf-8")
                 found.append(f"{rid}: no bold item **{row['item']}** in #{row['section']}")
             if rid.split("/")[1] != item_slug(row["item"]):
                 found.append(f"{rid}: id names item {rid.split('/')[1]!r}, row names {item_slug(row['item'])!r}")
-        if row["text"] not in body:
-            found.append(f"{rid}: text no longer appears verbatim in #{row['section']} of {row['file']}")
+        if locate(body, row["item"], row["text"]) < 0:
+            where = f"in item **{row['item']}**" if row["item"] is not None else "outside the bold items"
+            found.append(f"{rid}: text does not appear verbatim {where} of #{row['section']} in {row['file']}")
 
         # Named tests exist; recorded mutations still apply.
         for kill in row["kills"] or []:
@@ -151,14 +187,16 @@ def problems(ledger: dict, read=lambda p: (ROOT / p).read_text(encoding="utf-8")
         if row["status"] == "conformant" and not any(k.get("mutation") for k in row["kills"] or []):
             found.append(f"{rid}: conformant with no recorded mutation")
         if row["status"] != "conformant" and not str(row.get("status_note") or "").strip():
-            found.append(f"{rid}: {row['status']} with no status_note saying what is missing")
+            found.append(f"{rid}: {row['status']} with no status_note saying why")
+        if row["status"] == "not-applicable" and row["condition"] is None:
+            found.append(f"{rid}: not-applicable, but its condition is null, so it always applies")
 
     # Every mandatory keyword and bold item in a covered section has a row.
     for (file, anchor), section_rows in covered.items():
         body = sections(read(file))[anchor]
         spans = []
         for row in section_rows:
-            start = body.find(row["text"])
+            start = locate(body, row["item"], row["text"])
             if start >= 0:
                 spans.append((start, start + len(row["text"])))
         for match in NORMATIVE.finditer(body):
@@ -166,7 +204,7 @@ def problems(ledger: dict, read=lambda p: (ROOT / p).read_text(encoding="utf-8")
                 line = body[:match.start()].count("\n") + 1
                 found.append(f"{file}#{anchor}: {match.group(0)} on line {line} of the section has no row")
         items = {row["item"] for row in section_rows}
-        for label in BOLD_ITEM.findall(body):
+        for label, _ in BOLD_ITEM.findall(body):
             if label not in items:
                 found.append(f"{file}#{anchor}: item **{label}** has no row")
     return found
@@ -189,18 +227,15 @@ def test_ledger_covers_the_acs_core_baseline(ledger):
     assert any(r["section"] == "acs-core-mandatory-baseline" for r in ledger["requirements"])
 
 
-def backlog(ledger: dict) -> list[str]:
-    """Rows that apply but have no killed mutation yet."""
-    return [r["id"] for r in ledger["requirements"] if r["status"] == "not-yet"]
+def backlog_drift(ledger: dict, pinned: set[str] = NOT_YET) -> list[str]:
+    """Every way the ledger's not-yet rows differ from the pinned ones; empty when they match."""
+    gaps = {r["id"] for r in ledger["requirements"] if r["status"] == "not-yet"}
+    return ([f"{rid}: not-yet, but not pinned in NOT_YET" for rid in sorted(gaps - pinned)]
+            + [f"{rid}: pinned in NOT_YET, but not a not-yet row" for rid in sorted(pinned - gaps)])
 
 
-# The end state #33 asks for: every applicable row has a killing test. Until the
-# backlog is empty this is an expected failure, so CI stays green while the
-# ledger says, row by row, what is missing. `strict=True` makes it fail the
-# build the moment the backlog empties, so the marker cannot outlive the gap.
-@pytest.mark.xfail(strict=True, reason="rows still marked not-yet; see backlog() and issue #855")
-def test_every_applicable_row_has_a_killing_test(ledger):
-    assert backlog(ledger) == []
+def test_the_backlog_is_the_pinned_one(ledger):
+    assert backlog_drift(ledger) == []
 
 
 # Each rule must still fire. A broken copy of the ledger, or of the spec it reads, has to fail.
@@ -209,6 +244,24 @@ def test_a_reworded_requirement_is_caught(ledger):
     broken = copy.deepcopy(ledger)
     _row(broken, "acs-core-mandatory-baseline/replay-protection/reject")["text"] = "Guardians SHOULD reject replays."
     assert any("verbatim" in p for p in problems(broken))
+
+
+def test_a_quote_filed_under_another_item_is_caught(ledger):
+    broken = copy.deepcopy(ledger)
+    row = copy.deepcopy(_row(broken, "acs-core-mandatory-baseline/dispositions/must-support"))
+    row.update(id="acs-core-mandatory-baseline/hook-taxonomy/must-support", item="Hook taxonomy")
+    broken["requirements"].append(row)
+    found = problems(broken)
+    assert len(found) == 1 and "verbatim in item **Hook taxonomy**" in found[0]
+
+
+def test_an_item_quote_filed_outside_the_items_is_caught(ledger):
+    broken = copy.deepcopy(ledger)
+    row = copy.deepcopy(_row(broken, "acs-core-mandatory-baseline/dispositions/must-support"))
+    row.update(id="acs-core-mandatory-baseline/must-support", item=None)
+    broken["requirements"].append(row)
+    found = problems(broken)
+    assert len(found) == 1 and "verbatim outside the bold items" in found[0]
 
 
 def test_a_requirement_added_to_the_spec_without_a_row_is_caught(ledger):
@@ -253,3 +306,26 @@ def test_a_gap_without_a_note_is_caught(ledger):
     broken = copy.deepcopy(ledger)
     _row(broken, "acs-core-mandatory-baseline/hook-taxonomy/subagent-start")["status_note"] = ""
     assert any("no status_note" in p for p in problems(broken))
+
+
+def test_not_applicable_needs_a_note_and_a_condition(ledger):
+    rid = "acs-core-mandatory-baseline/sessioncontext-and-intent/intent"
+    for field, message in (("status_note", "no status_note"), ("condition", "always applies")):
+        broken = copy.deepcopy(ledger)
+        assert _row(broken, rid)["status"] == "not-applicable"
+        _row(broken, rid)[field] = None
+        assert any(message in p for p in problems(broken))
+
+
+def test_a_new_gap_that_is_not_pinned_is_caught(ledger):
+    broken = copy.deepcopy(ledger)
+    _row(broken, "acs-core-mandatory-baseline/replay-protection/reject")["status"] = "not-yet"
+    assert backlog_drift(broken) == [
+        "acs-core-mandatory-baseline/replay-protection/reject: not-yet, but not pinned in NOT_YET"]
+
+
+def test_a_closed_gap_that_is_still_pinned_is_caught(ledger):
+    broken = copy.deepcopy(ledger)
+    _row(broken, "acs-core-mandatory-baseline/handshake")["status"] = "conformant"
+    assert backlog_drift(broken) == [
+        "acs-core-mandatory-baseline/handshake: pinned in NOT_YET, but not a not-yet row"]

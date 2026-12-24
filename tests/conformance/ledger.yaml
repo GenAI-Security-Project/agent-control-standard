@@ -4,9 +4,14 @@
 # the spec calls non-conformant. SHOULD and MAY items have no row, because a
 # deployment that skips one is still conformant. In the ACS-Core section these
 # are subagentStop, the additional hooks, the skill lifecycle hooks and MODIFY
-# support. This first part covers the ACS-Core baseline in
-# docs/spec/conformance.md; the other spec documents follow in later pull
-# requests. tests/test_requirement_ledger.py guards the structure below, and
+# support. The sentence "ACS-Core deployments validate hook payloads against the
+# base schemas" has no row either: it carries no requirement keyword and sits
+# outside the list the section makes mandatory. If the spec states it as a MUST,
+# the guard fails until it has a row.
+#
+# This first part covers the ACS-Core baseline in docs/spec/conformance.md; the
+# other spec documents follow in later pull requests.
+# tests/test_requirement_ledger.py guards the structure below, and
 # tests/conformance/run_mutations.py re-runs every recorded mutation.
 #
 # Row fields:
@@ -17,6 +22,7 @@
 #   file         The spec document, relative to the repository root.
 #   section      The heading anchor, as the docs site builds it.
 #   item         The bold label in that section, or null for text outside one.
+#                The guard looks for `text` inside that item only.
 #   keyword      The normative keyword. "MUST (ACS-Core)" marks an item the
 #                section's opening sentence makes mandatory without a keyword
 #                of its own.
@@ -28,9 +34,13 @@
 #                run has killed one, the mutation it kills: an exact `find` ->
 #                `replace` in one file, which the test passes without and fails
 #                with.
-#   status       conformant: at least one recorded mutation is killed.
+#   status       conformant: the recorded mutations cover the whole row, on each
+#                side its role names, and every one is killed.
 #                not-yet: no killed mutation yet, or one that covers only part
-#                of the row. The note says what is missing.
+#                of the row. The note says what is missing. The guard pins
+#                these rows by ID, so opening or closing a gap updates its list.
+#                not-applicable: the row's condition is false for the reference
+#                stack. The note says why.
 #                not-testable: states a guarantee or an umbrella rather than a
 #                behaviour; the note says what checks it instead.
 #   status_note  Required unless the row is conformant.
@@ -185,12 +195,28 @@ requirements:
       example Guardian has no way to learn that a client is MODIFY-incapable,
       so that half has no test.
 
+  - id: acs-core-mandatory-baseline/sessioncontext-and-intent/context-entry-chain
+    file: docs/spec/conformance.md
+    section: acs-core-mandatory-baseline
+    item: SessionContext and Intent
+    keyword: MUST (ACS-Core)
+    text: "`session_id`, `chain_hash` (rolling SHA-256), append-only ContextEntry chain"
+    role: guardian
+    condition: null
+    kills: []
+    status: not-yet
+    status_note: >-
+      The example Guardian builds each ContextEntry to compute the next hash and
+      then drops it, keeping only the head (`previous_hash`), so no test can read
+      the chain back or show that it is append-only. The chain-head row covers
+      the rolling hash.
+
   - id: acs-core-mandatory-baseline/sessioncontext-and-intent/chain-head
     file: docs/spec/conformance.md
     section: acs-core-mandatory-baseline
     item: SessionContext and Intent
     keyword: MUST (ACS-Core)
-    text: "`session_id`, `chain_hash` (rolling SHA-256), append-only ContextEntry chain, with the Guardian publishing the chain head (`chain_hash`) on responses for content-bearing steps ([\u00a78](./instrument/specification.md#8-sessioncontext-and-intent))."
+    text: "with the Guardian publishing the chain head (`chain_hash`) on responses for content-bearing steps ([\u00a78](./instrument/specification.md#8-sessioncontext-and-intent))."
     role: guardian
     condition: null
     kills:
@@ -215,8 +241,10 @@ requirements:
     role: deployment
     condition: IBAC is the enforcement paradigm
     kills: []
-    status: not-yet
-    status_note: No test yet. The example Guardian does not enforce by IBAC.
+    status: not-applicable
+    status_note: >-
+      Applies only where IBAC is the enforcement paradigm. The reference stack
+      does not enforce by IBAC.
 
   - id: acs-core-mandatory-baseline/replay-protection/request-fields
     file: docs/spec/conformance.md
@@ -271,6 +299,11 @@ requirements:
           file: adapters/src/acs/guardian/example_guardian.py
           find: "    if not verify_signature(envelope, session_id=session_id):\n"
           replace: "    if False:\n"
+      - test: adapters/tests/conformance/test_acs_core_conformance.py::Core04b_DispositionsLiveThroughAdapters::test_ask_is_native_on_claude_pretooluse
+        mutation:
+          file: adapters/src/acs/client/_exchange.py
+          find: "        sign_envelope(request, session_id=session_id)\n"
+          replace: "        pass\n"
     status: conformant
 
   - id: acs-core-mandatory-baseline/decision-honoring/wait-and-apply
