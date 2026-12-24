@@ -45,7 +45,7 @@ icacls "%ACS_HMAC_SECRET_FILE%" /inheritance:r /grant:r "%USERNAME%:R"
 icacls $env:ACS_HMAC_SECRET_FILE /inheritance:r /grant:r "${env:USERNAME}:R"
 ```
 
-`ACS_ALLOW_UNCHECKED_KEY_PERMS=1` applies only when Windows will not give the ACL to the check at all, for example when `GetSecurityInfo` fails: it then lets the process start and prints a warning to stderr. It does not override an ACL that was read — another trustee, a NULL DACL (including FAT32 and exFAT), an owner outside the three principals — and those refusals stay the default.
+`ACS_ALLOW_UNCHECKED_KEY_PERMS=1` applies only when Windows will not give the ACL to the check at all, for example when `GetSecurityInfo` fails: it then lets the process start and prints a warning to stderr. It does not override an ACL that was read. Another trustee, a NULL DACL (including FAT32 and exFAT) and an owner outside the three principals are still refused.
 
 ## Secret and trusted files
 
