@@ -1,4 +1,4 @@
-﻿"""An ended ACS session stays ended across Guardian URLs (issue #877).
+"""An ended ACS session stays ended across Guardian URLs (issue #877).
 
 A resumed host session after a Guardian restart onto a new URL must open a new ACS session, as it does on the
 same URL, instead of reusing the id of the session that ended.
@@ -40,6 +40,15 @@ class EndedSessionAcrossUrls(unittest.TestCase):
     def test_a_marker_written_under_the_old_key_still_counts_on_its_own_url(self) -> None:
         Path(f"{_handshake._handshake_cache_path('host-1', URL_A)}.ended").touch()
         self.assertNotEqual(current_session_id("host-1", URL_A), "host-1")
+    def test_a_marker_written_under_the_old_key_is_not_found_from_another_url(self) -> None:
+        # The old file name hashes the URL, so a session that ended before the upgrade and first resumes on another URL
+        # continues once under the ended id. Its next end writes the new marker, and every later resume gets a new id.
+        Path(f"{_handshake._handshake_cache_path('host-1', URL_A)}.ended").touch()
+        self.assertEqual(current_session_id("host-1", URL_B), "host-1")
+        self.assertTrue(mark_session_ended("host-1", URL_B))
+        self.assertNotEqual(current_session_id("host-1", URL_A), "host-1")
+        self.assertNotEqual(current_session_id("host-1", URL_B), "host-1")
+
     def test_another_host_session_is_not_affected(self) -> None:
         mark_session_ended("host-1", URL_A)
         self.assertEqual(current_session_id("host-2", URL_B), "host-2")
