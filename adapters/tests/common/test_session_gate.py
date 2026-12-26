@@ -651,6 +651,41 @@ class SessionGateThroughHooks(unittest.TestCase):
                 expected_host = session if host == "claude-code" else coerce_uuid(session, namespace_prefix="cursor")
                 self.assertEqual(second_start["params"]["payload"]["platform_context"]["host_session_id"], expected_host)
 
+    def test_a_host_session_resumed_on_another_guardian_url_opens_a_new_acs_session(self) -> None:
+        claude = [str(BIN / "acs-claude-code-hook")]
+        cursor = str(BIN / "acs-cursor-hook")
+        for host in ("claude-code", "cursor"):
+            with self.subTest(host):
+                first = ProgrammableGuardian(hmac_secret=SECRET)
+                first.start()
+                self.addCleanup(first.stop)
+                second = ProgrammableGuardian(hmac_secret=SECRET)
+                second.start()
+                self.addCleanup(second.stop)
+                session = str(uuid.uuid4())
+                if host == "claude-code":
+                    base = {"session_id": session, "cwd": "/tmp"}
+                    on_first = [(claude, {**base, "hook_event_name": "SessionStart", "source": "startup"}),
+                                (claude, {**base, "hook_event_name": "SessionEnd", "reason": "prompt_input_exit"})]
+                    on_second = [(claude, {**base, "hook_event_name": "SessionStart", "source": "resume"}),
+                                 (claude, {**base, "hook_event_name": "UserPromptSubmit", "prompt": "hi"})]
+                else:
+                    base = {"conversation_id": session, "workspace_roots": ["/tmp"]}
+                    on_first = [([cursor, "sessionStart"], {**base, "session_id": session}),
+                                ([cursor, "sessionEnd"], {**base, "session_id": session, "reason": "completed"})]
+                    on_second = [([cursor, "beforeSubmitPrompt"], {**base, "prompt": "hi"})]
+                for guardian, events in ((first, on_first), (second, on_second)):
+                    for argv, event in events:
+                        p = subprocess.run(argv, input=json.dumps(event), capture_output=True, text=True,
+                                           env=self._env(guardian.url()), timeout=30)
+                        self.assertEqual(p.returncode, 0, p.stderr[-300:])
+                ended = {r["params"]["metadata"]["session_id"] for r in first.received}
+                resumed = {r["params"]["metadata"]["session_id"] for r in second.received}
+                self.assertEqual(len(ended), 1, ended)
+                self.assertTrue(resumed, "the resumed hooks reached the second Guardian")
+                self.assertFalse(ended & resumed, "no step goes into a session that ended on another Guardian URL")
+                self.assertEqual(len(second.envelopes_for("steps/sessionStart")), 1)
+
     def test_a_session_end_the_host_cancels_mid_exchange_still_rolls_the_session_over(self) -> None:
         claude = [str(BIN / "acs-claude-code-hook")]
         cursor = str(BIN / "acs-cursor-hook")

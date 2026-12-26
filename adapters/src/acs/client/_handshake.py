@@ -79,9 +79,12 @@ def _handshake_cache_path(session_id: str, guardian_url: str, directory: Path | 
 
 
 def current_session_id(host_session_id: str, guardian_url: str) -> str:
-    """The ACS session a host session's hooks belong to: the host's id until a sessionEnd ends it, then a new one each time."""
+    """The ACS session a host session's hooks belong to: the host's id until a sessionEnd ends it, then a new one each time.
+
+    An ended id stays ended whichever Guardian URL the next hook names, so a resume after a Guardian restart onto a new
+    URL opens a new session instead of sending sessionStart into the one that ended."""
     session_id, generation = host_session_id, 0
-    while _ended(session_id, guardian_url).exists():
+    while _has_ended(session_id, guardian_url):
         generation += 1
         session_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"acs-session:{host_session_id}:{generation}"))
     return session_id
@@ -89,7 +92,7 @@ def current_session_id(host_session_id: str, guardian_url: str) -> str:
 
 def mark_session_ended(session_id: str, guardian_url: str) -> bool:
     """Mark a session ended, so a later hook of the same host session opens a new one; False when it cannot be marked."""
-    marker = _ended(session_id, guardian_url)
+    marker = _ended(session_id)
     try:
         marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         marker.touch(mode=0o600)
@@ -100,8 +103,18 @@ def mark_session_ended(session_id: str, guardian_url: str) -> bool:
     return True
 
 
-def _ended(session_id: str, guardian_url: str) -> Path:
-    return Path(f"{_handshake_cache_path(session_id, guardian_url)}.ended")
+def _ended(session_id: str) -> Path:
+    """The end marker, keyed by session id alone: a session that ended on one Guardian URL has ended on every URL."""
+    key = hashlib.sha256(("ended|" + session_id).encode("utf-8", "surrogatepass")).hexdigest()
+    return _HANDSHAKE_CACHE_DIR / f"{key}.ended"
+
+
+def _has_ended(session_id: str, guardian_url: str) -> bool:
+    # The marker used to be keyed by session id and Guardian URL; one written that way still counts on its own URL.
+    # A session that ended under the old key and first resumes on another URL is not found, because the old file name
+    # hashes the URL; it continues under the ended id once for each generation that ended under the old key, and the next\n    # end of each writes the new marker.
+    legacy = Path(f"{_handshake_cache_path(session_id, guardian_url)}.ended")
+    return _ended(session_id).exists() or legacy.exists()
 
 
 def discard_session(session_id: str, guardian_url: str) -> None:
