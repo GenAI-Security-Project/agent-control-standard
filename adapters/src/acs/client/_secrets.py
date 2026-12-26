@@ -29,39 +29,215 @@ class SigningMaterialMissing(RuntimeError):
 MIN_SECRET_BYTES = 32
 
 # Windows carries no owner/group/other bits: stat() reports 0o666 for every ordinary file, so the
-# 0600 rule below cannot be evaluated there. The equivalent control is the file's NTFS ACL.
+# 0600 rule below is replaced there by the file's NTFS DACL, read from the open descriptor (#523).
 _IS_WINDOWS = os.name == "nt"
 _ALLOW_UNCHECKED_ENV = "ACS_ALLOW_UNCHECKED_KEY_PERMS"
 
+# The other two principals a secret's Windows DACL may name. This user's SID is read from the
+# process token when the check runs.
+_SYSTEM_SID = "S-1-5-18"
+_ADMINISTRATORS_SID = "S-1-5-32-544"
+# In an ACL this SID stands for the file's owner ("OWNER RIGHTS"). The owner is checked separately to be
+# one of the three allowed principals, so an allow entry naming it grants only an allowed principal.
+_OWNER_RIGHTS_SID = "S-1-3-4"
 
-# A mode rule takes (setting, path, mode) and returns why the file can't be trusted, or None.
-ModeRule = Callable[[str, str, int], "str | None"]
+# ACE types, from winnt.h. A granting type must name one of the allowed SIDs. The rest neither grant
+# access nor, in a DACL, change who has it: deny entries restrict, and audit, label and attribute
+# entries say nothing about access.
+_GRANT_ACE_TYPES = frozenset({0, 9})        # ACCESS_ALLOWED_ACE, ACCESS_ALLOWED_CALLBACK_ACE
+_OBJECT_GRANT_ACE_TYPES = frozenset({5, 11})  # ACCESS_ALLOWED_OBJECT_ACE and its callback form
+_OTHER_ACE_TYPES = frozenset({1, 2, 3, 6, 7, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19})
+_ACE_OBJECT_TYPE_PRESENT = 0x1
+_ACE_INHERITED_OBJECT_TYPE_PRESENT = 0x2
+_INHERIT_ONLY_ACE = 0x08
 
 
-def owner_only(setting: str, path: str, mode: int) -> str | None:
+class _WindowsAclUnreadable(Exception):
+    """The file's Windows DACL could not be read, so owner_only cannot tell who has access."""
+
+
+# A mode rule takes (setting, path, mode, fd) and returns why the file can't be trusted, or None.
+# fd is the open descriptor read_trusted_file already holds, so a rule can look at the object itself;
+# the POSIX rules ignore it, and the Windows ACL check reads the DACL through it.
+ModeRule = Callable[[str, str, int, "int | None"], "str | None"]
+
+
+def owner_only(setting: str, path: str, mode: int, fd: int | None = None) -> str | None:
     """The rule for a secret: no group or other access at all, 0600 or 0400.
 
-    Windows reports 0o666 for every file, so the rule can't run there. It refuses unless the operator sets
-    ACS_ALLOW_UNCHECKED_KEY_PERMS=1, and then it says on stderr that the file went unchecked.
+    Windows reports 0o666 for every file, so there the rule reads the file's owner and DACL through the open
+    descriptor: the file must be owned by this user, SYSTEM or Administrators, and only they may have access. A
+    DACL that names anyone else and a missing (NULL) DACL are refused. An ACL that cannot be read at all is
+    refused too, unless the operator sets ACS_ALLOW_UNCHECKED_KEY_PERMS=1, which then says on stderr that the
+    file went unchecked.
     """
     if _IS_WINDOWS:
-        if os.environ.get(_ALLOW_UNCHECKED_ENV) != "1":
-            return (f"{setting} {path!r}: Windows has no owner/group/other mode bits "
-                    f"(stat reports {oct(mode)} for every file), so the 0600 check cannot run. "
-                    f"Restrict the file first:  cmd.exe:  icacls \"{path}\" /inheritance:r "
-                    f"/grant:r \"%USERNAME%:R\"   PowerShell:  icacls \"{path}\" /inheritance:r "
-                    f"/grant:r \"${{env:USERNAME}}:R\"   then set {_ALLOW_UNCHECKED_ENV}=1 to confirm that "
-                    f"this check is skipped on Windows.")
-        print(f"[acs] WARNING: {_ALLOW_UNCHECKED_ENV}=1, so {path} was not checked for group/other "
-              f"access. Verify its ACL yourself.", file=sys.stderr)
-        return None
+        if fd is None:
+            return _acl_unreadable_problem(setting, path, "no open file descriptor was passed")
+        try:
+            return _windows_acl_problem(setting, path, fd)
+        except _WindowsAclUnreadable as e:
+            return _acl_unreadable_problem(setting, path, str(e))
     if mode & 0o077:
         return (f"{setting} {path!r} mode {oct(mode)} is too permissive. It must be 0600 or 0400, "
                 f"with no group or other access. Fix: chmod 600 {path}")
     return None
 
 
-def not_writable_by_others(setting: str, path: str, mode: int) -> str | None:
+def _acl_unreadable_problem(setting: str, path: str, reason: str) -> str | None:
+    """Refuse when the DACL could not be read, unless the operator opted in; then warn on stderr and pass."""
+    if os.environ.get(_ALLOW_UNCHECKED_ENV) == "1":
+        print(f"[acs] WARNING: {_ALLOW_UNCHECKED_ENV}=1, so {path} was not checked against its Windows ACL "
+              f"({reason}). Verify its ACL yourself.", file=sys.stderr)
+        return None
+    return (f"{setting} {path!r}: its Windows ACL could not be read ({reason}), so the owner-only check cannot "
+            f"run. Restrict the file:  cmd.exe:  icacls \"{path}\" /inheritance:r /grant:r \"%USERNAME%:R\"   "
+            f"PowerShell:  icacls \"{path}\" /inheritance:r /grant:r \"${{env:USERNAME}}:R\"; set "
+            f"{_ALLOW_UNCHECKED_ENV}=1 only if you accept that the check cannot tell who has access.")
+
+
+def _windows_acl_problem(setting: str, path: str, fd: int) -> str | None:
+    """Why the open file is not owned by this user, SYSTEM or Administrators, or its DACL leaves access to anyone else.
+
+    Reads the owner and the DACL from the open handle (GetSecurityInfo) rather than by name again, so the check
+    is on the same object the bytes come from, as the POSIX checks on the descriptor. Refuses a missing (NULL)
+    DACL, an owner outside the allowed three (an owner can rewrite the DACL), an entry for another trustee, and
+    an entry type this check cannot evaluate. Raises _WindowsAclUnreadable when Windows will not give the ACL or
+    this process's user SID, so the caller can apply the opt-in.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    from msvcrt import get_osfhandle
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32.GetSecurityInfo.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                         ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    advapi32.GetSecurityInfo.restype = wintypes.DWORD
+    advapi32.GetAclInformation.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD]
+    advapi32.GetAclInformation.restype = wintypes.BOOL
+    advapi32.GetAce.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)]
+    advapi32.GetAce.restype = wintypes.BOOL
+    advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+    advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+    advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    advapi32.GetTokenInformation.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p,
+                                             wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    advapi32.GetTokenInformation.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    def describe(code: int) -> str:
+        return f"{ctypes.FormatError(code).strip()} (error {code})"
+
+    def sid_string(sid: int) -> str | None:
+        text = wintypes.LPWSTR()
+        if not advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text)):
+            return None
+        try:
+            return text.value
+        finally:
+            kernel32.LocalFree(text)
+
+    def current_user_sid() -> str:
+        token = wintypes.HANDLE()
+        if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
+            raise _WindowsAclUnreadable(f"OpenProcessToken failed: {describe(ctypes.get_last_error())}")
+        try:
+            size = wintypes.DWORD(0)
+            # TokenUser = 1. The first call asks for the buffer size; the second fills it.
+            advapi32.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))
+            if not size.value:
+                raise _WindowsAclUnreadable("GetTokenInformation reported no size for the user SID")
+            buffer = ctypes.create_string_buffer(size.value)
+            if not advapi32.GetTokenInformation(token, 1, buffer, size.value, ctypes.byref(size)):
+                raise _WindowsAclUnreadable(f"GetTokenInformation failed: {describe(ctypes.get_last_error())}")
+            sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p))[0]
+            text = sid_string(sid)
+            if text is None:
+                raise _WindowsAclUnreadable("ConvertSidToStringSidW failed for the user SID")
+            return text
+        finally:
+            kernel32.CloseHandle(token)
+
+    try:
+        handle = get_osfhandle(fd)
+    except OSError as e:
+        raise _WindowsAclUnreadable(f"no open Windows handle behind the descriptor ({e})") from e
+    if handle == -1:
+        raise _WindowsAclUnreadable("no open Windows handle behind the descriptor")
+    dacl = ctypes.c_void_p()
+    owner = ctypes.c_void_p()
+    descriptor = ctypes.c_void_p()
+    # SE_FILE_OBJECT = 1, OWNER_SECURITY_INFORMATION = 0x1, DACL_SECURITY_INFORMATION = 0x4.
+    rc = advapi32.GetSecurityInfo(handle, 1, 0x5, ctypes.byref(owner), None, ctypes.byref(dacl), None,
+                                  ctypes.byref(descriptor))
+    if rc != 0:
+        raise _WindowsAclUnreadable(f"GetSecurityInfo failed: {describe(rc)}")
+    try:
+        remedy = (f"cmd.exe:  icacls \"{path}\" /inheritance:r /grant:r \"%USERNAME%:R\"   "
+                  f"PowerShell:  icacls \"{path}\" /inheritance:r /grant:r \"${{env:USERNAME}}:R\"")
+        if not dacl.value:
+            return (f"{setting} {path!r} has no Windows DACL (a NULL DACL), which grants everyone full access. "
+                    f"FAT32 and exFAT report this for every file; a secret on such a volume has to move to "
+                    f"NTFS. Restrict it: {remedy}")
+        if not owner.value:
+            raise _WindowsAclUnreadable("GetSecurityInfo returned no owner")
+        owner_sid = sid_string(owner.value)
+        if owner_sid is None:
+            raise _WindowsAclUnreadable("ConvertSidToStringSidW failed for the owner SID")
+        allowed = {current_user_sid(), _SYSTEM_SID, _ADMINISTRATORS_SID}
+        if owner_sid not in allowed:
+            return (f"{setting} {path!r} is owned by {owner_sid}; only this user, SYSTEM and Administrators may "
+                    f"own a secret file, since its owner can rewrite its ACL. Take ownership: "
+                    f"cmd.exe:  icacls \"{path}\" /setowner \"%USERNAME%\"   "
+                    f"PowerShell:  icacls \"{path}\" /setowner \"${{env:USERNAME}}\"")
+        # ACL_SIZE_INFORMATION: AceCount, AclBytesInUse, AclBytesFree. AclSizeInformation = 2.
+        info = (wintypes.DWORD * 3)()
+        if not advapi32.GetAclInformation(dacl, info, ctypes.sizeof(info), 2):
+            raise _WindowsAclUnreadable(f"GetAclInformation failed: {describe(ctypes.get_last_error())}")
+        for index in range(info[0]):
+            ace = ctypes.c_void_p()
+            if not advapi32.GetAce(dacl, index, ctypes.byref(ace)):
+                raise _WindowsAclUnreadable(f"GetAce failed: {describe(ctypes.get_last_error())}")
+            header = ctypes.cast(ace, ctypes.POINTER(ctypes.c_ubyte))
+            ace_type, ace_flags = header[0], header[1]
+            if ace_flags & _INHERIT_ONLY_ACE:
+                continue    # does not apply to this object
+            if ace_type in _GRANT_ACE_TYPES:
+                sid = ctypes.c_void_p(ace.value + 8).value     # after ACE_HEADER and Mask
+            elif ace_type in _OBJECT_GRANT_ACE_TYPES:
+                flags = ctypes.cast(ace, ctypes.POINTER(wintypes.DWORD))[2]
+                offset = 12
+                if flags & _ACE_OBJECT_TYPE_PRESENT:
+                    offset += 16
+                if flags & _ACE_INHERITED_OBJECT_TYPE_PRESENT:
+                    offset += 16
+                sid = ctypes.c_void_p(ace.value + offset).value
+            elif ace_type in _OTHER_ACE_TYPES:
+                continue
+            else:
+                return (f"{setting} {path!r} has a Windows ACL entry of type {ace_type}, which this check cannot "
+                        f"evaluate; only entries for this user, SYSTEM and Administrators are allowed. "
+                        f"Restrict it: {remedy}")
+            trustee = sid_string(sid) or "<unreadable SID>"
+            if trustee == _OWNER_RIGHTS_SID:
+                continue    # stands for the file's owner, who is one of the allowed SIDs
+            if trustee not in allowed:
+                return (f"{setting} {path!r} gives Windows ACL access to {trustee}; only this user, SYSTEM and "
+                        f"Administrators may have access. Restrict it: {remedy}")
+        return None
+    finally:
+        if descriptor.value:
+            kernel32.LocalFree(descriptor)
+
+
+def not_writable_by_others(setting: str, path: str, mode: int, fd: int | None = None) -> str | None:
     """The rule for a public but trusted file, such as a key document: anyone may read it, only its owner may write.
 
     Windows has no group or other bits, so nothing is checked there.
@@ -174,7 +350,7 @@ def read_trusted_file(path: str, *, setting: str, max_bytes: int, mode_rule: Mod
         if not stat.S_ISREG(st.st_mode):
             raise refused(f"{setting} {path!r} is not a regular file")
         problem = (_owner_problem(setting, path, st.st_uid, "the file", owner_remedy) if require_owner else None) \
-            or mode_rule(setting, path, stat.S_IMODE(st.st_mode))
+            or mode_rule(setting, path, stat.S_IMODE(st.st_mode), fd)
         if problem:
             raise refused(problem)
         chunks, remaining = [], max_bytes + 1

@@ -149,6 +149,7 @@ class Classification(_SessionTest):
         self.assertEqual((decision, calls), (NoAnswer("missing_session_id"), 0))
         self.assertEqual(list(self.cache.glob("*")), [])
 
+    @unittest.skipIf(os.name == "nt", "chmod cannot make a file's Windows ACL grant access to others")
     def test_a_secret_that_cannot_be_loaded_refuses_the_session(self) -> None:
         secret_file = self.cache / "hmac.key"
         secret_file.write_text(SECRET)
