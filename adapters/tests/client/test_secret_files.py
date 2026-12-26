@@ -297,6 +297,12 @@ class WindowsUnreadableAcl(unittest.TestCase):
             self.assertIsNone(owner_only(SETTING, "C:/key", 0o666, 0))
         self.assertIn("was not checked", "".join(c.args[0] for c in stderr.write.call_args_list))
 
+    def test_the_opt_in_does_not_skip_a_reported_acl_problem(self) -> None:
+        with mock.patch.dict(os.environ, {_secrets._ALLOW_UNCHECKED_ENV: "1"}), \
+                mock.patch.object(_secrets, "_windows_acl_problem", return_value="S-1-1-0 has access"):
+            problem = owner_only(SETTING, "C:/key", 0o666, 0)
+        self.assertEqual(problem, "S-1-1-0 has access")
+
     def test_no_descriptor_is_not_checked_either(self) -> None:
         with mock.patch.dict(os.environ, {_secrets._ALLOW_UNCHECKED_ENV: ""}):
             problem = owner_only(SETTING, "C:/key", 0o666)
@@ -359,11 +365,27 @@ class WindowsAcl(unittest.TestCase):
             with self.subTest(sid=sid), self.assertRaisesRegex(Refused, sid):
                 read(path)
 
+    def test_the_opt_in_does_not_override_a_readable_acl(self) -> None:
+        path = self.write()
+        self.icacls(path, "/inheritance:r", "/grant:r", f"*{self.user_sid}:F", "/grant", "*S-1-1-0:R")
+        with mock.patch.dict(os.environ, {_secrets._ALLOW_UNCHECKED_ENV: "1"}), \
+                self.assertRaisesRegex(Refused, "S-1-1-0"):
+            read(path)
+
     def test_access_inherited_from_the_directory_is_refused(self) -> None:
         shared = os.path.join(self.dir, "inherited")
         os.mkdir(shared)
         self.icacls(shared, "/inheritance:r", "/grant:r", f"*{self.user_sid}:(OI)(CI)F",
                     "/grant", "*S-1-1-0:(OI)(CI)(RX)")
+        path = self.write(directory=shared)
+        with self.assertRaisesRegex(Refused, "S-1-1-0"):
+            read(path)
+
+    def test_an_inherited_entry_after_the_user_is_refused(self) -> None:
+        shared = os.path.join(self.dir, "inherited-last")
+        os.mkdir(shared)
+        self.icacls(shared, "/inheritance:r", "/grant:r", "*S-1-1-0:(OI)(CI)(RX)",
+                    f"*{self.user_sid}:(OI)(CI)F")
         path = self.write(directory=shared)
         with self.assertRaisesRegex(Refused, "S-1-1-0"):
             read(path)
