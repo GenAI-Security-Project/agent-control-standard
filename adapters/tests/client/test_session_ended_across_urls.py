@@ -6,6 +6,7 @@ same URL, instead of reusing the id of the session that ended.
 from __future__ import annotations
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 from acs.client import _handshake
@@ -31,7 +32,7 @@ class EndedSessionAcrossUrls(unittest.TestCase):
         self.assertNotEqual(resumed, "host-1")
         self.assertEqual(resumed, current_session_id("host-1", URL_A))
     def test_each_end_moves_to_a_new_id_on_any_url(self) -> None:
-        first = current_session_id("host-1", URL_A) 
+        first = current_session_id("host-1", URL_A)
         mark_session_ended(first, URL_A)
         second = current_session_id("host-1", URL_B)
         mark_session_ended(second, URL_B)
@@ -49,6 +50,15 @@ class EndedSessionAcrossUrls(unittest.TestCase):
         self.assertNotEqual(current_session_id("host-1", URL_A), "host-1")
         self.assertNotEqual(current_session_id("host-1", URL_B), "host-1")
 
+    def test_old_markers_are_found_from_another_url_once_for_each_generation_that_ended_under_them(self) -> None:
+        first = "host-3"
+        second = str(uuid.uuid5(uuid.NAMESPACE_URL, "acs-session:host-3:1"))
+        for ended in (first, second):
+            Path(f"{_handshake._handshake_cache_path(ended, URL_A)}.ended").touch()
+        for expected in (first, second):
+            self.assertEqual(current_session_id("host-3", URL_B), expected)
+            self.assertTrue(mark_session_ended(expected, URL_B))
+        self.assertNotIn(current_session_id("host-3", URL_B), (first, second))
     def test_another_host_session_is_not_affected(self) -> None:
         mark_session_ended("host-1", URL_A)
         self.assertEqual(current_session_id("host-2", URL_B), "host-2")
