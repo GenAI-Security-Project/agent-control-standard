@@ -112,7 +112,8 @@ def _ended(session_id: str) -> Path:
 def _has_ended(session_id: str, guardian_url: str) -> bool:
     # The marker used to be keyed by session id and Guardian URL; one written that way still counts on its own URL.
     # A session that ended under the old key and first resumes on another URL is not found, because the old file name
-    # hashes the URL; it continues under the ended id once for each generation that ended under the old key, and the next\n    # end of each writes the new marker.
+    # hashes the URL; it continues under the ended id once for each generation that ended under the old key, and the next
+    # end of each writes the new marker.
     legacy = Path(f"{_handshake_cache_path(session_id, guardian_url)}.ended")
     return _ended(session_id).exists() or legacy.exists()
 
