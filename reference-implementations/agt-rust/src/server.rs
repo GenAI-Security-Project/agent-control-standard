@@ -20,14 +20,18 @@ use sha2::{Digest, Sha256};
 use std::{
     io::{self, Write},
     net::SocketAddr,
+    panic::{catch_unwind, AssertUnwindSafe},
     path::PathBuf,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::Semaphore;
 
 /// §10.3 RECOMMENDED default for `skew_window_ms`.
 pub const DEFAULT_SKEW_WINDOW_MS: u64 = 300_000;
+
+/// Maximum characters copied per identifier into an `envelope_summary` record.
+const SUMMARY_ID_MAX_CHARS: usize = 128;
 
 /// Paths and the negotiated failure posture for the Rust Guardian.
 pub struct GuardianConfig {
@@ -100,6 +104,11 @@ pub struct Guardian {
     advertised_timeout_ms: u64,
 }
 
+enum StepEvaluation {
+    Decided(Value),
+    SessionBusy,
+}
+
 impl Guardian {
     /// Validate configuration and initialize AGT before accepting requests.
     pub fn new(config: GuardianConfig) -> Result<Arc<Self>, String> {
@@ -164,13 +173,14 @@ impl Guardian {
     /// Answer one parsed request. `busy` means no evaluation slot freed up in
     /// time: the request is still authenticated, recorded and answered, but
     /// with a denial instead of an evaluation.
-    fn respond(&self, raw: Value, busy: bool) -> Value {
+    fn respond(&self, raw: Value, busy: bool, remaining_queue: Duration) -> Value {
         let method = raw.get("method").and_then(Value::as_str).map(str::to_owned);
+        let is_ping = method.as_deref() == Some("system/ping");
         // §10: verify every request except system/ping when keys are configured.
         // Ping stays outside the authenticated channel, so a liveness probe
         // works during a key-resolution failure and its answer is never signed.
-        let verification = (!self.hmac_keys.is_empty() && method.as_deref() != Some("system/ping"))
-            .then(|| verify_request(&self.hmac_keys, &raw));
+        let verification =
+            (!self.hmac_keys.is_empty() && !is_ping).then(|| verify_request(&self.hmac_keys, &raw));
         // A response is signed with the key and key_id of the request it
         // answers. A request that did not verify gets an unsigned answer.
         let sign = |mut response: Value| {
@@ -179,22 +189,43 @@ impl Guardian {
             }
             response
         };
-        // A request that failed verification is recorded in a bounded summary,
-        // so unauthenticated traffic cannot spend the audit budget on bodies.
+        // Requests that failed verification and unauthenticated system/ping
+        // probes are recorded as bounded summaries, so unauthenticated traffic
+        // cannot spend the audit budget on bodies or oversized identifiers.
         let unverified = matches!(verification, Some(Verification::Rejected(_)));
-        if !self.session_log.available()
+        let request_summary = if unverified {
+            Some("request failed signature verification")
+        } else if is_ping {
+            Some("system/ping is recorded as a summary")
+        } else {
+            None
+        };
+        // §17.1: system/ping must not return an ACS-specific error (-32020) when
+        // the audit log is full or unavailable.
+        if is_ping {
+            let _ = self.write_envelope("request", &raw, method.as_deref(), request_summary);
+        } else if !self.session_log.available()
             || self
-                .write_envelope("request", &raw, method.as_deref(), unverified)
+                .write_envelope("request", &raw, method.as_deref(), request_summary)
                 .is_err()
         {
             return sign(audit_failure(&raw));
         }
-        let mut response = if busy {
-            busy_response(&raw)
-        } else {
-            self.dispatch(&raw, verification.as_ref())
+        let mut response = match catch_unwind(AssertUnwindSafe(|| {
+            if busy && !is_ping {
+                busy_response(&raw)
+            } else {
+                self.dispatch(&raw, verification.as_ref(), remaining_queue)
+            }
+        })) {
+            Ok(response) => response,
+            Err(_) => deny_step_or_fail(
+                &raw,
+                "guardian failed to handle the request",
+                "evaluation_failed",
+            ),
         };
-        if !self.session_log.available() {
+        if !is_ping && !self.session_log.available() {
             response = audit_failure(&raw);
         }
         let response = sign(response);
@@ -204,8 +235,17 @@ impl Guardian {
                 "guardian sent a response that fails response-envelope.json: {error}"
             );
         }
-        if self
-            .write_envelope("response", &response, method.as_deref(), false)
+        let response_summary = if unverified {
+            Some("response to request that failed signature verification")
+        } else if is_ping {
+            Some("system/ping is recorded as a summary")
+        } else {
+            None
+        };
+        if is_ping {
+            let _ = self.write_envelope("response", &response, method.as_deref(), response_summary);
+        } else if self
+            .write_envelope("response", &response, method.as_deref(), response_summary)
             .is_err()
         {
             return sign(audit_failure(&raw));
@@ -213,7 +253,42 @@ impl Guardian {
         response
     }
 
-    fn dispatch(&self, raw: &Value, verification: Option<&Verification>) -> Value {
+    fn worker_failure_response(&self, raw: &Value, message: &str) -> Value {
+        let method = raw.get("method").and_then(Value::as_str);
+        let is_ping = method == Some("system/ping");
+        let verification =
+            (!self.hmac_keys.is_empty() && !is_ping).then(|| verify_request(&self.hmac_keys, raw));
+        let sign = |mut response: Value| {
+            if let Some(Verification::Verified(key)) = &verification {
+                sign_response(key, &mut response);
+            }
+            response
+        };
+        let unverified = matches!(verification, Some(Verification::Rejected(_)));
+        let summary = if unverified {
+            Some("response to request that failed signature verification")
+        } else if is_ping {
+            Some("system/ping is recorded as a summary")
+        } else {
+            None
+        };
+        let response = sign(deny_step_or_fail(raw, message, "evaluation_failed"));
+        if !is_ping
+            && self
+                .write_envelope("response", &response, method, summary)
+                .is_err()
+        {
+            return sign(audit_failure(raw));
+        }
+        response
+    }
+
+    fn dispatch(
+        &self,
+        raw: &Value,
+        verification: Option<&Verification>,
+        remaining_queue: Duration,
+    ) -> Value {
         let id = rpc_id(raw);
         if let Err(message) = self.schemas.validate_request(raw) {
             if raw
@@ -276,8 +351,9 @@ impl Guardian {
                 Some(json!({"method": method})),
             );
         }
-        match self.evaluate(raw) {
-            Ok(decision) => success(id, decision),
+        match self.evaluate(raw, remaining_queue) {
+            Ok(StepEvaluation::Decided(decision)) => success(id, decision),
+            Ok(StepEvaluation::SessionBusy) => busy_response(raw),
             Err(message) => {
                 let message = sanitize(&message);
                 if let Some(decision) = deny_on_failure(raw, &message, "evaluation_failed") {
@@ -347,15 +423,20 @@ impl Guardian {
         }
     }
 
-    /// Evaluate one step while holding its session's lock, so the labels it
-    /// reads and the labels it writes back are not interleaved with another
-    /// step of the same session.
-    fn evaluate(&self, raw: &Value) -> Result<Value, String> {
+    /// Evaluate one step while holding its session's lock, waiting at most
+    /// `lock_timeout` (the remaining queue budget) so the labels it reads and
+    /// writes back are never interleaved and slow sessions stay within deadline.
+    fn evaluate(&self, raw: &Value, lock_timeout: Duration) -> Result<StepEvaluation, String> {
         let session_id = raw["params"]["metadata"]["session_id"]
             .as_str()
             .ok_or("missing session_id")?;
-        self.session_locks
-            .run(session_id, || self.evaluate_step(raw))?
+        match self
+            .session_locks
+            .run_with_timeout(session_id, lock_timeout, || self.evaluate_step(raw))?
+        {
+            Some(result) => result.map(StepEvaluation::Decided),
+            None => Ok(StepEvaluation::SessionBusy),
+        }
     }
 
     fn evaluate_step(&self, raw: &Value) -> Result<Value, String> {
@@ -433,46 +514,50 @@ impl Guardian {
         Ok(Value::Object(decision))
     }
 
-    /// Record an envelope. A `summary` record, or any record too large for a
-    /// log segment, keeps the identifiers and a SHA-256 digest of the envelope
-    /// instead of its body, so the exchange is still on record.
+    /// Record an envelope. A `summary_reason` record, or any record too large
+    /// for a log segment, keeps truncated identifiers and a SHA-256 digest of
+    /// the envelope instead of its body, so the exchange is still on record.
     fn write_envelope(
         &self,
         direction: &str,
         envelope: &Value,
         method: Option<&str>,
-        summary: bool,
+        summary_reason: Option<&str>,
     ) -> Result<(), String> {
         let limit = self.envelope_log.max_record_bytes();
         self.envelope_log.append(|seq| {
-            let mut record = json!({
-                "seq": seq,
-                "recorded_at": timestamp(),
-                "direction": direction,
-                "method": method,
-                "rpc_id": rpc_id(envelope),
-                "envelope": envelope,
-            });
-            let full = serde_json::to_vec(&record).map_err(|error| error.to_string())?;
-            let oversized = u64::try_from(full.len()).map_or(true, |bytes| bytes > limit);
-            if !summary && !oversized {
-                return Ok(full);
+            let recorded_at = timestamp();
+            if summary_reason.is_none() {
+                let record = json!({
+                    "seq": seq,
+                    "recorded_at": recorded_at,
+                    "direction": direction,
+                    "method": method,
+                    "rpc_id": rpc_id(envelope),
+                    "envelope": envelope,
+                });
+                let full = serde_json::to_vec(&record).map_err(|error| error.to_string())?;
+                if u64::try_from(full.len()).is_ok_and(|bytes| bytes <= limit) {
+                    return Ok(full);
+                }
             }
             let body = serde_json::to_vec(envelope).map_err(|error| error.to_string())?;
-            let object = record.as_object_mut().ok_or("audit record is not an object")?;
-            object.remove("envelope");
-            object.insert(
-                "envelope_summary".into(),
-                json!({
-                    "reason": if summary { "request failed signature verification" } else { "envelope exceeds the audit segment limit" },
+            let summary = json!({
+                "seq": seq,
+                "recorded_at": recorded_at,
+                "direction": direction,
+                "method": method,
+                "rpc_id": bounded_rpc_id(envelope),
+                "envelope_summary": {
+                    "reason": summary_reason.unwrap_or("envelope exceeds the audit segment limit"),
                     "bytes": body.len(),
                     "sha256": format!("{:x}", Sha256::digest(&body)),
-                    "request_id": envelope.pointer("/params/request_id"),
-                    "session_id": envelope.pointer("/params/metadata/session_id"),
-                    "key_id": envelope.pointer("/params/signature/key_id"),
-                }),
-            );
-            serde_json::to_vec(&record).map_err(|error| error.to_string())
+                    "request_id": bounded_str(envelope.pointer("/params/request_id")),
+                    "session_id": bounded_str(envelope.pointer("/params/metadata/session_id")),
+                    "key_id": bounded_str(envelope.pointer("/params/signature/key_id")),
+                },
+            });
+            serde_json::to_vec(&summary).map_err(|error| error.to_string())
         })
     }
 
@@ -504,7 +589,7 @@ async fn handle(State(guardian): State<Arc<Guardian>>, request: Request<Body>) -
                 &format!("request body exceeds the {limit}-byte limit"),
                 None,
             );
-            let _ = guardian.write_envelope("response", &response, None, false);
+            let _ = guardian.write_envelope("response", &response, None, None);
             return Json(response);
         }
     };
@@ -512,15 +597,15 @@ async fn handle(State(guardian): State<Arc<Guardian>>, request: Request<Body>) -
         Ok(raw) => raw,
         Err(_) => {
             let response = failure(Value::Null, -32700, "Parse error", None);
-            let _ = guardian.write_envelope("response", &response, None, false);
+            let _ = guardian.write_envelope("response", &response, None, None);
             return Json(response);
         }
     };
-    let id = rpc_id(&raw);
-    let method = raw.get("method").and_then(Value::as_str).map(str::to_owned);
-    let on_failure = Arc::clone(&guardian);
-    // Wait at most queue_timeout for an evaluation slot. A request that does
-    // not get one is still recorded and answered, with a denial.
+    let on_failure_guardian = Arc::clone(&guardian);
+    let on_failure_raw = raw.clone();
+    // Share queue_timeout across acquiring a global evaluation slot and waiting
+    // for the session's turn so the total wait stays inside the advertised deadline.
+    let queue_started = Instant::now();
     let slot = tokio::time::timeout(
         guardian.queue_timeout,
         Arc::clone(&guardian.slots).acquire_owned(),
@@ -528,24 +613,51 @@ async fn handle(State(guardian): State<Arc<Guardian>>, request: Request<Body>) -
     .await
     .ok()
     .and_then(Result::ok);
+    let remaining_queue = guardian
+        .queue_timeout
+        .saturating_sub(queue_started.elapsed());
     let busy = slot.is_none();
     match tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        guardian.respond(raw, busy)
+        guardian.respond(raw, busy, remaining_queue)
     })
     .await
     {
         Ok(response) => Json(response),
         Err(error) => {
-            let response = failure(
-                id,
-                -32020,
-                &format!("guardian failed to handle the request: {error}"),
-                None,
-            );
-            let _ = on_failure.write_envelope("response", &response, method.as_deref(), false);
-            Json(response)
+            let message = format!("guardian failed to handle the request: {error}");
+            Json(on_failure_guardian.worker_failure_response(&on_failure_raw, &message))
         }
+    }
+}
+
+fn truncate_str(value: &str) -> &str {
+    let end = value
+        .char_indices()
+        .nth(SUMMARY_ID_MAX_CHARS)
+        .map_or(value.len(), |(index, _)| index);
+    &value[..end]
+}
+
+fn bounded_str(value: Option<&Value>) -> Value {
+    match value.and_then(Value::as_str) {
+        Some(text) => json!(truncate_str(text)),
+        None => Value::Null,
+    }
+}
+
+fn bounded_rpc_id(raw: &Value) -> Value {
+    match raw.get("id") {
+        Some(Value::String(id)) => json!(truncate_str(id)),
+        Some(Value::Number(id)) => {
+            let text = id.to_string();
+            if text.len() <= SUMMARY_ID_MAX_CHARS {
+                json!(id)
+            } else {
+                json!(truncate_str(&text))
+            }
+        }
+        _ => Value::Null,
     }
 }
 
@@ -626,4 +738,79 @@ fn timestamp() -> String {
 
 fn sanitize(message: &str) -> String {
     message.replace(env!("CARGO_MANIFEST_DIR"), "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        bounded_rpc_id, bounded_str, Guardian, GuardianConfig, HmacKeyring, SUMMARY_ID_MAX_CHARS,
+    };
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use serde_json::json;
+
+    #[test]
+    fn summary_identifiers_are_truncated_on_character_boundaries() {
+        let oversized = json!(format!("{}é", "a".repeat(SUMMARY_ID_MAX_CHARS)));
+        let truncated = bounded_str(Some(&oversized));
+        assert_eq!(
+            truncated.as_str().unwrap().chars().count(),
+            SUMMARY_ID_MAX_CHARS
+        );
+
+        let raw = json!({"id": "x".repeat(5000)});
+        assert_eq!(
+            bounded_rpc_id(&raw).as_str().unwrap().len(),
+            SUMMARY_ID_MAX_CHARS
+        );
+    }
+
+    #[test]
+    fn worker_failure_answers_a_verified_step_with_a_signed_denial() {
+        let logs = tempfile::tempdir().unwrap();
+        let mut keys = HmacKeyring::default();
+        keys.insert_base64("2026-11", &STANDARD.encode([0x44u8; 32]))
+            .unwrap();
+        let mut config = GuardianConfig::from_repo();
+        config.envelope_log = Some(logs.path().join("envelopes.jsonl"));
+        config.session_log = Some(logs.path().join("sessions.jsonl"));
+        config.hmac_keys = keys.clone();
+        let guardian = Guardian::new(config).unwrap();
+
+        let session_id = "6ccc72b8-a167-5573-b3ea-a310262ea93f";
+        let mut step = json!({
+            "jsonrpc": "2.0",
+            "method": "steps/toolCallRequest",
+            "id": "panic-step-1",
+            "params": {
+                "acs_version": "0.1.0",
+                "request_id": "e1f2a3b4-0001-4000-8000-000000000001",
+                "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                "metadata": {"agent_id": "claude-code", "session_id": session_id},
+                "payload": {
+                    "tool": {"name": "Bash"},
+                    "arguments": {"command": {"value": "ls"}},
+                    "raw_command": "ls"
+                }
+            }
+        });
+        keys.sign_request("2026-11", &mut step).unwrap();
+
+        let response = guardian.worker_failure_response(&step, "simulated worker panic");
+        assert_eq!(response["result"]["decision"], "deny", "{response}");
+        assert_eq!(
+            response["result"]["reason_codes"],
+            json!(["evaluation_failed"])
+        );
+        keys.verify_response(session_id, &response)
+            .expect("panic denial must be signed");
+
+        let hello = json!({
+            "jsonrpc": "2.0",
+            "method": "handshake/hello",
+            "id": "panic-hello-1",
+            "params": {"acs_version": "0.1.0", "request_id": "hello-1"}
+        });
+        let non_step = guardian.worker_failure_response(&hello, "simulated worker panic");
+        assert_eq!(non_step["error"]["code"], -32020, "{non_step}");
+    }
 }

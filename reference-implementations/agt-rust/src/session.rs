@@ -4,7 +4,8 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
     io::{self, Write},
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
+    time::{Duration, Instant},
 };
 
 #[derive(Clone)]
@@ -115,6 +116,12 @@ impl SessionStore {
     }
 }
 
+#[derive(Default)]
+struct SessionTurn {
+    busy: Mutex<bool>,
+    ready: Condvar,
+}
+
 /// One lock per active session, so the steps of a session run one at a time.
 ///
 /// A step reads the session's labels, evaluates policy, then replaces the
@@ -123,28 +130,91 @@ impl SessionStore {
 /// Steps of different sessions still run in parallel. An entry is removed when
 /// its last holder finishes, so the map holds only sessions with a step in flight.
 #[derive(Default)]
-pub(crate) struct SessionLocks(Mutex<HashMap<String, Arc<Mutex<()>>>>);
+pub(crate) struct SessionLocks(Mutex<HashMap<String, Arc<SessionTurn>>>);
+
+struct TurnGuard<'a> {
+    locks: &'a SessionLocks,
+    session_id: &'a str,
+    turn: Arc<SessionTurn>,
+}
+
+impl Drop for TurnGuard<'_> {
+    fn drop(&mut self) {
+        let Ok(mut locks) = self.locks.0.lock() else {
+            if let Ok(mut busy) = self.turn.busy.lock() {
+                *busy = false;
+                self.turn.ready.notify_one();
+            }
+            return;
+        };
+        if let Ok(mut busy) = self.turn.busy.lock() {
+            *busy = false;
+            self.turn.ready.notify_one();
+        }
+        // Two references remain when no other step holds or awaits this lock:
+        // the map's and this guard's. Others clone it only under the map lock.
+        if locks
+            .get(self.session_id)
+            .is_some_and(|entry| Arc::strong_count(entry) == 2)
+        {
+            locks.remove(self.session_id);
+        }
+    }
+}
 
 impl SessionLocks {
-    pub(crate) fn run<T>(&self, session_id: &str, step: impl FnOnce() -> T) -> Result<T, String> {
-        let lock = {
+    fn cleanup_if_idle(&self, session_id: &str, turn: &Arc<SessionTurn>) {
+        if let Ok(mut locks) = self.0.lock() {
+            let idle = turn.busy.lock().is_ok_and(|busy| !*busy);
+            if idle
+                && locks
+                    .get(session_id)
+                    .is_some_and(|entry| Arc::strong_count(entry) == 2)
+            {
+                locks.remove(session_id);
+            }
+        }
+    }
+
+    /// Run `step` once the session lock is free, waiting at most `timeout`.
+    /// Returns `Ok(None)` when the session stays busy past `timeout`.
+    pub(crate) fn run_with_timeout<T>(
+        &self,
+        session_id: &str,
+        timeout: Duration,
+        step: impl FnOnce() -> T,
+    ) -> Result<Option<T>, String> {
+        let turn = {
             let mut locks = self.0.lock().map_err(|error| error.to_string())?;
             Arc::clone(locks.entry(session_id.to_owned()).or_default())
         };
-        let result = {
-            let _turn = lock.lock().map_err(|error| error.to_string())?;
-            step()
-        };
-        let mut locks = self.0.lock().map_err(|error| error.to_string())?;
-        // Two references remain when no other step holds or awaits this lock:
-        // the map's and this call's. Others clone it only under the map lock.
-        if locks
-            .get(session_id)
-            .is_some_and(|entry| Arc::strong_count(entry) == 2)
-        {
-            locks.remove(session_id);
+        let deadline = Instant::now() + timeout;
+        let mut busy = turn.busy.lock().map_err(|error| error.to_string())?;
+        while *busy {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                drop(busy);
+                self.cleanup_if_idle(session_id, &turn);
+                return Ok(None);
+            };
+            let (guard, waited) = turn
+                .ready
+                .wait_timeout(busy, remaining)
+                .map_err(|error| error.to_string())?;
+            busy = guard;
+            if *busy && waited.timed_out() {
+                drop(busy);
+                self.cleanup_if_idle(session_id, &turn);
+                return Ok(None);
+            }
         }
-        Ok(result)
+        *busy = true;
+        drop(busy);
+        let _guard = TurnGuard {
+            locks: self,
+            session_id,
+            turn,
+        };
+        Ok(Some(step()))
     }
 }
 
@@ -152,7 +222,7 @@ impl SessionLocks {
 mod tests {
     use super::{SessionLocks, SessionStore, MAX_SESSIONS};
     use sha2::{Digest, Sha256};
-    use std::sync::Arc;
+    use std::{sync::Arc, time::Duration};
 
     #[test]
     fn replace_labels_recreates_an_evicted_session_and_keeps_it_bounded() {
@@ -250,19 +320,50 @@ mod tests {
             for index in 0..8 {
                 let (locks, labels) = (&locks, &labels);
                 scope.spawn(move || {
-                    locks
-                        .run("session", || {
+                    let outcome = locks
+                        .run_with_timeout("session", Duration::from_secs(5), || {
                             // Read, evaluate, then replace: the lost-update shape.
                             let mut copy = labels.lock().unwrap().clone();
-                            std::thread::sleep(std::time::Duration::from_millis(5));
+                            std::thread::sleep(Duration::from_millis(5));
                             copy.push(index);
                             *labels.lock().unwrap() = copy;
                         })
                         .unwrap();
+                    assert!(outcome.is_some(), "5 s budget covers 8 x 5 ms steps");
                 });
             }
         });
         assert_eq!(labels.lock().unwrap().len(), 8, "no update was lost");
+        assert!(locks.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn session_lock_times_out_when_an_earlier_step_holds_the_session() {
+        let locks = SessionLocks::default();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let locks_ref = &locks;
+        std::thread::scope(|scope| {
+            let holder = scope.spawn(move || {
+                locks_ref
+                    .run_with_timeout("busy-session", Duration::from_secs(1), move || {
+                        entered_tx.send(()).unwrap();
+                        release_rx.recv().unwrap();
+                    })
+                    .unwrap()
+            });
+            entered_rx.recv().unwrap();
+            let waiter = locks
+                .run_with_timeout("busy-session", Duration::from_millis(20), || 42)
+                .unwrap();
+            assert_eq!(waiter, None, "waiter exceeding budget must time out");
+            let other = locks
+                .run_with_timeout("other-session", Duration::from_millis(20), || 7)
+                .unwrap();
+            assert_eq!(other, Some(7), "another session still runs immediately");
+            release_tx.send(()).unwrap();
+            assert_eq!(holder.join().unwrap(), Some(()));
+        });
         assert!(locks.0.lock().unwrap().is_empty());
     }
 }

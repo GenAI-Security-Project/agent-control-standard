@@ -695,5 +695,113 @@ async fn non_step_methods_are_never_answered_with_a_step_decision() {
     let response = post(&url, &hello).await;
     assert!(response.get("result").is_none(), "{response}");
     assert_eq!(response["error"]["code"], -32020, "{response}");
+
+    // §17.1: system/ping skips the audit gate and still answers allow when full.
+    let ping = post(
+        &url,
+        &request(
+            "system/ping",
+            json!({"echo": "still-alive"}),
+            "d1e2f3a4-0002-4000-8000-000000000002",
+        ),
+    )
+    .await;
+    assert!(ping.get("error").is_none(), "{ping}");
+    assert_eq!(ping["result"]["decision"], "allow", "{ping}");
+    assert_eq!(ping["result"]["payload"]["status"], "ok");
+    assert_eq!(ping["result"]["payload"]["echo"], "still-alive");
+    server.abort();
+}
+
+#[tokio::test]
+async fn unsigned_oversized_ids_and_padded_pings_keep_audit_growth_bounded() {
+    let logs = tempfile::tempdir().unwrap();
+    let envelopes = logs.path().join("envelopes.jsonl");
+    let mut config = GuardianConfig::from_repo();
+    config.envelope_log = Some(envelopes.clone());
+    config.session_log = Some(logs.path().join("sessions.jsonl"));
+    config.hmac_keys = keyring();
+    let (url, server) = serve_guardian(config).await;
+
+    let big_id = "i".repeat(300_000);
+    let big_req = "r".repeat(300_000);
+    let big_sess = "s".repeat(300_000);
+    let big_key = "k".repeat(30_000);
+    let mut unsigned_step = ls_step("placeholder");
+    unsigned_step["id"] = json!(big_id);
+    unsigned_step["params"]["request_id"] = json!(big_req);
+    unsigned_step["params"]["metadata"]["session_id"] = json!(big_sess);
+    unsigned_step["params"]["signature"] = json!({
+        "algorithm": "HMAC-SHA256",
+        "key_id": big_key,
+        "value": "bad"
+    });
+
+    let rejected = post(&url, &unsigned_step).await;
+    assert_eq!(rejected["result"]["decision"], "deny", "{rejected}");
+    assert!(rejected["result"].get("signature").is_none(), "{rejected}");
+    let after_unsigned = std::fs::metadata(&envelopes).unwrap().len();
+    assert!(
+        after_unsigned < 2_048,
+        "unsigned oversized-id exchange grew log by {after_unsigned} bytes"
+    );
+
+    let mut padded_ping = request(
+        "system/ping",
+        json!({"echo": "probe"}),
+        "f1a2b3c4-0001-4000-8000-000000000001",
+    );
+    padded_ping["params"]["metadata"]["padding"] = json!("p".repeat(900_000));
+    let ping_res = post(&url, &padded_ping).await;
+    assert_eq!(ping_res["result"]["decision"], "allow", "{ping_res}");
+    let after_ping = std::fs::metadata(&envelopes).unwrap().len();
+    let ping_growth = after_ping - after_unsigned;
+    assert!(
+        ping_growth < 2_048,
+        "padded system/ping exchange grew log by {ping_growth} bytes"
+    );
+
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_steps_in_one_session_honor_the_queue_timeout_budget() {
+    let logs = tempfile::tempdir().unwrap();
+    let mut config = unsigned_config();
+    config.envelope_log = Some(logs.path().join("envelopes.jsonl"));
+    config.session_log = Some(logs.path().join("sessions.jsonl"));
+    // Ample global slots so contention happens on the single session lock.
+    config.max_concurrent_requests = 32;
+    config.queue_timeout_ms = 1;
+    let (url, server) = serve_guardian(config).await;
+    let ids = [
+        "c1b2c3d4-0001-4000-8000-000000000001",
+        "c1b2c3d4-0002-4000-8000-000000000002",
+        "c1b2c3d4-0003-4000-8000-000000000003",
+        "c1b2c3d4-0004-4000-8000-000000000004",
+        "c1b2c3d4-0005-4000-8000-000000000005",
+        "c1b2c3d4-0006-4000-8000-000000000006",
+        "c1b2c3d4-0007-4000-8000-000000000007",
+        "c1b2c3d4-0008-4000-8000-000000000008",
+    ];
+    let responses = futures_join(ids.iter().map(|id| {
+        let url = url.clone();
+        let step = ls_step(id);
+        async move { post(&url, &step).await }
+    }))
+    .await;
+    let mut busy = 0;
+    for response in &responses {
+        let decision = response["result"]["decision"].as_str();
+        assert!(matches!(decision, Some("allow" | "deny")), "{response}");
+        if response["result"]["reason_codes"] == json!(["guardian_busy"]) {
+            busy += 1;
+        }
+    }
+    assert!(
+        busy > 0,
+        "one session lock and a 1 ms queue budget must turn stacked same-session steps away"
+    );
+    assert!(busy < ids.len(), "the step holding the session lock runs");
     server.abort();
 }

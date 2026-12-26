@@ -62,13 +62,13 @@ A malformed, short or duplicated secret stops startup. Error messages name the `
 
 Without any secret, the Guardian refuses to start. `ACS_ALLOW_UNSIGNED=1` lets it run unsigned for local testing, with a warning at startup; it then neither verifies nor signs. CI uses that setting only for the side-by-side comparison with the TypeScript Guardian. It is not ACS-Core.
 
-**`system/ping`.** Ping always answers `allow` with `status`, `server_timestamp` and any `echo`. It is not signed, not checked for a signature, timestamp or replay, and not written to the session chain.
+**`system/ping`.** Ping always answers `allow` with `status`, `server_timestamp` and any `echo`. It is not signed, not checked for a signature, timestamp or replay, and not written to the session chain. Ping requests and responses are recorded as bounded envelope summaries on a best-effort basis and skip the audit failure gate, so liveness probes never spend the audit budget on bodies or return `-32020` when the log is full (§17.1).
 
 **Independent checks.** Unit tests reproduce the §10 example key, the RFC 8785 canonicalization example, and a request signature computed with Python's standard library rather than this Guardian's signer. Requests are parsed with exact float rounding (`serde_json`'s `float_roundtrip`), so a number canonicalizes as the signer's JavaScript or Python runtime prints it.
 
 ## Request limits
 
-A request waits for one of `ACS_MAX_CONCURRENT_REQUESTS` evaluation slots (default 64) for at most `ACS_QUEUE_TIMEOUT_MS` (default 1000). A step that gets no slot in time is answered with an honoured `deny` (`reason_codes: ["guardian_busy"]`), signed if its request verified, and both envelopes are recorded. Another method gets a `-32020` error instead. The handshake deadline includes the queue timeout. `ACS_MAX_REQUEST_BYTES` (default 1048576) caps the body; a larger body cannot be parsed into a step, so it gets a `-32010` error.
+A request shares `ACS_QUEUE_TIMEOUT_MS` (default 1000) across waiting for one of `ACS_MAX_CONCURRENT_REQUESTS` evaluation slots (default 64) and acquiring its session's lock. A step that gets either too late is answered with an honoured `deny` (`reason_codes: ["guardian_busy"]`), signed if its request verified, and both envelopes are recorded. An unexpected evaluation panic on a `steps/*` method is likewise converted into an honoured (and signed, if verified) `deny` (`reason_codes: ["evaluation_failed"]`) rather than an unsigned JSON-RPC error. Another method gets a `-32020` error instead. The handshake deadline includes the queue timeout. `ACS_MAX_REQUEST_BYTES` (default 1048576) caps the body; a larger body cannot be parsed into a step, so it gets a `-32010` error.
 
 Steps of one session run one at a time. A step reads the session's information-flow labels, evaluates policy, and writes the propagated labels back while holding that session's lock, so a concurrent step cannot overwrite them. Steps of different sessions run in parallel.
 
@@ -81,9 +81,10 @@ has a maximum segment size of 8 MiB and retains at most five files, including th
 active file: 40 MiB per sink and 80 MiB in total. `ACS_LOG_MAX_BYTES` and
 `ACS_LOG_MAX_FILES` configure those positive limits. The newline counts towards
 the size limit. An envelope whose record would not fit in one segment is
-recorded as a summary instead: its identifiers, size and SHA-256 digest. A request
-that fails signature verification is always recorded as such a summary, so
-unauthenticated traffic cannot spend the audit budget on request bodies. Each
+recorded as a summary instead: its identifiers (truncated to 128 characters each),
+size and SHA-256 digest. Exchanges that fail signature verification and `system/ping`
+probes are always recorded as such bounded summaries, so unauthenticated traffic
+cannot spend the audit budget on request bodies or oversized identifiers. Each
 summary still costs a few hundred bytes, so sustained unauthenticated traffic can
 still fill the retained segments.
 
