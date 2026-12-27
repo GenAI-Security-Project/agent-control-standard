@@ -98,7 +98,7 @@ The Go Guardian rejects replay and reserves each request and its chain entry ato
 
 #### Bounded processing
 
-Reading a request and evaluating policy are expected to be bounded by configurable limits on time, body size, and concurrent requests, with documented defaults. The default time limit is below the `timeout_config` the Guardian declares. A request that exceeds a limit gets an honoured `deny` with a reason code, not an error, so it never falls into the host's fail-open posture (§6.4).
+Reading a request and evaluating policy are expected to be bounded by configurable limits on time, body size, and concurrent requests, with documented defaults. The default time limit is below the `timeout_config` the Guardian declares. A request that exceeds a limit gets an honoured `deny` with a reason code, not an internal error, so a host that opted into `proceed` never runs it (§6.4).
 
 **Not met yet** by the TypeScript Guardian.
 

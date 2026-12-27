@@ -126,7 +126,7 @@ Other cases that block:
 
 If a signed ServerHello does not accept `acs-core` or HMAC-SHA256, the adapter keeps the Guardian's `on_decision_failure` and handshakes again at the next step. A ServerHello that breaks `handshake.json`, or selects another version or transport, counts as no ServerHello, and `startupPosture` decides.
 
-When no usable decision arrives, two settings decide. Both block by default (D-036), and only the operator can choose `proceed` (D-045). The published v0.1 specification still defaults to `proceed`.
+When no usable decision arrives, two settings decide. Both block by default (D-036), and only the operator can choose `proceed` (D-045).
 
 | | The first handshake gets no answer (§4.1) | The Guardian cannot decide a later step (§6.4) |
 |---|---|---|

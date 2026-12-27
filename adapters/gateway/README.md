@@ -164,7 +164,7 @@ Capture waits for a whole streamed answer before passing it on, since the line n
 | deny, defer, and ask with the page off | Removed | Output replaced by the neutral line |
 | Any decision failure | Removed | Output replaced by the neutral line |
 
-A decision failure is an error, any non-2xx status (429 included), a timeout, a refusal, or a response that fails verification (D-040, D-046). A MODIFY the gateway can't apply in full, such as a redaction path that doesn't resolve, denies. A redaction that replaces the output item or the outputs array itself (`/outputs/0`, `/outputs`) is honored by withholding the whole output: the model gets the neutral line, and the step is audited as `modify` with cause `output_withheld`. An answer that comes back after the decision deadline is a `decision_timeout`, whatever it says.
+Enforce denies a decision failure and a refusal alike: a timeout, a transport failure, an error, an HTTP error with no JSON-RPC body (429 included), or a response that fails verification (D-040, D-046). A MODIFY the gateway can't apply in full, such as a redaction path that doesn't resolve, denies. A redaction that replaces the output item or the outputs array itself (`/outputs/0`, `/outputs`) is honored by withholding the whole output: the model gets the neutral line, and the step is audited as `modify` with cause `output_withheld`. An answer that comes back after the decision deadline is a `decision_timeout`, whatever it says.
 
 When removing calls leaves a response with no message and no call, the gateway adds one assistant message: `I couldn't complete that action.` That line is the one artifact of governance the client or the model ever sees. No session id, request id, reason code, signature or lab header reaches either side.
 
@@ -355,7 +355,7 @@ Then open `http://127.0.0.1:16686` and pick the `acs-gateway` service, or paste 
 
 Integer settings (`ACS_GATEWAY_WORKERS`, `ACS_GATEWAY_MAX_SESSIONS`, `ACS_GATEWAY_MAX_BODY_BYTES`) take plain ASCII digits only, at least 1. A fraction, a sign, scientific notation such as `8e6`, or digits from another script stop startup with an error naming the setting.
 
-The gateway ignores `ACS_DEFAULT_DENY`, `ACS_STARTUP_POSTURE` and `ACS_DISABLED`, which the hook adapters read. Its posture is always fail closed, and the mode is its off switch.
+The gateway ignores `ACS_DEFAULT_DENY`, `ACS_STARTUP_POSTURE` and `ACS_DISABLED`, which the hook adapters read. Its posture is always fail closed, and the mode is its off switch. A decision that arrives after the timeout is discarded, and the step is audited as `decision_timeout`, as section 6.4 requires.
 
 ## Lab conventions
 
@@ -364,8 +364,6 @@ Each of these is the gateway's own choice where the specification is silent. Non
 | Convention | Why |
 |---|---|
 | The three modes and `ACS_LAB_MODE` | The gateway's own design. Shadow isn't decision honoring under section 6.4 |
-| A decision after the timeout is discarded, and the step is audited as `decision_timeout` | Section 6.4 doesn't say what a host does with a decision that arrives after the timeout |
-| The gateway denies on any decision failure whatever the ServerHello says, a missing posture included | [D-045](../../docs/decisions/index.md#d-045-only-the-observed-agents-own-configuration-can-opt-into-proceed) and [D-040](../../docs/decisions/index.md#d-040-split-decision-failures-from-refusals) |
 | The neutral line stands in for a removed call or a denied output | The gateway's own design |
 | DEFER denies, and ASK denies unless the approver page is on | The specification defines no wire method that resolves a DEFER. The approver page is the gateway's own |
 | The approver's answer reaches the Guardian as the step resent with `x_acs_lab_ask_answer` in its payload, marked `assurance: declared` | The specification defines no way to deliver the approver's answer to the Guardian |

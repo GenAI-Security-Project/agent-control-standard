@@ -114,7 +114,7 @@ bun run packages/guardian/src/audit-to-otlp.ts .acs/audit.jsonl .acs/otel-audit.
 
 Run it after the agent session has ended, into a file that does not exist when it starts. It refuses an existing output path, so it doesn't append into the audit log, the Guardian's trace file, or its own earlier run, and a wrong audit path or mapping leaves no file behind.
 
-`acs.failure.posture` is the deployment's posture, not what became of the step. A refused request shows `fail_open` under a `proceed` deployment even though the host blocked it. The detail sentence says so, and the error code is in `acs.failure.error_code`. The detail is always a sentence the converter writes, never the host's message, which quotes the Guardian's error text.
+`acs.failure.posture` is the deployment's posture, not what became of the step. A refused request shows `fail_open` under a `proceed` deployment even though the host blocked it. That is a known difference from the [OpenTelemetry mapping](../../../../docs/spec/trace/extend_opentelemetry.md), which records a blocked refusal as `fail_closed`, and [issue #722](https://github.com/GenAI-Security-Project/agent-control-standard/issues/722) tracks it. The detail sentence says so, and the error code is in `acs.failure.error_code`. The detail is always a sentence the converter writes, never the host's message, which quotes the Guardian's error text.
 
 Entries with `outcome: "ungoverned"` are skipped: those are steps no gate asked about, which the failure classes do not cover. Entries with `outcome: "unenforced"` are skipped and counted apart: a deny the host could not carry out, so the agent received the output. Also skipped, and counted on stdout:
 

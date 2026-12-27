@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed: act on these before you upgrade
+
+- Two v0.1.0 schemas accept less under the same `$id`. `timeout_disposition` in `ask-details.json` allows only `deny`, and `error.data` in `response-envelope.json` must be an object. A validator that checks older messages against these files rejects an ASK whose `timeout_disposition` is `allow`, and an error whose `data` is not an object ([PR #603](https://github.com/GenAI-Security-Project/agent-control-standard/pull/603)).
+
 ### Changed: repository
 
 - The site serves from owasp-genai-acs.org. owaspacs.org redirects every path to it with an HTTP 301, so existing links keep working.

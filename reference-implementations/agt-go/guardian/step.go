@@ -147,8 +147,8 @@ func replayDetected(in *call) reply {
 //
 // Once a request is authenticated and names a negotiated method, every
 // failure of the Guardian or its providers is answered with a signed DENY:
-// an error would leave the Observed Agent to its failure posture, which by
-// default proceeds.
+// an error would leave the Observed Agent to its failure posture, which an
+// Observed Agent's own configuration may set to proceed.
 func (g *Guardian) step(ctx context.Context, in *call, req acs.Request) (r reply) {
 	chainHash := ""
 	var final acs.Decision

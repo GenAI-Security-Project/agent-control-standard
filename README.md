@@ -95,8 +95,8 @@ and `bun run verify:pin` stop with an error until you install `trash-cli`.
 This Guardian's default failure posture is `proceed`. A Guardian that crashes, hangs, or
 is unreachable stops governing, and the host proceeds as if nothing asked. Only the
 shim's audit log records the bypass. Set `ACS_ON_DECISION_FAILURE=deny` on the Guardian
-before trusting it to fail closed. The project has decided that deny becomes the
-default ([D-036](https://owasp-genai-acs.org/docs/decisions/#d-036-default-the-failure-posture-to-deny)),
+before trusting it to fail closed. The specification defaults to deny
+([D-036](https://owasp-genai-acs.org/docs/decisions/#d-036-default-the-failure-posture-to-deny)),
 and every other component release 0.1.6 ships already denies by default.
 
 ### Where this reference implementation stands

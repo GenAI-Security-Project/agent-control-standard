@@ -1,7 +1,7 @@
 """The sessionEnd failure count and the Trace failure event name the same classes.
 
-`summary.decision_failures` in hooks/session-end.json counts decision failures per
-class, and `acs.failure.class` on the `acs.decision.failure` event names the class of
+`summary.decision_failures` in hooks/session-end.json counts decision failures and
+refusals per class, and `acs.failure.class` on the `acs.decision.failure` event names the class of
 each one. A class added to one list and not the other would leave a failure that one
 side can record and the other cannot count.
 """

@@ -89,7 +89,7 @@ type Config struct {
 	// zero means DefaultSkewWindow.
 	SkewWindow time.Duration
 	// OnDecisionFailure is the posture the ServerHello declares (§6.4);
-	// empty means proceed, the specification's default.
+	// empty declares proceed, which leaves the Observed Agent's own posture in force.
 	OnDecisionFailure acs.FailurePosture
 	// AskSubstitution is the deployment-defined §9.2 choice for this
 	// endpoint. Empty means AskSubstitutionNone.

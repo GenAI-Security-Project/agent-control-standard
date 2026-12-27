@@ -81,7 +81,7 @@ export type {
   StepFailureKind,
 } from "./failure-kinds.ts";
 
-/** handshake.json's own default for `on_decision_failure`. */
+/** This host adapter's own default posture. The specification's default is `deny`, and issue #722 tracks the change here. */
 export const DEFAULT_POSTURE = "proceed" as const;
 
 /** Used when no handshake completed, so no timeout was negotiated either.
