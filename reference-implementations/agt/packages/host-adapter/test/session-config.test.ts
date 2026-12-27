@@ -1,5 +1,16 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmdirSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -38,6 +49,55 @@ afterEach(() => {
 });
 
 describe("createFileSessionConfigStore — the session config store across processes", () => {
+  it.skipIf(process.platform === "win32")("writes the file 0600 and creates its directory 0700 (#71)", () => {
+    const dir = join(scratch(), "sessions");
+    const path = sessionConfigPath(dir, "sess-1");
+    const previous = process.umask(0);
+    try {
+      createFileSessionConfigStore({ dir, sessionId: "sess-1" }).set(HELLO);
+      expect((statSync(dir).mode & 0o777).toString(8)).toBe("700");
+      expect((statSync(path).mode & 0o777).toString(8)).toBe("600");
+    } finally {
+      process.umask(previous);
+      unlinkSync(path);
+      rmdirSync(dir);
+    }
+  });
+
+  it("leaves an existing temporary file at a colliding name untouched and retries under a new name (#71)", () => {
+    const dir = scratch();
+    const path = sessionConfigPath(dir, "sess-1");
+    const suffixes = ["aaaa", "bbbb"];
+    const leftover = `${path}.tmp-${process.pid}-aaaa`;
+    const previous = process.platform === "win32" ? undefined : process.umask(0);
+    try {
+      writeFileSync(leftover, "stale\n", { mode: 0o644 });
+      if (process.platform !== "win32") {
+        chmodSync(leftover, 0o644);
+      }
+
+      const store = createFileSessionConfigStore({
+        dir,
+        sessionId: "sess-1",
+        randomSuffix: () => suffixes.shift() as string,
+      });
+      store.set(HELLO);
+
+      // Both names were drawn: the first collided with the leftover.
+      expect(suffixes).toEqual([]);
+      expect(store.get()).toEqual(HELLO);
+      expect(readFileSync(leftover, "utf8")).toBe("stale\n");
+      if (process.platform !== "win32") {
+        expect((statSync(path).mode & 0o777).toString(8)).toBe("600");
+        expect((statSync(leftover).mode & 0o777).toString(8)).toBe("644");
+      }
+    } finally {
+      if (previous !== undefined) {
+        process.umask(previous);
+      }
+    }
+  });
+
   it("survives the process that wrote it: a second store reads the first's config", () => {
     const dir = scratch();
     createFileSessionConfigStore({ dir, sessionId: "sess-1" }).set(HELLO);
