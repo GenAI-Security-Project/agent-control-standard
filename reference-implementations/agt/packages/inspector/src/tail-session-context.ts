@@ -14,7 +14,7 @@
  *
  * This chain's log, like the audit log, is created lazily by its writer on
  * the first entry appended: packages/guardian/src/server.ts's
- * session-context-log appender calls `appendFileSync`, which creates the
+ * session-context-log appender calls `appendPrivate`, which creates the
  * file on its first call. A session that never appends an entry never
  * creates this file at all, and that must stay silent rather than reported
  * as a missing log -- the same healthy-absence case tail-audit-log.ts's
