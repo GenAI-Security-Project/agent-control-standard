@@ -115,9 +115,12 @@ that proceeded without one.
 
 An action permitted by policy and an action permitted because no decision happened are
 indistinguishable on the wire and both look like conformance. Section 6.4 requires every
-decision failure and refusal to be recorded as an audit event, under either posture, and `sessionEnd`
-reports the count for each failure class in `summary.decision_failures`. A session started
-unguarded has no Guardian to receive that event, so it belongs in the deployment's own log.
+decision failure and refusal to be recorded as an audit event, under either posture, and
+`sessionEnd` reports the count for each failure class in `summary.decision_failures`. The count
+includes refusals, which block under either posture, so under `proceed` it does not show how
+many steps proceeded without a decision. Each audit event records its cause, which tells a
+refusal from a decision failure (§6.4). A session started unguarded has no Guardian to receive
+that event, so it belongs in the deployment's own log.
 
 ## 6. Limits of this claim
 
