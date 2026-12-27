@@ -328,14 +328,14 @@ class AdapterTests(unittest.TestCase):
                 self.assertEqual(out["permissionDecision"], "deny")
                 self.assertIn("response_binding_mismatch", audit)
 
-    def test_an_unreadable_response_follows_the_posture(self) -> None:
+    def test_an_unreadable_response_denies_under_either_posture(self) -> None:
         for raw in (b"no json", b"[]", b'{"jsonrpc":"2.0","result":[]}'):
             for posture in ("0", "1"):
                 with self.subTest(raw=raw, posture=posture):
                     self.env["ACS_DEFAULT_DENY"] = posture
                     self.guardian.raw_reply = raw
                     out, audit = self.invoke()
-                    self.assertEqual(out.get("permissionDecision"), "deny" if posture == "1" else None)
+                    self.assertEqual(out.get("permissionDecision"), "deny")
                     self.assertIn("malformed_response", audit)
 
     def test_an_http_refusal_denies_under_fail_open(self) -> None:

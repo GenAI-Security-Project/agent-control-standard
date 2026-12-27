@@ -181,7 +181,7 @@ def test_a_gap_line_is_reported_as_a_recorded_failure(hmac_run):
     assert f"recorded failures: request line {req} (http_503_error)" in report.to_text()
 
 
-@pytest.mark.parametrize("body,cause", [({"detail": "Too Many Requests"}, "http_429_error"),
+@pytest.mark.parametrize("body,cause", [({"detail": "Too Many Requests"}, "http_429_refusal"),
                                         ({"detail": "not an answer"}, "malformed_response")])
 def test_a_verbatim_non_answer_body_with_a_cause_is_a_recorded_failure(hmac_run, body, cause):
     lines = record_session(hmac_run)

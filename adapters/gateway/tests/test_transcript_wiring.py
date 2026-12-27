@@ -44,7 +44,7 @@ def test_a_tampered_answer_is_written_verbatim(gateway, harness_guardian, upstre
 
 
 @pytest.mark.parametrize("tool,body,cause", [
-    ("rate_limited_tool", {"detail": "rate limited"}, "http_429_error"),
+    ("rate_limited_tool", {"detail": "rate limited"}, "http_429_refusal"),
     ("odd_body_tool", {"detail": "not an answer"}, "malformed_response"),
 ])
 def test_an_object_body_is_written_verbatim_with_its_cause(gateway, harness_guardian, upstream, audit, tmp_path, tool,

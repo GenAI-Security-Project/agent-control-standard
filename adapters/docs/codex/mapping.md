@@ -39,6 +39,6 @@ Codex applies `updatedInput` only together with `permissionDecision: "allow"`, s
 
 Do not return `permissionDecision: "ask"` to Codex. Codex parses it but does not support it yet: it marks the hook run as failed and continues the tool call. `PermissionRequest` is a different event, and it cannot carry an ASK for calls that never need approval.
 
-A response must bind both the JSON-RPC `id` and the ACS `request_id` to the outstanding request, carry a valid signature under the session key, and pass `response-envelope.json`. A signature failure, a mis-bound response and a refusal code deny under either posture. A restrictive decision in a result that fails the schema denies too. Transport failures, timeouts, signed errors that are not refusals and an unreadable allow follow the failure posture, and each is audited.
+A response must bind both the JSON-RPC `id` and the ACS `request_id` to the outstanding request, carry a valid signature under the session key, and pass `response-envelope.json`. A signature failure, a mis-bound response, a refusal code and an answer that cannot be parsed or fails the schema, an `allow` included, deny under either posture. Only silence past the timeout, a failed connection, an HTTP `408` or `5xx` with no JSON-RPC body and a signed `-32603` follow the failure posture, and each is audited.
 
 This slice makes no claim about hosted tools, input written to a running process, tool paths that skip hooks, or edits to its own configuration. See [README.md](README.md) for tested coverage and setup.
