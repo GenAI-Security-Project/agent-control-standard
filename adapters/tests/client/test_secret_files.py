@@ -308,6 +308,22 @@ class WindowsUnreadableAcl(unittest.TestCase):
             problem = owner_only(SETTING, "C:/key", 0o666)
         self.assertIn("could not be read", problem)
 
+    def test_the_reader_passes_its_open_descriptor(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "secret.key")
+            with open(path, "wb") as f:
+                f.write(b"a" * 65)
+            os.chmod(path, 0o600)
+            seen = []
+
+            def check(setting: str, checked: str, fd: int) -> None:
+                seen.append(os.path.samestat(os.fstat(fd), os.stat(path)))
+
+            with mock.patch.dict(os.environ, {_secrets._ALLOW_UNCHECKED_ENV: ""}), \
+                    mock.patch.object(_secrets, "_windows_acl_problem", side_effect=check):
+                self.assertEqual(read(path), b"a" * 65)
+            self.assertEqual(seen, [True])
+
     def test_the_public_rule_checks_nothing_on_windows(self) -> None:
         self.assertIsNone(not_writable_by_others(SETTING, "C:/keys.json", 0o666, 0))
 
@@ -364,6 +380,16 @@ class WindowsAcl(unittest.TestCase):
             self.icacls(path, "/inheritance:r", "/grant:r", f"*{self.user_sid}:F", "/grant", f"*{sid}:R")
             with self.subTest(sid=sid), self.assertRaisesRegex(Refused, sid):
                 read(path)
+
+    def test_the_printed_command_repairs_an_entry_on_the_file(self) -> None:
+        path = self.write()
+        self.icacls(path, "/inheritance:r", "/grant:r", f"*{self.user_sid}:F", "/grant", "*S-1-1-0:R")
+        with self.assertRaisesRegex(Refused, "S-1-1-0") as caught:
+            read(path)
+        command = str(caught.exception).split("cmd.exe:  ")[1].split("   PowerShell:")[0]
+        result = subprocess.run(command, shell=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode(errors="replace"))
+        self.assertEqual(read(path), b"a" * 65)
 
     def test_the_opt_in_does_not_override_a_readable_acl(self) -> None:
         path = self.write()

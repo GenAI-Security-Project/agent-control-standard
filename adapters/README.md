@@ -59,6 +59,8 @@ icacls $env:ACS_HMAC_SECRET_FILE /inheritance:r /grant:r "${env:USERNAME}:R"
 
 If you set up a secret before this release, the reader now also checks the file's directory, which it didn't before. A secret in a directory another user owns is refused. A world-writable directory without the sticky bit is refused. A directory the process can't open for reading, such as a root-owned directory with mode 0711, is refused as unreadable, since the reader opens the directory before the file. The file itself must now be a regular file, so a FIFO is refused, and a file larger than its cap is refused as unreadable. A root-owned secret is now accepted. Move a refused secret into a directory you own, for example one made with `mkdir -p -m 700 ~/.acs`.
 
+On Windows, `ACS_ALLOW_UNCHECKED_KEY_PERMS=1` no longer lets through a secret whose ACL names other users. If you relied on it, run the `icacls` command in the refusal message, which also removes the entry it names.
+
 Windows has no owner, group, or other bits. For a secret the reader checks the file's DACL instead, as described above; for a key document no write check runs there.
 
 ## ML-DSA-65 signing: the `pqc` extra

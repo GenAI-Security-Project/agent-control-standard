@@ -229,8 +229,13 @@ def _windows_acl_problem(setting: str, path: str, fd: int) -> str | None:
             if trustee == _OWNER_RIGHTS_SID:
                 continue    # stands for the file's owner, who is one of the allowed SIDs
             if trustee not in allowed:
+                # /inheritance:r drops inherited entries and /grant:r replaces only this user's, so an entry set
+                # on the file itself has to be removed by name.
+                remove = f" /remove:g \"*{trustee}\"" if trustee.startswith("S-") else ""
                 return (f"{setting} {path!r} gives Windows ACL access to {trustee}; only this user, SYSTEM and "
-                        f"Administrators may have access. Restrict it: {remedy}")
+                        f"Administrators may have access. Restrict it: "
+                        f"cmd.exe:  icacls \"{path}\" /inheritance:r /grant:r \"%USERNAME%:R\"{remove}   "
+                        f"PowerShell:  icacls \"{path}\" /inheritance:r /grant:r \"${{env:USERNAME}}:R\"{remove}")
         return None
     finally:
         if descriptor.value:

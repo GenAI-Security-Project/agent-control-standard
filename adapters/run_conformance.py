@@ -118,6 +118,9 @@ EXPECTED_SKIPS = frozenset({
      "tests.client.test_secret_files.WindowsAcl.test_the_opt_in_does_not_override_a_readable_acl",
      "the Windows ACL check reads NTFS DACLs"),
     ("client",
+     "tests.client.test_secret_files.WindowsAcl.test_the_printed_command_repairs_an_entry_on_the_file",
+     "the Windows ACL check reads NTFS DACLs"),
+    ("client",
      "tests.client.test_secret_files.WindowsAcl.test_system_and_administrators_may_also_be_named",
      "the Windows ACL check reads NTFS DACLs"),
 })
