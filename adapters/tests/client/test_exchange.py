@@ -201,6 +201,7 @@ class ExchangeCauses(unittest.TestCase):
                 self.assertEqual(outcome.cause, "response_unverifiable")
                 self.assertFalse(PROCEED.resolve(outcome).proceed)
 
+    @unittest.skipIf(os.name == "nt", "chmod cannot make a file's Windows ACL grant access to others")
     def test_a_secret_that_cannot_be_loaded_refuses_the_answer(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             secret_file = Path(d) / "hmac.key"

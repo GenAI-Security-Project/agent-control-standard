@@ -62,6 +62,7 @@ def test_write_key_files_never_overwrites(files, tmp_path):
         write_key_files(tmp_path, key_id=KEY_ID, guardian_id="lab-guardian")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="chmod cannot make a file's Windows ACL grant access to others")
 def test_load_signing_key_refuses_loose_modes(files):
     key_path, _ = files
     os.chmod(key_path, 0o644)
