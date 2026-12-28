@@ -6,7 +6,7 @@ require github.com/GenAI-Security-Project/agent-control-standard/reference-imple
 
 require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )
 
 replace github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go => ../..
