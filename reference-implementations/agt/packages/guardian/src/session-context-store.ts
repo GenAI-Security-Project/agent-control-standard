@@ -85,6 +85,7 @@ import {
   type SessionState,
   type SessionStep,
 } from "./session-context.ts";
+import type { EstablishedSession } from "./session-start.ts";
 
 export {
   GENESIS_HASH,
@@ -105,6 +106,16 @@ export interface SessionContextStore {
   append(sessionId: string, step: SessionStep): SessionContextEntry;
   replaceIfcLabels(sessionId: string, labels: IfcLabels): void;
   sourceLabels(sessionId: string): IfcLabels;
+  /**
+   * Records what a `steps/sessionStart` established, field by field and
+   * first write wins: a member the session already holds is kept, and only
+   * a member it does not hold yet is taken from `fields`. The caller has
+   * already rejected a step that would change one (`checkSessionStart`), so
+   * dropping it here is the belt to that brace, not the rule.
+   */
+  establish(sessionId: string, fields: EstablishedSession): void;
+  /** What the session's sessionStart established, for later hooks on the same session. */
+  established(sessionId: string): EstablishedSession | undefined;
 }
 
 /**
@@ -281,6 +292,27 @@ export function createMemorySessionContextStore(
 
     intent(sessionId) {
       return read(sessionId).intent;
+    },
+
+    establish(sessionId, fields) {
+      const state = ensure(sessionId);
+      const held = state.established ?? {};
+      // Copied on the way in, deeply, because the members are the caller's
+      // parsed JSON: a caller that kept editing its payload after this call
+      // must not be editing the session's canonical Intent.
+      const incoming = structuredClone(fields);
+      const merged: EstablishedSession = {
+        ...incoming,
+        ...held,
+      };
+      sessions.set(sessionId, { ...state, established: merged });
+    },
+
+    established(sessionId) {
+      // Copied on the way out for the mirror-image reason: what a later hook
+      // reads must not be a handle on the stored record.
+      const stored = sessions.get(sessionId)?.established;
+      return stored === undefined ? undefined : structuredClone(stored);
     },
 
     replaceIfcLabels(sessionId, labels) {

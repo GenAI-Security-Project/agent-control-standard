@@ -34,6 +34,7 @@
  */
 import { createHash } from "node:crypto";
 import { jcsCanonicalise } from "./verify-signature.ts";
+import type { EstablishedSession } from "./session-start.ts";
 
 /**
  * AGT's IFC tags: the type of the `ifc_labels` field below, and nothing wider.
@@ -151,6 +152,13 @@ export type SessionState = {
    * Specification §10.3 duplicate check. */
   requestIds: Set<string>;
   intent: Intent | undefined;
+  /**
+   * What the session's `steps/sessionStart` established -- identity,
+   * policy mode, and the canonical Intent -- or `undefined` before one
+   * arrived. Separate from `intent`, which holds a text baseline that nothing
+   * on the request path writes; this one is written by the request path.
+   */
+  established: EstablishedSession | undefined;
   provenance: SessionProvenance;
 };
 
@@ -190,6 +198,7 @@ export function emptySessionState(sessionId: string): SessionState {
     toolCallRequestIds: new Set(),
     requestIds: new Set(),
     intent: undefined,
+    established: undefined,
     // `origin` names where data entered the system, and this record is one the
     // Guardian synthesizes to hold a session's labels -- so "system", with the
     // Guardian named in `source_id`, which is the member the spec gives for

@@ -73,6 +73,7 @@ export {
   type Intent,
   type SessionProvenance,
 } from "./session-context-store.ts";
+export { type EstablishedSession, type ScopeMode } from "./session-start.ts";
 export { persistIfcLabels, supplySourceLabels } from "./ifc-labels.ts";
 // Not governance verbs, but startGuardian's otelTraceEndpoint leaves the
 // proxy variables alone, and an embedder that wants main.ts's loopback
