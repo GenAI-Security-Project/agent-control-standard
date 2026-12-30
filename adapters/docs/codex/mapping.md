@@ -1,6 +1,6 @@
 # Codex to ACS mapping: first slice
 
-## Hook and identity mapping
+## Map hooks and identity
 
 | Input | ACS representation |
 |---|---|
@@ -16,13 +16,15 @@
 
 The session ID, turn ID, tool-call ID, tool name and an object input are required. An event missing any of them is denied with no traffic, under either posture, rather than sent with invented identity. The adapter never reads the transcript, whose format is not a stable hook interface.
 
-`tool_use_id` is the model's own call ID, so a later turn can reuse it, and a subagent runs under the parent's session in a turn of its own. The request ID includes `turn_id`, so a reused call ID in another turn is not taken for a replay.
+`tool_use_id` is the model's own call ID, so a later turn can reuse it, and a subagent runs under the parent's session in a turn of its own. The request ID includes `turn_id`, so a reused call ID in another turn is not taken for a replay. Register `acs-codex-hook` in only one Codex hook layer, or Codex will fire it twice for the same call and the second request will hit `-32005` (`REPLAY_DETECTED`).
 
-The handshake runs on the first tool call of a session, and its result is stored under an HMAC for the session's later calls. It advertises exactly one step method, the Guardian URL's transport, no Wrapped MCP and no conformance profile. Signing alone is not ACS-Core conformance. No session or turn lifecycle, tool results, heartbeat or `steps/subagentStart` are emitted. A subagent spawn reaches the Guardian as a `steps/toolCallRequest` for `spawn_agent`, since Codex runs a spawn as a tool call and ignores `continue: false` from `SubagentStart`.
+The handshake runs on the first tool call of a session, and its result is stored under an HMAC for the session's later calls. It advertises exactly one step method, the Guardian URL's transport, no Wrapped MCP and no conformance profile. Signing alone is not ACS-Core conformance.
+
+No session or turn lifecycle, tool results, heartbeat or `steps/subagentStart` are emitted. A subagent spawn reaches the Guardian as a `steps/toolCallRequest` for `spawn_agent`, since Codex runs a spawn as a tool call and ignores `continue: false` from `SubagentStart`.
 
 If a valid ServerHello leaves `steps/toolCallRequest` out of `methods_evaluated`, the Guardian is not evaluating tool calls. The adapter audits `method_not_evaluated`, sends no tool-call request and prints nothing, which leaves Codex's own approval policy in charge. That is not a decision failure, so neither the local nor the negotiated deny posture turns it into a denial. A ServerHello that fails its checks is still no answer, and the startup posture settles the call.
 
-## Decision mapping
+## Map Guardian decisions
 
 | Guardian decision | Codex `PreToolUse` output |
 |---|---|
