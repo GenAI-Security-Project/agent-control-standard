@@ -106,6 +106,7 @@ import {
   type SessionContextStore,
 } from "./session-context-store.ts";
 import type { StepFindings } from "./session-context.ts";
+import { checkSessionStart, sessionStartFields } from "./session-start.ts";
 import { persistIfcLabels, supplySourceLabels } from "./ifc-labels.ts";
 import { deriveSessionKey, verifyHmacSha256, signResponseHmacSha256 } from "./verify-signature.ts";
 
@@ -1320,12 +1321,37 @@ async function dispatch(
   ]);
 
   if (ALLOW_BY_DEFAULT_METHODS.has(envelope.method)) {
-    const entry = appendContextEntry(sessionContextStore, envelope.params.metadata.session_id, {
+    const sessionId = envelope.params.metadata.session_id;
+    // sessionStart is still allow-by-default -- no policy evaluates it -- but
+    // it carries the session's identity, policy mode, and canonical Intent,
+    // and the standard gives the Guardian two rules about those that hold
+    // before any policy (session-start.ts). Checked against what the session
+    // held BEFORE this step, then the step is appended either way: a rejected
+    // sessionStart is still a step the chain must show.
+    const carried = envelope.method === "steps/sessionStart"
+      ? sessionStartFields(envelope.params.payload as Record<string, unknown>)
+      : undefined;
+    const rejection = carried === undefined ? undefined : checkSessionStart(carried, sessionContextStore.established(sessionId));
+    const entry = appendContextEntry(sessionContextStore, sessionId, {
       method: envelope.method,
       request_id: envelope.params.request_id,
       request_hash: requestHash(envelope.params),
       tool_name: "",
     });
+    if (rejection !== undefined) {
+      return {
+        response: successResponse(envelope.id, finalResult(envelope.params, {
+          decision: "deny",
+          reasoning: rejection.message,
+          reason_codes: [rejection.reasonCode],
+          // Empty, as on every Guardian-side denial: no policy fired.
+          policy_references: [],
+        }, entry.hash)),
+      };
+    }
+    if (carried !== undefined) {
+      sessionContextStore.establish(sessionId, carried);
+    }
     return { response: successResponse(envelope.id, finalResult(envelope.params, { decision: "allow" }, entry.hash)) };
   }
 

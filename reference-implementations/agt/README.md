@@ -71,7 +71,7 @@ Each part has its own README that says how to start it.
 |---|---|
 | Handshake, `handshake/hello` | Implemented. The Guardian validates ClientHello, rejects unsupported versions (`-32001`), narrows `methods_evaluated` to the intersection with the client's `methods_implemented`, and negotiates `profiles_accepted`. A step from a session with no handshake, or for a method its ClientHello did not list in `methods_implemented`, is refused with `-32003`. Both hosts answer `-32003` by repeating the handshake once and retrying the step. |
 | Request and response envelopes, JSON-RPC 2.0 | Implemented. Inbound envelopes are validated against the schemas. Outbound responses are checked and the check is logged, never thrown. |
-| Hook taxonomy, minimum hook set | Partial. `steps/toolCallRequest` and `steps/toolCallResult` are policy-evaluated; `steps/sessionStart`, `steps/sessionEnd`, `steps/userMessage` and `steps/agentResponse` are accepted with allow-by-default and recorded in the session chain. Open Core gap: `steps/subagentStart` (required for subagent-capable clients) and `steps/agentTrigger` (the alternative to `userMessage`) return `-32011`. |
+| Hook taxonomy, minimum hook set | Partial. `steps/toolCallRequest` and `steps/toolCallResult` are policy-evaluated; `steps/sessionStart`, `steps/sessionEnd`, `steps/userMessage` and `steps/agentResponse` are accepted with allow-by-default and recorded in the session chain. `steps/sessionStart` also keeps the session's `user_identity`, `policy_mode` and canonical Intent, and denies with `intent_mismatch` a later sessionStart that changes the Intent or `policy_mode`, or an Intent whose `scope_mode` differs from `policy_mode`. Open Core gap: `steps/subagentStart` (required for subagent-capable clients) and `steps/agentTrigger` (the alternative to `userMessage`) return `-32011`. |
 | Five dispositions | `allow`, `deny`, `modify`, and `ask` are emitted as schema-valid decisions. Both hosts validate and safely render `defer`, but no pinned AGT verdict maps to it. |
 | SessionContext with published `chain_hash` | The Guardian keeps a per-session chain using ACS v0.1's JCS-content-plus-raw-predecessor algorithm, writes it to a log, and publishes `chain_hash` on every response for a chain-recorded step, including denial responses when evaluation throws. |
 | Replay protection | Implemented. Duplicate `request_id` values within a session are rejected (`-32005`) from a replay store independent of the bounded audit chain. Timestamps outside the negotiated `skew_window_ms` (default 5 minutes) are rejected (`-32006`). Only the liveness ping is exempt. Open Core gap: the replay store is held in memory, so a Guardian restart forgets it and accepts a replay of a request whose timestamp is still inside the window. |
@@ -347,7 +347,7 @@ The contract has four layers in this tree. Read them in this order.
 |---|---|
 | `pre_tool_call` | `steps/toolCallRequest` |
 | `post_tool_call` | `steps/toolCallResult` |
-| `agent_startup` | `steps/sessionStart` (allow-by-default, chain-recorded) |
+| `agent_startup` | `steps/sessionStart` (allow-by-default, chain-recorded; denies an Intent or `policy_mode` conflict) |
 | `agent_shutdown` | `steps/sessionEnd` (allow-by-default, chain-recorded) |
 | `input` | `steps/userMessage` (allow-by-default, chain-recorded) |
 | `output` | `steps/agentResponse` (allow-by-default, chain-recorded) |
