@@ -88,10 +88,12 @@ As a check on the fixture, a separate run with the plugin removed completed both
 shell commands but failed evidence validation because no Guardian responses existed.
 
 The fixture selects `--dir` and `--model stub/model-1` explicitly, sets matching
-`PWD`, and uses a scratch `HOME` and scratch XDG directories. OpenCode's own
-permission configuration permits `bash` so the ACS decision determines these tool
-outcomes. Other tools are denied. Installation or first-run dependency resolution may need network access;
-model requests use the local endpoint. No model account is required.
+`PWD`, and uses a scratch `HOME` and scratch XDG directories. It generates a random
+HMAC secret and key ID for each run, so the Guardian and the plugin sign with the
+same key. OpenCode's own permission configuration permits `bash` so the ACS decision
+determines these tool outcomes. Other tools are denied. Installation or first-run
+dependency resolution may need network access; model requests use the local
+endpoint. No model account is required.
 
 This is an opt-in dogfooding fixture, outside the CI test suite. It starts real
 processes and retains its scratch evidence for inspection. It does not install or
@@ -100,11 +102,12 @@ upgrade the host, edit user configuration, or change Guardian behavior.
 ## Limits and follow-up
 
 No new ACS behavior/specification disagreement appeared in these cases. The
-Guardian's responses in these runs are unsigned. The reference implementation
-documents its missing signatures, replay protection, and other ACS-Core gaps in the
-[requirement table](../README.md#what-this-project-is-and-is-not), and
-[#184](https://github.com/GenAI-Security-Project/agent-control-standard/issues/184)
-tracks the signing and replay gaps.
+Guardian's responses in these runs are unsigned, because the checkout predates HMAC
+signing. The reference implementation added signatures and replay protection after
+these runs, in response to
+[#184](https://github.com/GenAI-Security-Project/agent-control-standard/issues/184).
+Its [requirement table](../README.md#what-this-project-is-and-is-not) now lists both
+as implemented and records the ACS-Core gaps that remain.
 
 This run checks a live decision and an established session's transport failure.
 It does not cover handshake failure, restart continuity, timeouts, malformed

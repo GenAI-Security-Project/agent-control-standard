@@ -2,10 +2,12 @@
 """Manual host-level evidence for #92 using the local-model recipe in the host README."""
 
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
 import platform
+import secrets
 import shutil
 import socket
 import socketserver
@@ -42,7 +44,9 @@ env.update(ACS_GUARDIAN_PORT=str(port), ACS_GUARDIAN_HOST='127.0.0.1',
            ACS_GUARDIAN_URL=f'http://127.0.0.1:{port}/acs',
            ACS_ON_DECISION_FAILURE='deny' if args.scenario == 'deny-loss' else 'proceed',
            ACS_AUDIT_LOG=str(root / 'audit.jsonl'), ACS_ENVELOPE_LOG=str(root / 'envelopes.jsonl'),
-           ACS_SESSION_CONTEXT_LOG=str(root / 'context.jsonl'))
+           ACS_SESSION_CONTEXT_LOG=str(root / 'context.jsonl'),
+           ACS_HMAC_SECRET=base64.b64encode(secrets.token_bytes(32)).decode(),
+           ACS_HMAC_KEY_ID='dogfood-opencode')
 guardian_log = (root / 'guardian.log').open('w')
 guardian = subprocess.Popen([bun, 'run', 'packages/guardian/src/main.ts'],
                             cwd=tree, env=env, stdout=guardian_log, stderr=subprocess.STDOUT)
