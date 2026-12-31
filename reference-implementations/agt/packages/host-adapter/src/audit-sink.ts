@@ -35,7 +35,16 @@
  * because no gate asked. They record different things at different sides of
  * the wire, and this package stays free of the Guardian's imports.
  */
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  constants as fsConstants,
+  fchmodSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import type { SessionFailureKind, StepFailureKind } from "./failure-kinds.ts";
 
@@ -286,19 +295,19 @@ export type CreateAuditSinkOptions = {
 };
 
 /**
- * The highest sequence number already in the log, so a fresh sink continues
- * the session rather than restarting it (see AuditEntry.seq). Falls back to
- * the line count when a line carries no usable `seq`, so an unparseable
- * entry still consumes its number instead of being overwritten in spirit by
- * the next one.
+ * The highest sequence number already in an open audit log descriptor, so a
+ * fresh sink continues the session rather than restarting it (see
+ * AuditEntry.seq). Falls back to the line count when a line carries no usable
+ * `seq`, so an unparseable entry still consumes its number instead of being
+ * overwritten in spirit by the next one.
  *
- * TOTAL, like everything else here: a missing or unreadable log means "start
+ * TOTAL, like everything else here: an unreadable or garbled log means "start
  * from 1", never a throw. Losing the ability to continue the numbering must
  * not cost the entry itself, which is the thing §6.4 actually requires.
  */
-function highestSeqIn(path: string): number {
+function highestSeqInFd(fd: number): number {
   try {
-    const lines = readFileSync(path, "utf8")
+    const lines = readFileSync(fd, "utf8")
       .split("\n")
       .filter((line) => line.trim() !== "");
     let highest = 0;
@@ -315,6 +324,53 @@ function highestSeqIn(path: string): number {
     return Math.max(highest, lines.length);
   } catch {
     return 0;
+  }
+}
+
+const APPEND_PRIVATE_FLAGS =
+  fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | (fsConstants.O_NOFOLLOW ?? 0);
+const APPEND_READ_PRIVATE_FLAGS =
+  fsConstants.O_RDWR | fsConstants.O_CREAT | fsConstants.O_APPEND | (fsConstants.O_NOFOLLOW ?? 0);
+
+function openPrivateForAppend(path: string, wantRead: boolean): { fd: number; readable: boolean } {
+  if (wantRead) {
+    try {
+      return { fd: openSync(path, APPEND_READ_PRIVATE_FLAGS, 0o600), readable: true };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      // Keep the write-only fallback (e.g. a 0200 file), without retrying ELOOP
+      // or other non-permission errors.
+      if (code !== "EACCES" && code !== "EPERM") {
+        throw error;
+      }
+    }
+  }
+  return { fd: openSync(path, APPEND_PRIVATE_FLAGS, 0o600), readable: false };
+}
+
+/**
+ * Appends to a file only its owner can read. `O_NOFOLLOW` (where the platform
+ * provides it) refuses a symbolic link at `path`, so a link cannot redirect a
+ * sequence read, a write, or a chmod onto another file. On the first write
+ * (`knownSeq === undefined`), the existing sequence number is read from the
+ * same no-follow descriptor before appending. The mode on `openSync` applies
+ * only when this call creates the file, so a log left by an older version keeps
+ * its 0644; `fchmodSync` tightens that log too. Windows has no such bits, and a
+ * device such as /dev/null is not ours to change.
+ */
+function appendPrivate(path: string, buildLine: (nextSeq: number) => string, knownSeq?: number): number {
+  const { fd, readable } = openPrivateForAppend(path, knownSeq === undefined);
+  try {
+    const isFile = fstatSync(fd).isFile();
+    if (process.platform !== "win32" && isFile) {
+      fchmodSync(fd, 0o600);
+    }
+    const baseSeq = knownSeq ?? (readable && isFile ? highestSeqInFd(fd) : 0);
+    const nextSeq = baseSeq + 1;
+    appendFileSync(fd, buildLine(nextSeq));
+    return nextSeq;
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -352,15 +408,18 @@ export function createAuditSink({ path, now = () => new Date(), onError }: Creat
         return false;
       }
       try {
-        if (seq === undefined) {
-          seq = highestSeqIn(path);
-        }
-        const entry: AuditEntry = { seq: seq + 1, recorded_at: now().toISOString(), ...event };
-        mkdirSync(dirname(path), { recursive: true });
-        appendFileSync(path, `${JSON.stringify(entry)}\n`);
-        // Only after a successful append, so a failed write does not consume
-        // a sequence number and invent a gap that never happened.
-        seq += 1;
+        const recordedAt = now().toISOString();
+        mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+        // Advance `seq` only after a successful append, so a failed write does
+        // not consume a sequence number and invent a gap that never happened.
+        seq = appendPrivate(
+          path,
+          (nextSeq) => {
+            const entry: AuditEntry = { seq: nextSeq, recorded_at: recordedAt, ...event };
+            return `${JSON.stringify(entry)}\n`;
+          },
+          seq,
+        );
         return true;
       } catch (error) {
         fail(error);
