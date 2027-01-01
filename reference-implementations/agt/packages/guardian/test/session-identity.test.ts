@@ -125,3 +125,79 @@ describe("identity binding lifetime", () => {
     } finally { release(); await guardian.close(); }
   });
 });
+
+describe("in-flight evaluation lifecycle", () => {
+  for (const replacement of ["different-agent", "same-agent", "no-replacement"] as const) {
+    it(`does not persist a retired verdict: ${replacement}`, async () => {
+      const store = createMemorySessionContextStore({ maxSessions: 1, onEvict() {} });
+      let entered!: () => void;
+      let release!: () => void;
+      const started = new Promise<void>(resolve => { entered = resolve; });
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      let evaluations = 0;
+      const guardian = await startGuardian({
+        port: 0, manifestPath: "policy/manifest.yaml", sessionContextStore: store,
+        bridge: { async evaluate() {
+          if (++evaluations === 1) {
+            entered();
+            await pending;
+            return { decision: "allow", result_labels: ["secret"] };
+          }
+          return { decision: "allow", result_labels: ["public"] };
+        } },
+      });
+      const session = crypto.randomUUID();
+      const other = crypto.randomUUID();
+      const send = async (agent: string, sid: string, method = "steps/toolCallRequest") => {
+        const response = await fetch(guardian.url, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: crypto.randomUUID(), method, params: {
+            acs_version: "0.1.0", request_id: crypto.randomUUID(), timestamp: new Date().toISOString(),
+            metadata: { agent_id: agent, session_id: sid },
+            payload: method === "handshake/hello" ? {} : { tool: { name: "run_shell" }, arguments: { command: { value: "echo synthetic" } } },
+          } }),
+        });
+        return await response.json() as { result?: { decision?: string } };
+      };
+      try {
+        const first = send("agent-a", session);
+        await started;
+        expect((await send("agent-c", other)).result?.decision).toBe("allow");
+        expect(store.context(session).entries).toHaveLength(0);
+        if (replacement !== "no-replacement") {
+          const agent = replacement === "same-agent" ? "agent-a" : "agent-b";
+          expect((await send(agent, session)).result?.decision).toBe("allow");
+        }
+        expect(store.sourceLabels(session)).toEqual(["public"]);
+        release();
+        expect((await first).result?.decision).toBe("allow");
+        expect(store.sourceLabels(session)).toEqual(["public"]);
+        expect(store.context(session).entries).toHaveLength(replacement === "no-replacement" ? 0 : 1);
+        if (replacement === "no-replacement") {
+          expect(store.context(other).entries).toHaveLength(1);
+        }
+      } finally { release(); await guardian.close(); }
+    });
+  }
+
+  it("still persists labels when the same lifecycle remains current", async () => {
+    const store = createMemorySessionContextStore();
+    const guardian = await startGuardian({
+      port: 0, manifestPath: "policy/manifest.yaml", sessionContextStore: store,
+      bridge: { async evaluate() { return { decision: "allow", result_labels: ["confidential"] }; } },
+    });
+    const session = crypto.randomUUID();
+    try {
+      const response = await fetch(guardian.url, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "steps/toolCallRequest", params: {
+          acs_version: "0.1.0", request_id: crypto.randomUUID(), timestamp: new Date().toISOString(),
+          metadata: { agent_id: "agent-a", session_id: session },
+          payload: { tool: { name: "run_shell" }, arguments: { command: { value: "echo synthetic" } } },
+        } }),
+      });
+      expect((await response.json() as { result?: { decision?: string } }).result?.decision).toBe("allow");
+      expect(store.sourceLabels(session)).toEqual(["confidential"]);
+    } finally { await guardian.close(); }
+  });
+});

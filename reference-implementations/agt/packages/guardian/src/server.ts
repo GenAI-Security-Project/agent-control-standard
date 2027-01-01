@@ -855,12 +855,13 @@ async function dispatch(
     throw error;
   }
 
+  let bindingIsCurrent: (() => boolean) | undefined;
   // Bind before the first handshake or supported step, before reading labels,
   // appending to the chain, or awaiting policy evaluation. Repeated handshakes
   // check the binding; they cannot replace it. Unknown methods create no state.
   if (envelope.method === HANDSHAKE_METHOD || isToolCallRequest(envelope) || isToolCallResult(envelope)) {
     try {
-      sessionContextStore.bindIdentity(envelope.params.metadata.session_id, sessionIdentityDigest(envelope.params));
+      bindingIsCurrent = sessionContextStore.bindIdentity(envelope.params.metadata.session_id, sessionIdentityDigest(envelope.params));
     } catch (error) {
       if (!(error instanceof SessionIdentityError)) throw error;
       if (isStepMethod(raw)) {
@@ -905,13 +906,13 @@ async function dispatch(
     // Examined before evaluateStep appends this step, so a request id is in
     // the session already only if an earlier step carried it.
     const findings = examineStepSafely(envelope, sessionContextStore, envelopeLog);
-    return await evaluateStep(raw, envelope, assemblePreToolCallSnapshot, bridge, mapping, sessionContextStore, findings);
+    return await evaluateStep(raw, envelope, assemblePreToolCallSnapshot, bridge, mapping, sessionContextStore, bindingIsCurrent, findings);
   }
 
   // The result gate, beside the request gate rather than merged into it.
   if (isToolCallResult(envelope)) {
     const findings = examineStepSafely(envelope, sessionContextStore, envelopeLog);
-    return await evaluateStep(raw, envelope, assemblePostToolCallSnapshot, bridge, mapping, sessionContextStore, findings);
+    return await evaluateStep(raw, envelope, assemblePostToolCallSnapshot, bridge, mapping, sessionContextStore, bindingIsCurrent, findings);
   }
 
   // A well-formed envelope (it passed validateEnvelope: the method matched
@@ -990,9 +991,11 @@ async function evaluateStep<E extends SteppedEnvelope>(
   bridge: PolicyBridge<GuardianSnapshot>,
   mapping: Mapping,
   sessionContextStore: SessionContextStore,
+  bindingIsCurrent: (() => boolean) | undefined,
   findings?: StepFindings,
 ): Promise<JsonRpcSuccess | JsonRpcFailure> {
   try {
+    if (!bindingIsCurrent) throw new Error("session identity binding unavailable");
     // The chain entry is appended on arrival, before any verdict exists: a
     // step that is later denied is still a step this session took, and a
     // chain that recorded only permitted steps would be a chain an incident
@@ -1023,7 +1026,12 @@ async function evaluateStep<E extends SteppedEnvelope>(
     // `verdict.result_labels` is `undefined` when the IFC gate did not run
     // at all and `[]` when it ran and propagated nothing; `persistIfcLabels`
     // keeps those apart deliberately -- see its own doc comment.
-    persistIfcLabels(sessionContextStore, envelope.params.metadata.session_id, verdict.result_labels);
+    // Policy evaluation can yield while this session is evicted and its ID
+    // reused. A digest match alone cannot distinguish two lifecycles of the
+    // same identity. Do not revive an evicted session or modify its successor.
+    if (bindingIsCurrent()) {
+      persistIfcLabels(sessionContextStore, envelope.params.metadata.session_id, verdict.result_labels);
+    }
 
     return successResponse(envelope.id, finalResult(envelope.params, decision));
   } catch (error) {

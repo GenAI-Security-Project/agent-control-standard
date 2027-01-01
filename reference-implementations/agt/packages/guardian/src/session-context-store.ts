@@ -99,8 +99,8 @@ export {
 
 /** What the Guardian's request path is told and asks on every step. */
 export interface SessionContextStore {
-  /** Synchronous check-and-bind before any session read, append or evaluation. */
-  bindIdentity(sessionId: string, identityDigest: string): void;
+  /** Synchronous check-and-bind. Returns a non-mutating check for this exact lifecycle. */
+  bindIdentity(sessionId: string, identityDigest: string): () => boolean;
   context(sessionId: string): SessionContext;
   hasToolCallRequest(sessionId: string, requestId: string): boolean;
   hasRequestId(sessionId: string, requestId: string): boolean;
@@ -167,7 +167,7 @@ export function createMemorySessionContextStore(
   const now = options.now ?? (() => new Date());
   const appendLine = options.appendLine;
   const maxSessions = options.maxSessions ?? DEFAULT_MAX_SESSIONS;
-  const identities = new Map<string, string>();
+  const identities = new Map<string, { readonly digest: string }>();
   const onEvict = options.onEvict ?? warnEvictedSession;
   if (!Number.isInteger(maxSessions) || maxSessions < 1) {
     // Thrown rather than clamped, for the reason `ACS_ON_DECISION_FAILURE`
@@ -229,20 +229,22 @@ export function createMemorySessionContextStore(
     bindIdentity(sessionId, identityDigest) {
       const existing = identities.get(sessionId);
       if (existing !== undefined) {
-        if (existing !== identityDigest) {
+        if (existing.digest !== identityDigest) {
           throw new SessionIdentityError("session_identity_mismatch", "session identity does not match its established binding");
         }
-        return;
+        return () => identities.get(sessionId) === existing;
       }
       // Do not adopt an existing chain whose original identity is unknown.
       if (sessions.has(sessionId)) {
         throw new SessionIdentityError("session_identity_unbound", "existing session state has no identity binding");
       }
-      identities.set(sessionId, identityDigest);
+      const binding = { digest: identityDigest };
+      identities.set(sessionId, binding);
       // Count a handshake-only session against the same bounded lifecycle as
       // sessions with steps. This prevents unauthenticated hello floods from
       // growing the identity map independently of the session cap.
       ensure(sessionId);
+      return () => identities.get(sessionId) === binding;
     },
     context(sessionId) {
       // Copied on the way out, like the labels below, and for one reason
