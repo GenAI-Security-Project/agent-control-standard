@@ -46,7 +46,7 @@ There is no session directory. The plugin lives for the whole session and keeps 
 
 ## Checks at load time
 
-OpenCode dispatches to a plugin by reading hook names as object keys, and skips any key it does not find. A key that stops matching the name OpenCode fires disables that gate in silence. So the plugin refuses at load unless the keys it registered are exactly the hooks it expects, refuses a hookmap whose `deny` or `modify` cannot land at a gate, and exports exactly one symbol, so OpenCode's loader has no second export to mistake for a factory. OpenCode catches a throwing plugin factory and continues with the plugin unloaded, which would leave every later tool call ungoverned, so these checks refuse only what cannot work.
+OpenCode dispatches to a plugin by reading hook names as object keys, and skips any key it does not find. A key that stops matching the name OpenCode fires disables that gate in silence. So the plugin refuses at load unless the keys it registered are exactly the hooks it expects, and it exports exactly one symbol, so OpenCode's loader has no second export to mistake for a factory. OpenCode catches a throwing plugin factory and continues with the plugin unloaded, which would leave every later tool call ungoverned. So a hookmap the plugin cannot use does not stop the load. When the hookmap fails to load, or declares a `deny` or `modify` that cannot land at a gate, the plugin registers and refuses every tool call of the session with the reason. An `ACS_HMAC_SECRET` set without its `ACS_HMAC_KEY_ID` is handled the same way.
 
 ## Run it with no paid model account
 

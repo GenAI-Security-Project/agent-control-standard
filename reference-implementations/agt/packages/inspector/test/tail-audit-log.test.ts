@@ -524,4 +524,32 @@ describe("tailAuditLog", () => {
       expect(malformed).toHaveLength(1);
     });
   });
+
+  // `tool`, `call_id` and `request_id` only label an entry, so one of the
+  // wrong type is read as null (#568).
+  it.each([
+    ["a blocked line whose tool is not a string", { outcome: "blocked", tool: 7, call_id: "call-1" }, { tool: null, call_id: "call-1" }],
+    ["a blocked line whose call id is not a string", { outcome: "blocked", tool: "Read", call_id: { id: 1 } }, { tool: "Read", call_id: null }],
+    ["a proceeded line whose request id is not a string", { outcome: "proceeded", request_id: 7 }, { request_id: null }],
+    ["an unenforced line whose tool is not a string", { outcome: "unenforced", tool: 7 }, { tool: null }],
+    ["an unenforced line with no tool", { outcome: "unenforced" }, { tool: null }],
+  ])("delivers %s, reading the field as null", async (_label, line, read) => {
+    await withTempDir(async (_dir, path) => {
+      // `as object`: the wrong types are the point, and `entryLine` only serialises them.
+      writeFileSync(path, entryLine(1, line as object));
+      const controller = new AbortController();
+      const malformed: string[] = [];
+      const tail = tailAuditLog({
+        path,
+        fromStart: true,
+        pollMs: POLL_MS,
+        signal: controller.signal,
+        onMalformedLine: (bad) => malformed.push(bad),
+      });
+
+      const entries = await collect(tail, 1, controller);
+      expect(entries[0]).toMatchObject(read);
+      expect(malformed).toHaveLength(0);
+    });
+  });
 });

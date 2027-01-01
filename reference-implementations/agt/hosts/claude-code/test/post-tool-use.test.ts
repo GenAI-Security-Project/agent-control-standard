@@ -838,7 +838,7 @@ describe("the result gate, when a deny cannot withhold the output", () => {
       '                replacement:\n                  - { cellType: markdown, source: "[OUTPUT WITHHELD BY POLICY]", cell_id: withheld }\n';
     expect(shipped).toContain(listed);
     const hookmap = join(scratch(), "hookmap.yaml");
-    writeFileSync(hookmap, shipped.replace(listed, "                replacement: {}\n"));
+    writeFileSync(hookmap, shipped.replace(listed, "                replacement: { withheld: true }\n"));
     try {
       const out = await runHook(notebookReadPayload(), denying.url, { ACS_HOOKMAP_PATH: hookmap });
 

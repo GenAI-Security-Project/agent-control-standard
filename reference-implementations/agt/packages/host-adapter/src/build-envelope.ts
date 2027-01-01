@@ -512,6 +512,30 @@ function assertOutputPathsPlaceable(paths: string[], where: string): void {
   }
 }
 
+/** Refuses, at load, a default `outputs` pair whose `from` is not a field
+ * inside its `within`, the relation `buildEnvelope` checks on every step.
+ * Only when both are non-empty strings: a missing one is still refused per
+ * step, as before. */
+function assertDefaultPairWellFormed(hookmap: Hookmap, path: string): void {
+  for (const [hookEventName, entry] of Object.entries(hookmap.hooks ?? {})) {
+    const outputs = isPlainObject(entry) ? (entry as { outputs?: unknown }).outputs : undefined;
+    if (!isPlainObject(outputs)) {
+      continue;
+    }
+    const { from, within } = outputs;
+    if (typeof from !== "string" || from.length === 0 || typeof within !== "string" || within.length === 0) {
+      continue;
+    }
+    if (!isFieldInside(from, within)) {
+      throw new Error(
+        `loadHookmap: ${path}'s "hooks.${hookEventName}.outputs.from" ${JSON.stringify(from)} is not a field inside ` +
+          `"outputs.within" ${JSON.stringify(within)} -- the leaf a replacement is patched into must sit inside the ` +
+          `object that is cloned`,
+      );
+    }
+  }
+}
+
 function assertMirrorsWellFormed(hookmap: Hookmap, path: string): void {
   for (const [hookEventName, entry] of Object.entries(hookmap.hooks ?? {})) {
     const outputs = isPlainObject(entry) ? (entry as { outputs?: unknown }).outputs : undefined;
@@ -534,7 +558,7 @@ function assertMirrorsWellFormed(hookmap: Hookmap, path: string): void {
       continue;
     }
     for (const mirror of rawMirrors as string[]) {
-      if (!mirror.startsWith(`${within}.`) || mirror.length <= within.length + 1) {
+      if (!isFieldInside(mirror, within)) {
         throw new Error(
           `loadHookmap: ${path}'s "hooks.${hookEventName}.outputs.mirrors" entry ${JSON.stringify(mirror)} is ` +
             `not a field inside "outputs.within" ${JSON.stringify(within)} -- a mirror is a further path into ` +
@@ -626,13 +650,7 @@ function assertByToolWellFormed(hookmap: Hookmap, path: string): void {
         );
       }
       const { from, within } = toolOutputs;
-      const inside =
-        typeof from === "string" &&
-        typeof within === "string" &&
-        within.length > 0 &&
-        from.startsWith(`${within}.`) &&
-        from.length > within.length + 1;
-      if (!inside) {
+      if (!isFieldInside(from, within)) {
         throw new Error(
           `loadHookmap: ${path}'s "hooks.${hookEventName}.outputs.by_tool.${tool}.from" ${JSON.stringify(from)} ` +
             `is not a field inside its own "within" ${JSON.stringify(within)} -- the leaf a replacement is ` +
@@ -644,12 +662,38 @@ function assertByToolWellFormed(hookmap: Hookmap, path: string): void {
   }
 }
 
+/** The segments of a hookmap path, or undefined for an empty one or a value
+ * `resolvePath` would refuse. */
+function segmentsOrNone(candidate: unknown): string[] | undefined {
+  if (typeof candidate !== "string" || candidate.length === 0) {
+    return undefined;
+  }
+  try {
+    return pathSegments(candidate);
+  } catch {
+    return undefined;
+  }
+}
+
+function hasPrefix(segments: string[], prefix: string[]): boolean {
+  return prefix.every((segment, index) => segments[index] === segment);
+}
+
+/** Whether `candidate` names a field strictly inside `within`. Compared by
+ * segments, as the gate resolves them: `$.a..` is `$.a`, not a field of it. */
+function isFieldInside(candidate: unknown, within: unknown): boolean {
+  const field = segmentsOrNone(candidate);
+  const container = segmentsOrNone(within);
+  return field !== undefined && container !== undefined && field.length > container.length && hasPrefix(field, container);
+}
+
 /**
  * Refuses, at load, a `withhold` that is not exactly `discriminator` and
  * `cases`, with at least one case, each case exactly `from` and `replacement`,
  * and the discriminator and every case's `from` a field inside the entry's own
- * `within`. Only a `by_tool` entry may declare one; `assertByToolWellFormed`
- * refuses it on the default pair.
+ * `within`. A case that could never withhold anything is refused too. Only a
+ * `by_tool` entry may declare one; `assertByToolWellFormed` refuses it on the
+ * default pair.
  */
 function assertWithholdWellFormed(outputs: Record<string, unknown>, at: string, path: string): void {
   const withhold = outputs.withhold ?? undefined;
@@ -657,12 +701,6 @@ function assertWithholdWellFormed(outputs: Record<string, unknown>, at: string, 
     return;
   }
   const within = outputs.within;
-  const inside = (candidate: unknown): boolean =>
-    typeof candidate === "string" &&
-    typeof within === "string" &&
-    within.length > 0 &&
-    candidate.startsWith(`${within}.`) &&
-    candidate.length > within.length + 1;
   const reject = (why: string): never => {
     throw new Error(`loadHookmap: ${path}'s ${at} ${why}`);
   };
@@ -673,8 +711,16 @@ function assertWithholdWellFormed(outputs: Record<string, unknown>, at: string, 
   if (Object.keys(extra).length > 0) {
     reject(`declares ${JSON.stringify(Object.keys(extra))} -- it holds only "discriminator" and "cases"`);
   }
-  if (!inside(discriminator)) {
+  if (!isFieldInside(discriminator, within)) {
     reject(`"discriminator" ${JSON.stringify(discriminator)} is not a field inside "within" ${JSON.stringify(within)}`);
+  }
+  const discriminatorSegments = pathSegments(discriminator as string);
+  const own = segmentsOrNone(outputs.from);
+  if (own !== undefined && hasPrefix(discriminatorSegments, own)) {
+    reject(
+      `"discriminator" ${JSON.stringify(discriminator)} is the entry's own "from" or a field below it -- a case ` +
+        `applies only when that field is absent, and the discriminator is absent with it, so no case could apply`,
+    );
   }
   if (!isPlainObject(cases) || Object.keys(cases).length === 0) {
     reject(`"cases" is ${JSON.stringify(cases)} -- it must name at least one variant`);
@@ -686,11 +732,77 @@ function assertWithholdWellFormed(outputs: Record<string, unknown>, at: string, 
     if (Object.keys(rest).length > 0 || replacement === undefined || replacement === null) {
       reject(`case ${JSON.stringify(variant)} is ${JSON.stringify(withholding)} -- it must hold exactly "from" and "replacement"`);
     }
-    if (!inside(from)) {
+    if (!isFieldInside(from, within)) {
       reject(
         `case ${JSON.stringify(variant)} "from" ${JSON.stringify(from)} is not a field inside "within" ` +
           `${JSON.stringify(within)} -- the field a withholding replaces must sit inside the object that is cloned`,
       );
+    }
+    // By segments, as the gate resolves them: `$.a..b` names the field `$.a.b` does.
+    const fromSegments = pathSegments(from as string);
+    if (hasPrefix(fromSegments, discriminatorSegments)) {
+      reject(
+        `case ${JSON.stringify(variant)} "from" ${JSON.stringify(from)} is the discriminator or a field below it -- ` +
+          `the discriminator names the variant, so a withholding there would leave the content where it was`,
+      );
+    }
+    if (own !== undefined && hasPrefix(fromSegments, own)) {
+      reject(
+        `case ${JSON.stringify(variant)} "from" ${JSON.stringify(from)} is the entry's own "from" or a field below ` +
+          `it -- a case applies only when that field is absent, so this one could never be applied`,
+      );
+    }
+    const empty =
+      typeof replacement === "string"
+        ? replacement.trim().length === 0
+        : (Array.isArray(replacement) || isPlainObject(replacement)) && Object.keys(replacement).length === 0;
+    if (empty) {
+      reject(
+        `case ${JSON.stringify(variant)} "replacement" is empty -- a withholding has to leave something that ` +
+          `says an output was withheld`,
+      );
+    }
+  }
+}
+
+/** Refuses a path `resolvePath` would refuse on every step: not a string, or
+ * one naming a reserved segment such as `$.constructor`. Checked once here,
+ * so the fault stops the load and not each governed step. Without `bare` the
+ * path must also start with `$.`, the rule `call_id` has always had. */
+function assertUsablePath(
+  value: unknown,
+  key: string,
+  example: string,
+  hookEventName: string,
+  path: string,
+  bare = false,
+): asserts value is string {
+  if (typeof value !== "string" || (bare ? value.length === 0 : !value.startsWith("$.") || value.length <= 2)) {
+    throw new Error(
+      `loadHookmap: ${path}'s "hooks.${hookEventName}.${key}" is ${JSON.stringify(value)} -- ` +
+        `"${key}" must be one JSONPath-lite string such as "${example}"`,
+    );
+  }
+  try {
+    // `$` alone, or `$.`, names the whole payload and no field of it.
+    if (pathSegments(value).length === 0) {
+      throw new Error("it names no field");
+    }
+  } catch (failure) {
+    throw new Error(
+      `loadHookmap: ${path}'s "hooks.${hookEventName}.${key}" is not a usable path: ` +
+        `${failure instanceof Error ? failure.message : String(failure)}`,
+    );
+  }
+}
+
+/** `tool_name` is read on every step, before anything is audited. A missing
+ * one, or a path `resolvePath` refuses, would end each hook with no audit
+ * entry (#568). */
+function assertToolNameWellFormed(hookmap: Hookmap, path: string): void {
+  for (const [hookEventName, entry] of Object.entries(hookmap.hooks ?? {})) {
+    if (isPlainObject(entry)) {
+      assertUsablePath(entry.tool_name, "tool_name", "$.tool_name", hookEventName, path, true);
     }
   }
 }
@@ -760,23 +872,7 @@ function assertPairingPathWellFormed(hookmap: Hookmap, path: string): void {
       }
       continue;
     }
-    if (typeof pairingPath !== "string" || !pairingPath.startsWith("$.") || pairingPath.length <= 2) {
-      throw new Error(
-        `loadHookmap: ${path}'s "hooks.${hookEventName}.call_id" is ${JSON.stringify(pairingPath)} -- when present, ` +
-          `"call_id" must be one JSONPath-lite string such as "$.tool_use_id"`,
-      );
-    }
-    // The same segment rules resolvePath applies on every call, applied here
-    // once, so a reserved segment such as `$.constructor` fails at startup and
-    // not on every governed step.
-    try {
-      pathSegments(pairingPath);
-    } catch (failure) {
-      throw new Error(
-        `loadHookmap: ${path}'s "hooks.${hookEventName}.call_id" is not a usable path: ` +
-          `${failure instanceof Error ? failure.message : String(failure)}`,
-      );
-    }
+    assertUsablePath(pairingPath, "call_id", "$.tool_use_id", hookEventName, path);
     if (method !== "steps/toolCallRequest" && method !== "steps/toolCallResult") {
       throw new Error(
         `loadHookmap: ${path}'s "hooks.${hookEventName}" declares "call_id" on ${JSON.stringify(method)} -- ` +
@@ -980,7 +1076,9 @@ function normalizeTools(hookmap: Hookmap): Hookmap {
  * Throws if any hook's `decisions` block is absent or missing `allow` or
  * `deny`, or if any declared entry is not a renderable rule, including one
  * whose output paths cannot be written together -- see
- * assertRenderableDecisions. Also throws if any entry's `outputs.mirrors` is
+ * assertRenderableDecisions. Also throws if any entry's default `outputs.from`
+ * is not a field inside its `outputs.within` -- see
+ * assertDefaultPairWellFormed. Also throws if any entry's `outputs.mirrors` is
  * malformed or names a field outside `outputs.within` -- see
  * assertMirrorsWellFormed. Also throws if any entry's `outputs.companions` is
  * malformed or names a field outside `outputs.within` -- see
@@ -988,7 +1086,9 @@ function normalizeTools(hookmap: Hookmap): Hookmap {
  * anything but `from`, `within` and an optional `withhold`, or a `from` outside
  * its own `within`, or if `outputs.withhold` sits on the default pair -- see
  * assertByToolWellFormed. Also throws if a `withhold` is malformed -- see
- * assertWithholdWellFormed. Also throws if any entry's `tools` is malformed --
+ * assertWithholdWellFormed. Also throws if any entry's `tool_name` or
+ * `call_id` is not a usable path -- see assertToolNameWellFormed and
+ * assertPairingPathWellFormed. Also throws if any entry's `tools` is malformed --
  * see assertToolsWellFormed. Also throws if any entry's `exit_status`
  * declares both `literal` and `from` -- see assertExitStatusNotBothForms --
  * or a malformed `timeout_when` -- see assertExitStatusTimeoutWellFormed.
@@ -1002,6 +1102,7 @@ function normalizeTools(hookmap: Hookmap): Hookmap {
 export function loadHookmap(path: string): Hookmap {
   const hookmap = Bun.YAML.parse(readFileSync(path, "utf8")) as Hookmap;
   assertRenderableDecisions(hookmap, path);
+  assertDefaultPairWellFormed(hookmap, path);
   assertMirrorsWellFormed(hookmap, path);
   assertCompanionsWellFormed(hookmap, path);
   assertByToolWellFormed(hookmap, path);
@@ -1010,6 +1111,7 @@ export function loadHookmap(path: string): Hookmap {
   assertExitStatusTimeoutWellFormed(hookmap, path);
   assertRequestGateDeclaresNoOutputs(hookmap, path);
   assertPairingPathWellFormed(hookmap, path);
+  assertToolNameWellFormed(hookmap, path);
   return normalizeTools(hookmap);
 }
 
@@ -1293,7 +1395,7 @@ function buildPayload(
     // clean envelope and gets a correct decision back, and the gap surfaces only
     // at the one moment it matters, as a replacement the host declines and an
     // original delivered with a log line.
-    if (!from.startsWith(`${within}.`) || from.length <= within.length + 1) {
+    if (!isFieldInside(from, within)) {
       throw new Error(
         `buildEnvelope: hookmap entry for hook "${event}" declares "outputs.from" ${JSON.stringify(from)}, ` +
           `which is not a field inside "outputs.within" ${JSON.stringify(within)} -- the leaf that goes on ` +
@@ -1311,7 +1413,9 @@ function buildPayload(
     // `assertMirrorsWellFormed`, run from `loadHookmap` before this function
     // is ever reached in the real deployment path, is where that refusal
     // lives instead. `from` and `within`, immediately above, carry the
-    // identical hazard and are still only checked here, not at load time.
+    // identical hazard: `assertDefaultPairWellFormed` refuses at load a pair
+    // whose `from` is not a field inside `within`, and a missing one is still
+    // only checked here.
     const exitStatus = exitStatusOf(event, entry.exit_status, payload);
 
     const value = resolvePath(payload, from);

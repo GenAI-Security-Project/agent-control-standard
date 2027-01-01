@@ -86,7 +86,8 @@ type PostureResolvedAuditEntry = AuditEntryIdentity & {
    * entry is filed against. */
   session_failure?: { kind: string; message: string };
   /** The call the line is about, in the names of the writer's host (#568).
-   * Each is null when the writer could not read it. */
+   * Each is null when the writer could not read it, or when the line carried
+   * something that is not a string: see `withLabelsRead`. */
   tool?: string | null;
   call_id?: string | null;
 };
@@ -134,12 +135,35 @@ export type TailAuditLogOptions = {
 const NEWLINE = 0x0a;
 
 /**
+ * `tool`, `call_id` and `request_id` only label an entry: the Inspector shows
+ * them and decides nothing by them, so one of the wrong type is read as null
+ * (#568).
+ */
+function withLabelsRead(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return value;
+  }
+  const entry: Record<string, unknown> = { ...value };
+  for (const label of ["tool", "call_id", "request_id"]) {
+    if (label in entry && typeof entry[label] !== "string") {
+      entry[label] = null;
+    }
+  }
+  // The one arm where the writer always names the tool.
+  if (entry.outcome === "unenforced" && !("tool" in entry)) {
+    entry.tool = null;
+  }
+  return entry;
+}
+
+/**
  * The audit log is a plain file on disk; anything can write a line to it
  * that is valid JSON but not a valid AuditEntry. Checked here, right after
  * `JSON.parse`, using exactly the fields the renderer depends on, so a line
  * of the wrong shape is routed to `onMalformedLine` instead of reaching a
  * consumer that assumes every field is present and correctly typed.
  */
+// Takes a line `withLabelsRead` has been through: it does not check the labels itself.
 function isAuditEntryShape(value: unknown): value is AuditEntry {
   if (typeof value !== "object" || value === null) {
     return false;
@@ -165,8 +189,8 @@ function isAuditEntryShape(value: unknown): value is AuditEntry {
   if (candidate.outcome === "ungoverned") {
     return isUngovernedShape(candidate.ungoverned);
   }
-  // The renderer prints `tool` on this line, so a line without one is refused
-  // like an ungoverned line without its block.
+  // The renderer prints `tool` on this line. `withLabelsRead` supplies null
+  // when the writer left it out.
   if (candidate.outcome === "unenforced") {
     return isPostureFieldsShape(candidate) && (typeof candidate.tool === "string" || candidate.tool === null);
   }
@@ -301,7 +325,8 @@ export function tailAuditLog({
               continue;
             }
             try {
-              const parsed: unknown = JSON.parse(line);
+              // The labels are read first: the guard checks the line as they leave it.
+              const parsed: unknown = withLabelsRead(JSON.parse(line));
               if (!isAuditEntryShape(parsed)) {
                 throw new Error("line parsed as JSON but does not match the AuditEntry shape");
               }

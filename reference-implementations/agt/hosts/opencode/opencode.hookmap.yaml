@@ -165,8 +165,8 @@ hooks:
       # `{"decision":"deny","reasoning":{"code":"R7"}}` both rendered `{}` --
       # this host's applier saw no keys, applied nothing, threw nothing, and
       # the tool ran, indistinguishable from a clean allow. `acs-plugin.ts`'s
-      # own load-time gate (`assertHostAcceptsEveryDecision`) now refuses to
-      # register a hookmap missing this marker on any of the three; it is
+      # own load-time gate (`assertHostAcceptsEveryDecision`) now refuses a
+      # hookmap missing this marker on any of the three, every call refused; it is
       # declared on all three here so this file passes that gate rather than
       # relying on it to catch an omission. That gate covers the RESULT gate
       # below too -- see this file's own `tool.execute.after` deny comment.
@@ -327,8 +327,8 @@ hooks:
       # sink, and the gate accepts it. That throws -- the model never sees the
       # output -- which is weaker than replacing (the plaintext survives in
       # OpenCode's own session record, per this file's header) but is not a
-      # silent no-op, and refusing such a hookmap at LOAD would leave the
-      # plugin unloaded and the whole session ungoverned. This file replaces,
+      # silent no-op, and refusing such a hookmap at LOAD would refuse every
+      # tool call of the session. This file replaces,
       # because replacing is the stronger of the two.
       deny:
         output:
