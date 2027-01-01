@@ -487,7 +487,7 @@ The Go Guardian replays this Guardian's recorded answers. A change to a path in 
 
 - A deny before the tool runs is a throw. A deny after the tool runs is a replacement. (`hosts/opencode/test/request-gate.test.ts`, `hosts/opencode/test/result-gate.test.ts`)
 - A redaction patches the output leaf and its `metadata` mirror together, so no plaintext stays in OpenCode's session record. (`hosts/opencode/test/result-gate.test.ts`)
-- The plugin refuses to register a hookmap whose deny or modify cannot land, and the measured fail-open shapes are each pinned. (`hosts/opencode/test/acs-plugin.test.ts`, `hosts/opencode/test/hookmap.test.ts`)
+- The plugin refuses every tool call under a hookmap whose deny or modify cannot land, instead of failing to load, and the measured fail-open shapes are each pinned. (`hosts/opencode/test/acs-plugin.test.ts`, `hosts/opencode/test/hookmap.test.ts`)
 
 **Failure handling**
 

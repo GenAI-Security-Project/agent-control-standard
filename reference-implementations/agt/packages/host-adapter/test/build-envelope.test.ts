@@ -484,6 +484,18 @@ describe("buildEnvelope", () => {
     });
   });
 
+  describe("loadHookmap — the default outputs pair is validated at load time", () => {
+    it("throws, at load time, when `outputs.from` is not a field inside `outputs.within`", () => {
+      // `$.tool_response..` reads as `$.tool_response` itself: the object, not
+      // a field of it.
+      const broken = `${POST_TOOL_USE}    outputs: { from: $.tool_response.., within: $.tool_response }\n`;
+      withHookmapFile(broken, (path) => {
+        expect(() => loadHookmap(path)).toThrow(
+          /"hooks\.PostToolUse\.outputs\.from" "\$\.tool_response\.\." is not a field inside "outputs\.within" "\$\.tool_response"/,
+        );
+      });
+    });
+  });
   describe("loadHookmap — outputs.mirrors is validated at load time too", () => {
     it("throws, at load time, when `outputs.mirrors` is not a list of strings", () => {
       const broken =
@@ -1567,6 +1579,12 @@ describe("call_id: the real hookmaps, and the derivation pinned", () => {
 
   it("refuses at load a call_id that is not a path string", () => {
     expect(() => loadEdited((yaml) => yaml.replace(LINE, "    call_id: 7\n"))).toThrow(/"call_id" must be one JSONPath-lite string/);
+  });
+
+  it("refuses at load a call_id without the leading $., which tool_name is allowed to omit", () => {
+    expect(() => loadEdited((yaml) => yaml.split(LINE).join("    call_id: tool_use_id\n"))).toThrow(
+      /call_id" is "tool_use_id" -- "call_id" must be one JSONPath-lite string such as "\$\.tool_use_id"/,
+    );
   });
 
   it("refuses at load a call_id declared on the request gate but not the result gate", () => {

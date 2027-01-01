@@ -886,13 +886,10 @@ describe("a result-gate decision the hookmap gives no way to withhold with -- th
   // copy, so the plaintext survives in OpenCode's session record -- but it is
   // an honest one: the model never sees the output, and the author chose it.
   //
-  // Refusing such a hookmap at load would be strictly worse on this host, and
-  // that is measured too, elsewhere: OpenCode catches a throwing plugin
-  // factory and continues with the plugin unloaded
-  // (measured while the second host was built), so every tool call for the
-  // rest of the session runs completely ungoverned -- the secret delivered to
-  // the model and left on disk. Over-refusal is not a free direction to err
-  // in here.
+  // Refusing such a hookmap at load would be strictly worse on this host: a
+  // refused hookmap refuses every tool call for the rest of the session, so
+  // an author's honest refusal would cost the whole session. Over-refusal is
+  // not a free direction to err in here.
   it.each(["deny", "ask", "defer", "modify"] as const)(
     "a result-gate %s mapped to an unconditional refusal throws -- an honest outcome, not a no-op",
     (decisionName) => {

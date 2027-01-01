@@ -61,10 +61,10 @@
  *
  * A gate also trusts, rather than re-checks, that a decision which must
  * refuse, withhold or rewrite has somewhere to do it: `assertHostAcceptsEveryDecision`
- * (below), called at load time from `AcsPlugin`, refuses a hookmap unless
- * every declared decision at every gate can either land what it arrives
- * carrying or refuse outright -- the silent no-op is the only outcome that is
- * never accepted. See `satisfiesGate` and `CARRIED_AT_REQUEST_GATE`/
+ * (below), called at load time from `AcsPlugin`, refuses a hookmap, so that
+ * every tool call is refused, unless every declared decision at every gate
+ * can either land what it arrives carrying or refuse outright -- the silent
+ * no-op is the only outcome that is never accepted. See `satisfiesGate` and `CARRIED_AT_REQUEST_GATE`/
  * `CARRIED_AT_RESULT_GATE` (below) for exactly what each decision may do at
  * each gate.
  *
@@ -366,15 +366,12 @@ function declaresUnconditionalRefusal(output: Record<string, unknown>): boolean 
  * has no native "ask". A gate that refused an author for applying that same
  * idiom one gate over would be contradicting the file it ships beside.
  *
- * The alternative matters more on this host than it would on the Claude
- * Code shim. Over-refusal is not a free direction to err in here: a throw
- * out of `AcsPlugin`'s factory does not stop the session the way the Claude
- * Code shim's exit 2 stops a tool call. OpenCode catches it, logs it, and
- * continues the session with the plugin unloaded, so every tool call for
- * the rest of that session runs completely ungoverned. Between "an author's
- * conservative mapping this gate did not anticipate" and "no governance at
- * all", the first is strictly better, and the gate has to be written
- * knowing that.
+ * Over-refusal is not a free direction to err in here either. A hookmap
+ * this gate refuses does not unload the plugin, because OpenCode would then
+ * run the session ungoverned (see `AcsPlugin`): every tool call is refused
+ * instead, for the rest of the session. Between "an author's conservative
+ * mapping this gate did not anticipate" and "no tool call at all", the
+ * first is strictly better, and the gate has to be written knowing that.
  *
  * What a refusal costs at the result gate, said plainly. It is a weaker
  * withholding than replacing: `applyOpenCodeOutput` throws and the model
@@ -382,8 +379,8 @@ function declaresUnconditionalRefusal(output: Record<string, unknown>): boolean 
  * mutations on that path and rebuilds `metadata` from its own pre-hook
  * copy, so the plaintext survives in OpenCode's own session record. Weaker,
  * and still honest, and still far better than the alternative this gate
- * would otherwise force -- a hookmap that never registers and a session
- * that governs nothing.
+ * would otherwise force -- a refused hookmap and a session in which no tool
+ * call runs.
  *
  * `allow` is asked neither question, at either gate: rendering nothing IS
  * its own meaning there.
@@ -836,9 +833,8 @@ const HOOK_EXPECTATIONS: Record<string, HookExpectation> = {
    * one an author is choosing. It does not make refusing a silent no-op:
    * the model never sees the output, so it is an honest outcome and
    * `satisfiesGate` accepts it. The cost of the alternative -- refusing
-   * such a hookmap at load, on a host where that leaves the plugin
-   * unloaded and the session ungoverned -- is stated in `satisfiesGate`'s
-   * own doc comment.
+   * such a hookmap at load, which refuses every tool call of the session --
+   * is stated in `satisfiesGate`'s own doc comment.
    */
   "tool.execute.after": {
     assertEntry(entry, path, hookEventName) {
@@ -944,11 +940,11 @@ function expectationFor(hookEventName: string, path: string): HookExpectation {
 }
 
 /**
- * Refuses to register a hookmap in which any decision that must refuse (at
- * the request gate) or must withhold (at the result gate) declares no
- * output field this host's applier would honour that way -- called from
- * `AcsPlugin`, beside `loadHookmap`, so this is a load-time stop rather than
- * a fault this shim could only discover from a live decision.
+ * Refuses a hookmap in which any decision that must refuse (at the request
+ * gate) or must withhold (at the result gate) declares no output field this
+ * host's applier would honour that way -- called from `AcsPlugin`, beside
+ * `loadHookmap`, so the fault is found at load, and every tool call refused,
+ * rather than discovered from a live decision.
  *
  * Load time, not posture time, and that is the whole point. This fault is
  * decidable from the hookmap file alone, with no invocation payload,
@@ -1039,10 +1035,10 @@ function assertHostAcceptsEveryDecision(hookmap: Hookmap, path: string): void {
  * one the hookmap declares. It is a real gap -- a registered hook with no
  * entry reaches `governStep` and finds none -- and refusing it here would be
  * the wrong answer anyway, for the reason `satisfiesGate` (above) already
- * gives about over-refusal on this host: a throw from this factory leaves the
- * plugin unloaded and the WHOLE session ungoverned, so refusing a hookmap
- * that declares one gate and not the other would trade "one gate governed,
- * the other stopping loudly" for "nothing governed at all". And it stops
+ * gives about over-refusal on this host: a refused hookmap refuses EVERY tool
+ * call of the session, so refusing a hookmap that declares one gate and not
+ * the other would trade "one gate governed, the other stopping loudly" for
+ * "no tool call at all". And it stops
  * loudly on its own: measured, `governsTool` answers `true` for an unmapped
  * hook (no entry, so no `tools` list to be outside of) and `governStep`'s
  * first guard then throws `hookmap has no entry for hook ...`, at the first
@@ -1377,23 +1373,23 @@ async function runExchange(
  * long-lived collaborators once, and returns the hooks OpenCode calls for
  * the rest of the session's lifetime.
  *
- * A throw here -- an unreadable or invalid hookmap (`loadHookmap` shape-checks
- * everything statically decidable from the hookmap file alone,
+ * An unreadable or invalid hookmap (`loadHookmap` shape-checks everything
+ * statically decidable from the hookmap file alone, and
  * `assertHostAcceptsEveryDecision` adds this host's own such check for both
- * of its gates, and `assertRegistrationMatchesIntent` checks the hooks this
- * factory is about to hand back against the ones this shim has expectations
- * for) -- names the same "broken deployment, not a policy question"
+ * of its gates) names the same "broken deployment, not a policy question"
  * fault the Claude Code shim's `BlockingConfigurationError`/exit 2 stops its
- * session for. This host does not stop, though: OpenCode's plugin loader
- * catches whatever a plugin module's factory throws during registration,
- * logs a `level=ERROR message="failed to load plugin"` line, and continues
- * the session without this plugin -- every subsequent hook call for the
- * rest of that session is simply never registered, so every tool call runs
- * completely ungoverned, silently, with no further indication anything is
- * wrong. So a throw here is a log line the Claude Code shim has no
- * counterpart for, not a stop its exit 2 is equivalent to -- it names the
- * fault correctly without being able to halt the session the way exit 2
- * does. That gap is OpenCode's to close, not this file's.
+ * session for. It is not thrown from here: OpenCode's plugin loader catches
+ * whatever a plugin module's factory throws during registration, logs a
+ * `level=ERROR message="failed to load plugin"` line, and continues the
+ * session without this plugin, so every tool call would run ungoverned,
+ * silently (measured with OpenCode 1.18.15). Each hook throws it instead, so
+ * every tool call of the session is refused.
+ *
+ * Of the load-time checks, the one that still throws here is
+ * `assertRegistrationMatchesIntent`, which checks the hooks this factory is
+ * about to hand back against the ones this shim has expectations for. It
+ * fails only when this file disagrees with itself, never for a deployment's
+ * configuration, and it still unloads the plugin.
  */
 export const AcsPlugin: Plugin = async () => {
   // Override with ACS_HOOKMAP_PATH to point this shim at a different
@@ -1406,17 +1402,28 @@ export const AcsPlugin: Plugin = async () => {
   // ACS_HOOKMAP_PATH was at import time and ignore anything a test set
   // afterwards.
   const hookmapPath = process.env.ACS_HOOKMAP_PATH ?? fileURLToPath(new URL("./opencode.hookmap.yaml", import.meta.url));
-  const hookmap = loadHookmap(hookmapPath);
-  assertHostAcceptsEveryDecision(hookmap, hookmapPath);
+  // Not thrown from here: OpenCode's loader skips a plugin whose factory
+  // throws, and every tool would run ungoverned. Each hook throws it instead,
+  // before anything is built or audited, so every tool call of the session is
+  // refused -- the rule the HMAC key below follows too.
+  let hookmap: Hookmap | undefined;
+  let hookmapError: unknown;
+  try {
+    const loaded = loadHookmap(hookmapPath);
+    assertHostAcceptsEveryDecision(loaded, hookmapPath);
+    hookmap = loaded;
+  } catch (error) {
+    hookmapError = error;
+  }
 
   // Built once, here, and handed to `runExchange` on every call -- the four
   // this deployment runs on, in one object so the exchange both gates
   // share can take them as one argument.
-  // Not thrown here, unlike the hookmap checks above: an HMAC secret set
-  // without its ACS_HMAC_KEY_ID is the likeliest misconfiguration after an
-  // upgrade, and a factory throw would unload this plugin and leave every
-  // tool ungoverned. Thrown from each hook instead, so every tool call is
-  // refused until the deployment is fixed.
+  // Not thrown here either: an HMAC secret set without its ACS_HMAC_KEY_ID
+  // is the likeliest misconfiguration after an upgrade, and a factory throw
+  // would unload this plugin and leave every tool ungoverned. Thrown from
+  // each hook instead, so every tool call is refused until the deployment is
+  // fixed.
   let hmacKey: HmacKey | undefined;
   let hmacKeyError: unknown;
   try {
@@ -1424,18 +1431,26 @@ export const AcsPlugin: Plugin = async () => {
   } catch (error) {
     hmacKeyError = error;
   }
-  const deployment: Deployment = {
-    hookmap,
-    guardian: createGuardianClient(process.env.ACS_GUARDIAN_URL ?? DEFAULT_GUARDIAN_URL, { hmacKey }),
-    audit: createAuditSink({ path: process.env.ACS_AUDIT_LOG ?? ".acs/audit.jsonl" }),
-    // In memory: one plugin object per session, so the negotiated config
-    // survives in a variable and the second hook of a session skips the
-    // handshake round trip. One interface, two implementations, and the
-    // adapter never learns which host is running.
-    store: createMemorySessionConfigStore(),
-    appliedRequests: createMemoryAppliedRequestStore(),
-    hmacKey,
-    hmacKeyError,
+  const deployment: Deployment | undefined =
+    hookmap === undefined
+      ? undefined
+      : {
+          hookmap,
+          guardian: createGuardianClient(process.env.ACS_GUARDIAN_URL ?? DEFAULT_GUARDIAN_URL, { hmacKey }),
+          audit: createAuditSink({ path: process.env.ACS_AUDIT_LOG ?? ".acs/audit.jsonl" }),
+          // In memory: one plugin object per session, so the negotiated config
+          // survives in a variable and the second hook of a session skips the
+          // handshake round trip. One interface, two implementations, and the
+          // adapter never learns which host is running.
+          store: createMemorySessionConfigStore(),
+          appliedRequests: createMemoryAppliedRequestStore(),
+          hmacKey,
+          hmacKeyError,
+        };
+  // What each hook runs on, or the hookmap's error, thrown inside the hook.
+  const usable = (): Deployment => {
+    if (deployment === undefined) throw hookmapError;
+    return deployment;
   };
 
   // Named as a const rather than returned inline, so `Object.keys` below
@@ -1465,7 +1480,7 @@ export const AcsPlugin: Plugin = async () => {
      * in-place merge, apply-opencode-output.ts).
      */
     "tool.execute.before": async (input, output) =>
-      runExchange(deployment, "tool.execute.before", input, (tool, sessionID) => ({
+      runExchange(usable(), "tool.execute.before", input, (tool, sessionID) => ({
         payload: { tool, session_id: sessionID, callID: input.callID, args: output.args },
         live: { gate: "request", args: output.args },
       })),
@@ -1527,7 +1542,7 @@ export const AcsPlugin: Plugin = async () => {
      * could instead withhold by replacing.
      */
     "tool.execute.after": async (input, output) =>
-      runExchange(deployment, "tool.execute.after", input, (tool, sessionID) => ({
+      runExchange(usable(), "tool.execute.after", input, (tool, sessionID) => ({
         payload: { tool, session_id: sessionID, callID: input.callID, args: input.args, result: output },
         // The cast is on the field, never on `live` itself: OpenCode's
         // published type for this object (`{title, output, metadata}`) has
@@ -1544,8 +1559,8 @@ export const AcsPlugin: Plugin = async () => {
   // of names typed out beside it: `Object.keys(hooks)` is what OpenCode will
   // read, so this is the registration itself being asserted rather than a
   // second description of it. Last, because it is a check ON the returned
-  // value; still load time, since nothing has fired yet and a throw here
-  // reaches OpenCode's plugin loader exactly as `loadHookmap`'s would.
+  // value; still load time, since nothing has fired yet, and a throw here
+  // reaches OpenCode's plugin loader, which unloads the plugin.
   // See `assertRegistrationMatchesIntent` for exactly which drift this
   // catches, which it cannot, and which direction it deliberately leaves to
   // `governStep`'s own unmapped-hook throw.

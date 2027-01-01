@@ -512,6 +512,30 @@ function assertOutputPathsPlaceable(paths: string[], where: string): void {
   }
 }
 
+/** Refuses, at load, a default `outputs` pair whose `from` is not a field
+ * inside its `within`, the relation `buildEnvelope` checks on every step.
+ * Only when both are non-empty strings: a missing one is still refused per
+ * step, as before. */
+function assertDefaultPairWellFormed(hookmap: Hookmap, path: string): void {
+  for (const [hookEventName, entry] of Object.entries(hookmap.hooks ?? {})) {
+    const outputs = isPlainObject(entry) ? (entry as { outputs?: unknown }).outputs : undefined;
+    if (!isPlainObject(outputs)) {
+      continue;
+    }
+    const { from, within } = outputs;
+    if (typeof from !== "string" || from.length === 0 || typeof within !== "string" || within.length === 0) {
+      continue;
+    }
+    if (!isFieldInside(from, within)) {
+      throw new Error(
+        `loadHookmap: ${path}'s "hooks.${hookEventName}.outputs.from" ${JSON.stringify(from)} is not a field inside ` +
+          `"outputs.within" ${JSON.stringify(within)} -- the leaf a replacement is patched into must sit inside the ` +
+          `object that is cloned`,
+      );
+    }
+  }
+}
+
 function assertMirrorsWellFormed(hookmap: Hookmap, path: string): void {
   for (const [hookEventName, entry] of Object.entries(hookmap.hooks ?? {})) {
     const outputs = isPlainObject(entry) ? (entry as { outputs?: unknown }).outputs : undefined;
@@ -1052,7 +1076,9 @@ function normalizeTools(hookmap: Hookmap): Hookmap {
  * Throws if any hook's `decisions` block is absent or missing `allow` or
  * `deny`, or if any declared entry is not a renderable rule, including one
  * whose output paths cannot be written together -- see
- * assertRenderableDecisions. Also throws if any entry's `outputs.mirrors` is
+ * assertRenderableDecisions. Also throws if any entry's default `outputs.from`
+ * is not a field inside its `outputs.within` -- see
+ * assertDefaultPairWellFormed. Also throws if any entry's `outputs.mirrors` is
  * malformed or names a field outside `outputs.within` -- see
  * assertMirrorsWellFormed. Also throws if any entry's `outputs.companions` is
  * malformed or names a field outside `outputs.within` -- see
@@ -1076,6 +1102,7 @@ function normalizeTools(hookmap: Hookmap): Hookmap {
 export function loadHookmap(path: string): Hookmap {
   const hookmap = Bun.YAML.parse(readFileSync(path, "utf8")) as Hookmap;
   assertRenderableDecisions(hookmap, path);
+  assertDefaultPairWellFormed(hookmap, path);
   assertMirrorsWellFormed(hookmap, path);
   assertCompanionsWellFormed(hookmap, path);
   assertByToolWellFormed(hookmap, path);
@@ -1386,7 +1413,9 @@ function buildPayload(
     // `assertMirrorsWellFormed`, run from `loadHookmap` before this function
     // is ever reached in the real deployment path, is where that refusal
     // lives instead. `from` and `within`, immediately above, carry the
-    // identical hazard and are still only checked here, not at load time.
+    // identical hazard: `assertDefaultPairWellFormed` refuses at load a pair
+    // whose `from` is not a field inside `within`, and a missing one is still
+    // only checked here.
     const exitStatus = exitStatusOf(event, entry.exit_status, payload);
 
     const value = resolvePath(payload, from);

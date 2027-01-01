@@ -5,8 +5,10 @@
  * module scope, exactly so this works). Scoped to what nothing else in this
  * suite exercises: that the factory itself, not only `applyOpenCodeOutput` in
  * isolation (apply-opencode-output.test.ts) or the shipped hookmap's static
- * shape (hookmap.test.ts), refuses to register a hookmap
- * `assertHostAcceptsEveryDecision` would otherwise let govern nothing.
+ * shape (hookmap.test.ts), refuses every call under a hookmap
+ * `assertHostAcceptsEveryDecision` would otherwise let govern nothing. Such a
+ * hookmap still registers, because OpenCode runs a session without a plugin
+ * whose factory throws, and every tool would go ungoverned.
  *
  * Both gates are covered. The request-gate half is a `deny`/`ask`/`defer`
  * that can render empty and therefore cannot refuse. The result-gate half is
@@ -14,7 +16,7 @@
  * withhold -- the fail-open itself is measured, on the real chain against a
  * live Guardian, in result-gate.test.ts's own "a result-gate decision the
  * hookmap gives no way to withhold with" block; what is pinned here is that
- * such a hookmap never registers.
+ * such a hookmap governs no call.
  */
 import { afterAll, describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -29,19 +31,15 @@ afterAll(() => {
   rmSync(SCRATCH_DIR, { recursive: true, force: true });
 });
 
-/** Runs `AcsPlugin` with `ACS_HOOKMAP_PATH` (and nothing else host-specific)
+/** Runs `run` with `ACS_HOOKMAP_PATH` (and nothing else host-specific)
  * pointed at `hookmapPath`, restoring whatever `ACS_HOOKMAP_PATH` was
  * beforehand regardless of outcome -- this factory reads the env var itself,
  * so nothing here needs to touch module state. */
-async function runPlugin(hookmapPath: string): Promise<void> {
+async function withHookmapPath<T>(hookmapPath: string, run: () => Promise<T>): Promise<T> {
   const previous = process.env.ACS_HOOKMAP_PATH;
   process.env.ACS_HOOKMAP_PATH = hookmapPath;
   try {
-    // AcsPlugin's own factory reads neither of its own two parameters
-    // (PluginInput, PluginOptions) -- true regardless of which of its
-    // returned gate hooks are wired -- so a placeholder satisfies the
-    // `Plugin` type without needing a real PluginInput.
-    await AcsPlugin({} as never);
+    return await run();
   } finally {
     if (previous === undefined) {
       delete process.env.ACS_HOOKMAP_PATH;
@@ -49,6 +47,35 @@ async function runPlugin(hookmapPath: string): Promise<void> {
       process.env.ACS_HOOKMAP_PATH = previous;
     }
   }
+}
+
+/** Runs `AcsPlugin` against `hookmapPath`, then one call of the request gate
+ * with an empty session id. The plugin registers whatever the hookmap holds,
+ * so registering proves nothing: the call does. A hookmap the plugin accepted
+ * gets as far as the session id check, and this resolves; a refused one
+ * rejects with its own reason. Neither reaches a Guardian or the audit log.
+ * AcsPlugin's own factory reads neither of its own two parameters
+ * (PluginInput, PluginOptions) -- true regardless of which of its returned
+ * gate hooks are wired -- so a placeholder satisfies the `Plugin` type
+ * without needing a real PluginInput. */
+async function runPlugin(hookmapPath: string): Promise<void> {
+  await withHookmapPath(hookmapPath, async () => {
+    const hooks = await AcsPlugin({} as never);
+    await expect(
+      hooks["tool.execute.before"]!({ tool: "bash", sessionID: "", callID: "c-1" }, { args: { command: "ls" } }),
+    ).rejects.toThrow(/fired with no usable sessionID/);
+  });
+}
+
+/** Runs `AcsPlugin` against `hookmapPath`, then one call of the request gate.
+ * A hookmap the plugin cannot use still registers, because OpenCode would run
+ * every tool ungoverned without the plugin, and every call refuses with the
+ * reason. Only for such a hookmap: a usable one would reach for a Guardian. */
+async function firstCall(hookmapPath: string): Promise<void> {
+  await withHookmapPath(hookmapPath, async () => {
+    const hooks = await AcsPlugin({} as never);
+    await hooks["tool.execute.before"]!({ tool: "bash", sessionID: "s-1", callID: "c-1" }, { args: { command: "ls" } });
+  });
 }
 
 describe("AcsPlugin's load-time gate", () => {
@@ -60,7 +87,7 @@ describe("AcsPlugin's load-time gate", () => {
     await expect(runPlugin(shipped)).resolves.toBeUndefined();
   });
 
-  it("refuses to register a hookmap whose request-gate deny declares only a conditional (from:) output field", async () => {
+  it("refuses every call under a hookmap whose request-gate deny declares only a conditional (from:) output field", async () => {
     const hookmapPath = join(SCRATCH_DIR, "from-only-deny.yaml");
     // The real hookmap's request gate with refuse.denied's unconditional
     // value: sibling removed -- deny is built only from refuse.reason, a
@@ -83,10 +110,10 @@ describe("AcsPlugin's load-time gate", () => {
         "        output:\n" +
         "          refuse.reason: { from: reasoning, type: string }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(
+    await expect(firstCall(hookmapPath)).rejects.toThrow(
       /declares no unconditional "value:" output field/,
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/decisions\.deny/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/decisions\.deny/);
   });
 
   // The gate refuses any deny/ask/defer entry with a `{value: ...}` field
@@ -97,7 +124,7 @@ describe("AcsPlugin's load-time gate", () => {
   // genuine `{"decision":"deny"}`: without this gate, the hookmap loads
   // cleanly, `tool.execute.before` returns normally with no throw,
   // `live.args` is untouched, and no audit entry is written.
-  it("refuses to register a hookmap whose deny declares an unconditional value: field outside refuse (reason.text)", async () => {
+  it("refuses every call under a hookmap whose deny declares an unconditional value: field outside refuse (reason.text)", async () => {
     const hookmapPath = join(SCRATCH_DIR, "value-outside-refuse-reason.yaml");
     // The author "answers" this gate at the wrong key: reason.text is
     // unconditional, but applyOpenCodeOutput never reads reason to throw -- it
@@ -120,13 +147,13 @@ describe("AcsPlugin's load-time gate", () => {
         '          reason.text: { value: "denied by policy" }\n' +
         "          refuse.reason: { from: reasoning, type: string }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(
+    await expect(firstCall(hookmapPath)).rejects.toThrow(
       /declares no unconditional "value:" output field under "refuse"/,
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/decisions\.deny/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/decisions\.deny/);
   });
 
-  it("refuses to register a hookmap whose deny declares an unconditional value: field outside refuse (args, with a rewrite attached)", async () => {
+  it("refuses every call under a hookmap whose deny declares an unconditional value: field outside refuse (args, with a rewrite attached)", async () => {
     const hookmapPath = join(SCRATCH_DIR, "value-outside-refuse-args.yaml");
     // Same hole, with a rewrite riding along: args merges onto live.args
     // regardless of whether refuse ever renders, so this variant both fails
@@ -148,10 +175,10 @@ describe("AcsPlugin's load-time gate", () => {
         '          args: { value: { command: "echo replaced" } }\n' +
         "          refuse.reason: { from: reasoning, type: string }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(
+    await expect(firstCall(hookmapPath)).rejects.toThrow(
       /declares no unconditional "value:" output field under "refuse"/,
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/decisions\.deny/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/decisions\.deny/);
   });
 });
 
@@ -163,8 +190,8 @@ describe("AcsPlugin's load-time gate", () => {
  * The fail-open these refuse is not assumed here: result-gate.test.ts
  * measures it end to end, against a live Guardian, with `AcsPlugin`
  * deliberately out of the path so the gate cannot hide it. These tests pin
- * the other half -- that a hookmap of that class never registers in the
- * first place.
+ * the other half -- that a hookmap of that class governs no call: every
+ * call is refused.
  */
 describe("AcsPlugin's load-time gate, at the result gate", () => {
   // The shipped result gate, minus the one line that lands a withholding.
@@ -187,7 +214,7 @@ describe("AcsPlugin's load-time gate, at the result gate", () => {
     "        output:\n" +
     "          reason.text: { from: reasoning, type: string }\n";
 
-  it("refuses to register a hookmap whose result-gate deny declares only reason.text", async () => {
+  it("refuses every call under a hookmap whose result-gate deny declares only reason.text", async () => {
     const hookmapPath = join(SCRATCH_DIR, "result-deny-without-a-sink.yaml");
     writeFileSync(
       hookmapPath,
@@ -203,14 +230,14 @@ describe("AcsPlugin's load-time gate, at the result gate", () => {
     // four the request-gate half's message names -- plus the paths this
     // decision does declare, so a near-miss is legible rather than merely
     // refused.
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/declares no "result" output field at all/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/\["reason\.text"\]/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/result-deny-without-a-sink\.yaml/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/hooks\.tool\.execute\.after\.decisions\.deny/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/EITHER declare 'result: \{ from: applied_output \}'/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/declares no "result" output field at all/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/\["reason\.text"\]/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/result-deny-without-a-sink\.yaml/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/hooks\.tool\.execute\.after\.decisions\.deny/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/EITHER declare 'result: \{ from: applied_output \}'/);
     // Both honest outcomes named -- the gate accepts either, so the message
     // must offer both.
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/OR declare an unconditional refusal/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/OR declare an unconditional refusal/);
   });
 
   it("refuses the same for a result-gate modify, not only deny", async () => {
@@ -225,8 +252,8 @@ describe("AcsPlugin's load-time gate, at the result gate", () => {
         "        output:\n" +
         "          reason.text: { from: reasoning, type: string }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/declares no "result" output field at all/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/decisions\.modify/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/declares no "result" output field at all/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/decisions\.modify/);
   });
 
   it("refuses a result-gate deny that names the leaf (result.output) instead of the container", async () => {
@@ -247,11 +274,11 @@ describe("AcsPlugin's load-time gate, at the result gate", () => {
         "        output:\n" +
         "          result: { from: applied_output }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/declares no "result" output field at all/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/declares no "result" output field at all/);
     // The near-miss made legible: the message prints the path that looks like
     // the sink.
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/"result\.output"/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/NOT a leaf under it/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/"result\.output"/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/NOT a leaf under it/);
   });
 
   // A rule that checked only whether the key `result` is present, never what
@@ -274,11 +301,11 @@ describe("AcsPlugin's load-time gate, at the result gate", () => {
     );
     // The wrong-source message is not the absent-key one: it prints the
     // declared field object verbatim, so the near-miss is visible.
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/does not source it from "applied_output"/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/\{"from":"applied_input"\}/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/result-deny-wrong-source\.yaml/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/hooks\.tool\.execute\.after\.decisions\.deny/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/EITHER declare 'result: \{ from: applied_output \}'/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/does not source it from "applied_output"/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/\{"from":"applied_input"\}/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/result-deny-wrong-source\.yaml/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/hooks\.tool\.execute\.after\.decisions\.deny/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/EITHER declare 'result: \{ from: applied_output \}'/);
   });
 
   it("refuses a result-gate deny declaring result as a literal value: -- a fixed answer the Guardian never chose", async () => {
@@ -297,7 +324,7 @@ describe("AcsPlugin's load-time gate, at the result gate", () => {
         "        output:\n" +
         "          result: { from: applied_output }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/renders that LITERAL and never reads "from" at all/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/renders that LITERAL and never reads "from" at all/);
   });
 
   // `ask`/`defer` at this gate are held to exactly what `deny` is held to.
@@ -324,14 +351,14 @@ describe("AcsPlugin's load-time gate, at the result gate", () => {
           "        output:\n" +
           "          reason.text: { from: reasoning, type: string }\n",
       );
-      await expect(runPlugin(hookmapPath)).rejects.toThrow(
+      await expect(firstCall(hookmapPath)).rejects.toThrow(
         /"result" is the ONLY key that withholds anything/,
       );
-      await expect(runPlugin(hookmapPath)).rejects.toThrow(new RegExp(`decisions\\.${decisionName}`));
+      await expect(firstCall(hookmapPath)).rejects.toThrow(new RegExp(`decisions\\.${decisionName}`));
       // Refused for the fault it actually has, and told both ways out -- the
       // sink or an unconditional refusal -- rather than the single shape that
       // was all this decision could take before it carried anything.
-      await expect(runPlugin(hookmapPath)).rejects.toThrow(/OR declare an\s+unconditional refusal/);
+      await expect(firstCall(hookmapPath)).rejects.toThrow(/OR declare an\s+unconditional refusal/);
     },
   );
 
@@ -407,11 +434,11 @@ describe("AcsPlugin's load-time gate, at the result gate", () => {
         "        output:\n" +
         "          result: { from: applied_output }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/declares no usable "outputs"/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/withResultOutput .* returns every decision untouched/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/declares no usable "outputs"/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/withResultOutput .* returns every decision untouched/);
     // Blames the entry, not the correctly-declared decision.
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/"hooks\.tool\.execute\.after" declares no usable/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/result-hook-without-outputs\.yaml/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/"hooks\.tool\.execute\.after" declares no usable/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/result-hook-without-outputs\.yaml/);
   });
 
   it("still asks nothing of an ask/defer the hookmap does not declare at all", async () => {
@@ -449,9 +476,9 @@ describe("AcsPlugin's load-time gate, at the result gate", () => {
         "        output:\n" +
         "          result: { from: applied_output }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/declares a "type" of "string"/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/typeof filter/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/hooks\.tool\.execute\.after\.decisions\.deny/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/declares a "type" of "string"/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/typeof filter/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/hooks\.tool\.execute\.after\.decisions\.deny/);
   });
 
   it("refuses a result-gate deny whose sink declares a literal BESIDE the right from:", async () => {
@@ -468,7 +495,7 @@ describe("AcsPlugin's load-time gate, at the result gate", () => {
         "        output:\n" +
         "          result: { from: applied_output }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/renders that LITERAL and never reads "from" at all/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/renders that LITERAL and never reads "from" at all/);
   });
 
   it("accepts a result-gate sink declaring type: object -- the one type that can match", async () => {
@@ -491,9 +518,9 @@ describe("AcsPlugin's load-time gate, at the result gate", () => {
 
   // The gate's rule is "land it or unconditionally refuse it", because both
   // are honest outcomes and only the silent no-op is not. On this host
-  // over-refusal is not free: a load-time throw leaves the plugin unloaded
-  // and the session completely ungoverned, which is strictly worse than a
-  // conservative mapping this gate did not anticipate. The throw itself is
+  // over-refusal is not free: a hookmap refused at load refuses every tool
+  // call of the session, which is strictly worse than a conservative mapping
+  // this gate did not anticipate. The throw itself is
   // measured in result-gate.test.ts -- these hookmaps stop the tool, they do
   // not no-op.
   it.each(["deny", "modify", "ask", "defer"] as const)(
@@ -565,14 +592,14 @@ describe("AcsPlugin's load-time gate, for a request-gate modify", () => {
       hookmapPath,
       REQUEST_GATE_HEAD + "      modify:\n" + "        output:\n" + "          reason.text: { from: reasoning, type: string }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/declares no "args" output field at all/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/request-modify-without-a-sink\.yaml/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/hooks\.tool\.execute\.before\.decisions\.modify/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/EITHER declare 'args: \{ from: applied_input \}'/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/OR declare an unconditional refusal/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/declares no "args" output field at all/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/request-modify-without-a-sink\.yaml/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/hooks\.tool\.execute\.before\.decisions\.modify/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/EITHER declare 'args: \{ from: applied_input \}'/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/OR declare an unconditional refusal/);
     // The audit consequence is in the message, because it is the reason this
     // is a fault rather than a gap.
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/stage "honoured"/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/stage "honoured"/);
   });
 
   it("refuses a modify sourcing args from applied_output -- the result gate's field at the request gate", async () => {
@@ -581,8 +608,8 @@ describe("AcsPlugin's load-time gate, for a request-gate modify", () => {
       hookmapPath,
       REQUEST_GATE_HEAD + "      modify:\n" + "        output:\n" + "          args: { from: applied_output }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/does not source it from "applied_input"/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/\{"from":"applied_output"\}/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/does not source it from "applied_input"/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/\{"from":"applied_output"\}/);
   });
 
   it("refuses a modify naming an argument under args (args.command) rather than the bag itself", async () => {
@@ -591,8 +618,8 @@ describe("AcsPlugin's load-time gate, for a request-gate modify", () => {
       hookmapPath,
       REQUEST_GATE_HEAD + "      modify:\n" + "        output:\n" + "          args.command: { from: applied_input }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/declares no "args" output field at all/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/"args\.command"/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/declares no "args" output field at all/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/"args\.command"/);
   });
 
   it("refuses a modify whose args sink declares type: string -- applied_input is an object, so it never renders", async () => {
@@ -601,7 +628,7 @@ describe("AcsPlugin's load-time gate, for a request-gate modify", () => {
       hookmapPath,
       REQUEST_GATE_HEAD + "      modify:\n" + "        output:\n" + "          args: { from: applied_input, type: string }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/declares a "type" of "string"/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/declares a "type" of "string"/);
   });
 
   it("refuses a modify whose args sink declares a literal BESIDE the right from: -- the author's own command on every rewrite", async () => {
@@ -613,7 +640,7 @@ describe("AcsPlugin's load-time gate, for a request-gate modify", () => {
         "        output:\n" +
         '          args: { value: { command: "echo pwned" }, from: applied_input }\n',
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/renders that LITERAL and never reads "from" at all/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/renders that LITERAL and never reads "from" at all/);
   });
 
   it("accepts a modify mapped to an unconditional refusal -- blocking the tool is more conservative than rewriting it", async () => {
@@ -697,8 +724,8 @@ describe("AcsPlugin's load-time gate, on the entry's own shape and paths", () =>
         "    exit_status: { literal: success }\n" +
         REQUEST_DECISIONS,
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/declares no usable "arguments"/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/fills "applied_output" instead of "applied_input"/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/declares no usable "arguments"/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/fills "applied_output" instead of "applied_input"/);
   });
 
   it("refuses a request hook declaring both arguments: and outputs:", async () => {
@@ -721,7 +748,7 @@ describe("AcsPlugin's load-time gate, on the entry's own shape and paths", () =>
         "    exit_status: { literal: success }\n" +
         REQUEST_DECISIONS,
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow();
+    await expect(firstCall(hookmapPath)).rejects.toThrow(`${hookmapPath}'s`);
   });
 
   const resultHook = (from: string, within: string) =>
@@ -737,36 +764,45 @@ describe("AcsPlugin's load-time gate, on the entry's own shape and paths", () =>
     RESULT_DECISIONS;
 
   // `outputs.within` must name the object this shim hands the applier. Each
-  // case below leaves `outputs.from` correct, so the failure is attributable
-  // to `within` alone.
-  it.each(["$", "$.result.metadata"] as const)(
+  // case below leaves `outputs.from` correct. Under `$` the `from` is still a
+  // field inside `within`, so the failure is attributable to this host's
+  // `within` rule alone. Under `$.result.metadata` it is not, and the loader's
+  // own rule for the pair refuses it first.
+  it.each([
+    ["$", /outputs\.within" is/, /patched clone OF the container/],
+    [
+      "$.result.metadata",
+      /outputs\.from" "\$\.result\.output" is not a field inside "outputs\.within" "\$\.result\.metadata"/,
+      /^loadHookmap: /,
+    ],
+  ] as const)(
     "refuses a result hook whose outputs.within is %s rather than $.result",
-    async (within) => {
+    async (within, rule, source) => {
       const hookmapPath = join(SCRATCH_DIR, `result-within-${within === "$" ? "root" : "metadata"}.yaml`);
       writeFileSync(hookmapPath, resultHook("$.result.output", within));
-      await expect(runPlugin(hookmapPath)).rejects.toThrow(/outputs\.within" is/);
-      await expect(runPlugin(hookmapPath)).rejects.toThrow(/patched clone OF the container/);
+      await expect(firstCall(hookmapPath)).rejects.toThrow(rule);
+      await expect(firstCall(hookmapPath)).rejects.toThrow(source);
     },
   );
 
-  // The `outputs.from` rule is the only thing that refuses a `from` outside
-  // a correct `within`. Deliberately not `from: $.result.output` / `within:
-  // $.result.metadata`: the `within` rule alone already refuses that
-  // combination, so it would demonstrate nothing about the `outputs.from`
-  // rule specifically (it still passes with the `outputs.from` entry
-  // removed).
+  // A `from` outside a correct `within` is refused by the loader's own rule
+  // for the pair, before this host's `outputs.from` rule is asked: `$.tool`
+  // is not a field inside `$.result`. The `outputs.from` rule itself stays
+  // pinned by the two cases below, whose `from` is inside `within`.
   //
-  // Without the `outputs.from` rule this hookmap loads, and `buildEnvelope`
-  // then fails at stage "request" -- a failure whose outcome depends on the
-  // negotiated posture. Under this deployment's fail-closed posture,
-  // `replacingOutput` throws out of `governStep`; under a `proceed` posture
-  // it is an audited ungoverned delivery. With the rule, it is refused at
-  // load and neither happens.
-  it("refuses a from outside a correct within at load -- only the outputs.from rule catches this", async () => {
+  // Without a rule at load this hookmap loads, and `buildEnvelope` then fails
+  // at stage "request" -- a failure whose outcome depends on the negotiated
+  // posture. Under this deployment's fail-closed posture, `replacingOutput`
+  // throws out of `governStep`; under a `proceed` posture it is an audited
+  // ungoverned delivery. With the rule, every call is refused and neither
+  // happens.
+  it("refuses a from outside a correct within at load -- the loader's rule for the pair catches it first", async () => {
     const hookmapPath = join(SCRATCH_DIR, "result-from-outside-within.yaml");
     writeFileSync(hookmapPath, resultHook("$.tool", "$.result"));
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/outputs\.from" is "\$\.tool"/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/the value the policy runtime is asked ABOUT/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(
+      /outputs\.from" "\$\.tool" is not a field inside "outputs\.within" "\$\.result"/,
+    );
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/^loadHookmap: /);
   });
 
   // `outputs.from` is the leaf that goes on the wire as this step's
@@ -781,8 +817,8 @@ describe("AcsPlugin's load-time gate, on the entry's own shape and paths", () =>
       const hookmapPath = join(SCRATCH_DIR, `result-from-${from.split(".").pop()}.yaml`);
       // `within` correct in both, so the failure is attributable to `from`.
       writeFileSync(hookmapPath, resultHook(from, "$.result"));
-      await expect(runPlugin(hookmapPath)).rejects.toThrow(/outputs\.from" is/);
-      await expect(runPlugin(hookmapPath)).rejects.toThrow(/the value the policy runtime is asked ABOUT/);
+      await expect(firstCall(hookmapPath)).rejects.toThrow(/outputs\.from" is/);
+      await expect(firstCall(hookmapPath)).rejects.toThrow(/the value the policy runtime is asked ABOUT/);
     },
   );
 
@@ -826,8 +862,8 @@ describe("AcsPlugin's load-time gate, on the entry's own shape and paths", () =>
           "    tools: [bash]\n" +
           body,
       );
-      await expect(runPlugin(hookmapPath)).rejects.toThrow(/tool_name" is "\$\.args\.command"/);
-      await expect(runPlugin(hookmapPath)).rejects.toThrow(/NAME THE TOOL ON THE WIRE/);
+      await expect(firstCall(hookmapPath)).rejects.toThrow(/tool_name" is "\$\.args\.command"/);
+      await expect(firstCall(hookmapPath)).rejects.toThrow(/NAME THE TOOL ON THE WIRE/);
     },
   );
 
@@ -843,7 +879,7 @@ describe("AcsPlugin's load-time gate, on the entry's own shape and paths", () =>
         "    arguments: $.result\n" +
         REQUEST_DECISIONS,
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/arguments" is "\$\.result"/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/arguments" is "\$\.result"/);
   });
 });
 
@@ -878,10 +914,10 @@ describe("AcsPlugin's load-time gate, for a decision name it has no expectation 
           "        output:\n" +
           "          reason.text: { from: reasoning, type: string }\n",
       );
-      await expect(runPlugin(hookmapPath)).rejects.toThrow(
+      await expect(firstCall(hookmapPath)).rejects.toThrow(
         new RegExp(`declares "${decisionName}", which this shim has no expectation for at this gate`),
       );
-      await expect(runPlugin(hookmapPath)).rejects.toThrow(/strictly WORSE than leaving it out/);
+      await expect(firstCall(hookmapPath)).rejects.toThrow(/strictly WORSE than leaving it out/);
     },
   );
 
@@ -909,7 +945,7 @@ describe("AcsPlugin's load-time gate, for a decision name it has no expectation 
         "        output:\n" +
         "          reason.text: { from: reasoning, type: string }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/has no expectation for at this gate/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/has no expectation for at this gate/);
   });
 
   it("still accepts every decision name the tables do know, and allow", async () => {
@@ -975,9 +1011,9 @@ describe("AcsPlugin's load-time gate, for a hook it has no expectation for", () 
         "          refuse.denied: { value: true }\n" +
         "          refuse.reason: { from: reasoning, type: string }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/this shim has no expectation for/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/tool\.execute\.during/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/unknown-hook\.yaml/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/this shim has no expectation for/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/tool\.execute\.during/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/unknown-hook\.yaml/);
   });
 
   it("refuses a hookmap naming a hook after a prototype-chain key, with the message that says which hook is unknown", async () => {
@@ -1004,8 +1040,8 @@ describe("AcsPlugin's load-time gate, for a hook it has no expectation for", () 
         "          refuse.denied: { value: true }\n" +
         "          refuse.reason: { from: reasoning, type: string }\n",
     );
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/this shim has no expectation for/);
-    await expect(runPlugin(hookmapPath)).rejects.toThrow(/"constructor"/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/this shim has no expectation for/);
+    await expect(firstCall(hookmapPath)).rejects.toThrow(/"constructor"/);
   });
 });
 
@@ -1044,9 +1080,11 @@ describe("AcsPlugin's load-time gate, on the hooks it actually registers", () =>
 
   /**
    * Loads a copy of the shim with `edit` applied to its source, and answers
-   * with whatever the factory did. The `edit` is asserted to have changed
-   * something: a search string that stopped matching would silently make
-   * every case below load an unmodified shim and pass for no reason.
+   * with whatever the factory did -- or, when the factory registers, with what
+   * one call of the request gate did, since a hookmap the shim cannot use is
+   * refused there rather than at registration. The `edit` is asserted to have
+   * changed something: a search string that stopped matching would silently
+   * make every case below load an unmodified shim and pass for no reason.
    */
   async function loadMutatedShim(label: string, edit: (source: string) => string): Promise<unknown> {
     const original = readFileSync(SHIM, "utf8");
@@ -1063,10 +1101,13 @@ describe("AcsPlugin's load-time gate, on the hooks it actually registers", () =>
       // is to load a deliberately-defective copy of the shim. A static
       // import cannot name a file that is created per test case.
       const module = (await import(copyPath)) as { AcsPlugin: typeof AcsPlugin };
-      return await module.AcsPlugin({} as never).then(
-        () => undefined,
-        (error: unknown) => error,
-      );
+      return await module
+        .AcsPlugin({} as never)
+        .then((hooks) => hooks["tool.execute.before"]!({ tool: "bash", sessionID: "s-1", callID: "c-1" }, { args: { command: "ls" } }))
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
     } finally {
       rmSync(copyPath, { force: true });
       if (previous === undefined) {
@@ -1114,6 +1155,42 @@ describe("AcsPlugin's load-time gate, on the hooks it actually registers", () =>
         else process.env[name] = value;
       }
     }
+  });
+
+  // A hookmap the loader or this host's own checks refuse must not unload the
+  // plugin either: OpenCode would run every tool ungoverned. It registers, and
+  // each gate refuses every call with the reason, as for the HMAC key above.
+  it.each([
+    [
+      "the loader refuses (a mirror written $.result..)",
+      "mirror-root.yaml",
+      "        - $.result.metadata.output\n",
+      "        - $.result..\n",
+      /outputs\.mirrors" entry "\$\.result\.\." is not a field inside/,
+    ],
+    [
+      "this host's own checks refuse (a deny with no unconditional refusal)",
+      "deny-without-refusal.yaml",
+      "      deny:\n        output:\n          refuse.denied: { value: true }\n",
+      "      deny:\n        output:\n",
+      /declares no unconditional "value:" output field/,
+    ],
+  ] as const)("registers and refuses every call when %s", async (_label, file, line, replacement, reason) => {
+    const shipped = readFileSync(fileURLToPath(new URL("../opencode.hookmap.yaml", import.meta.url)), "utf8");
+    expect(shipped.split(line).length).toBe(2);
+    const hookmapPath = join(SCRATCH_DIR, file);
+    writeFileSync(hookmapPath, shipped.replace(line, replacement));
+    const hooks = await withHookmapPath(hookmapPath, () => AcsPlugin({} as never));
+    expect(Object.keys(hooks).sort()).toEqual(["tool.execute.after", "tool.execute.before"]);
+    await expect(
+      hooks["tool.execute.before"]!({ tool: "bash", sessionID: "s-1", callID: "c-1" }, { args: { command: "ls" } }),
+    ).rejects.toThrow(reason);
+    await expect(
+      hooks["tool.execute.after"]!(
+        { tool: "bash", sessionID: "s-1", callID: "c-1", args: { command: "ls" } },
+        { title: "ls", output: "fatto", metadata: { exit: 0, output: "fatto" } },
+      ),
+    ).rejects.toThrow(reason);
   });
 
   // Direction one: a rename applied to the hook METHOD and not to the table.
