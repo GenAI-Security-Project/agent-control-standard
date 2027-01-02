@@ -53,7 +53,8 @@ var errMCPResultUnreadable = errors.New("unreadable response")
 // session's open calls (SessionContext.MCPCalls); a response to none of them
 // is an error.
 func project(req acs.Request, calls map[string]string) (projection, error) {
-	_, m, ok := method.WrappedMethod(req.Method, mcp.Protocol)
+	protocol, _, m, ok := method.SplitWrapped(req.Method)
+	ok = ok && strings.EqualFold(protocol, mcp.Protocol)
 	if ok && (m == mcp.TasksResult || m == mcp.TasksGet || m == mcp.NotificationsTasks) {
 		msg, err := mcp.Read(m, req.Params.Payload)
 		if err != nil {
