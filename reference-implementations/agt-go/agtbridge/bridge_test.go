@@ -750,13 +750,42 @@ func TestWrappedMCPUndecodableResponseWithoutAResultPolicy(t *testing.T) {
 	}
 }
 
-// No policy reads a task's output, which arrives in tasks/result or tasks/get.
-// So while a result policy is set, a task's acknowledgement is DENY
-// mcp_result_unreadable, in both forms; without one it is allowed.
+// No policy reads a task's output, which arrives in a later message. So while a
+// result policy is set, an acknowledgement is DENY mcp_result_unreadable, in both
+// forms, when it has nothing else for the policy, carries the task's result or
+// error, or has a statusMessage that is not a string. Any other acknowledgement
+// meets the result policy. Without a result policy all are allowed.
 func TestWrappedMCPTaskAcknowledgement(t *testing.T) {
 	for name, result := range map[string]map[string]any{
 		"mcp_2025_11_25":  {"task": map[string]any{"taskId": "t1", "status": "working"}},
 		"tasks_extension": {"resultType": "task", "taskId": "t1", "status": "working"},
+		// A task that carries its output is answered as tasks/get is, beside
+		// other outputs too.
+		"result_beside_meta": {"resultType": "task", "taskId": "t1", "status": "completed",
+			"result": map[string]any{"content": []any{map[string]any{"type": "text", "text": "SECRET"}}}, "_meta": map[string]any{}},
+		"error_beside_meta": {"resultType": "task", "taskId": "t1", "status": "failed", "error": map[string]any{"code": -32603, "message": "SECRET"}, "_meta": map[string]any{}},
+		"task_object_with_result_beside_meta": {"task": map[string]any{"taskId": "t1", "status": "completed",
+			"result": map[string]any{"content": []any{map[string]any{"type": "text", "text": "SECRET"}}}}, "_meta": map[string]any{}},
+		"task_object_with_error_beside_meta": {"task": map[string]any{"taskId": "t1", "status": "failed", "error": map[string]any{"code": -32603, "message": "SECRET"}}, "_meta": map[string]any{}},
+		"result_beside_content": {"resultType": "task", "taskId": "t1", "status": "completed",
+			"result": map[string]any{"content": []any{map[string]any{"type": "text", "text": "SECRET"}}}, "content": []any{map[string]any{"type": "text", "text": "ok"}}},
+		"task_object_with_error_beside_content": {"task": map[string]any{"taskId": "t1", "status": "failed", "error": map[string]any{"code": -32603, "message": "SECRET"}}, "content": []any{map[string]any{"type": "text", "text": "ok"}}},
+		"result_beside_structured": {"resultType": "task", "taskId": "t1", "status": "completed",
+			"result": map[string]any{"content": []any{map[string]any{"type": "text", "text": "SECRET"}}}, "structuredContent": map[string]any{}},
+		// Each MCP version has its own place for a task's output. Both are
+		// checked, whichever version the response has.
+		"result_beside_a_task_object":   {"task": map[string]any{"taskId": "t1", "status": "working"}, "result": "SECRET", "_meta": map[string]any{}},
+		"error_beside_a_task_object":    {"task": map[string]any{"taskId": "t1", "status": "working"}, "error": "SECRET", "_meta": map[string]any{}},
+		"extension_with_a_task_result":  {"resultType": "task", "taskId": "t1", "status": "working", "task": map[string]any{"result": "SECRET"}, "_meta": map[string]any{}},
+		"extension_with_a_task_error":   {"resultType": "task", "taskId": "t1", "status": "working", "task": map[string]any{"error": "SECRET"}, "_meta": map[string]any{}},
+		"task_object_and_empty_content": {"task": map[string]any{"taskId": "t1", "status": "working"}, "content": []any{}},
+		"null_result_beside_meta":       {"resultType": "task", "taskId": "t1", "status": "working", "result": nil, "_meta": map[string]any{}},
+		// A statusMessage that is not a string is no text a policy could read.
+		"status_message_object_beside_a_task_object": {"task": map[string]any{"taskId": "t1", "status": "working", "statusMessage": "ok"}, "statusMessage": map[string]any{"text": "SECRET"}, "_meta": map[string]any{}},
+		"task_object_with_status_message_object":     {"task": map[string]any{"taskId": "t1", "status": "working", "statusMessage": map[string]any{}}, "statusMessage": "SECRET", "_meta": map[string]any{}},
+		"status_message_null":                        {"resultType": "task", "taskId": "t1", "status": "working", "statusMessage": nil, "_meta": map[string]any{}},
+		// A statusMessage alone is no output beside the task.
+		"status_message_alone": {"resultType": "task", "taskId": "t1", "status": "working", "statusMessage": "SECRET"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := input(t, "protocols/MCP/tools/call", map[string]any{"jsonrpc": "2.0", "id": 3, "result": result})
@@ -775,6 +804,12 @@ func TestWrappedMCPTaskAcknowledgement(t *testing.T) {
 		"meta_beside_a_task":    {map[string]any{"task": task, "_meta": map[string]any{"io.modelcontextprotocol/model-immediate-response": "started"}}, "started"},
 		"content_beside_a_task": {map[string]any{"task": task, "content": []any{map[string]any{"type": "text", "text": "done"}}}, "done"},
 		"empty_content":         {map[string]any{"content": []any{}}, ""},
+		// Beside other outputs, the policy also reads the task's statusMessage.
+		"status_message_beside_meta":       {map[string]any{"resultType": "task", "taskId": "t1", "status": "working", "statusMessage": "SECRET", "_meta": map[string]any{}}, "SECRET"},
+		"task_beside_input_required":       {map[string]any{"resultType": "input_required", "inputRequests": map[string]any{"q": map[string]any{}}, "task": map[string]any{"taskId": "t1", "status": "input_required", "statusMessage": "SECRET"}}, "SECRET"},
+		"status_message_beside_structured": {map[string]any{"resultType": "task", "taskId": "t1", "status": "working", "statusMessage": "SECRET", "structuredContent": map[string]any{}}, "SECRET"},
+		"task_status_message_beside_meta":  {map[string]any{"task": map[string]any{"taskId": "t1", "status": "working", "statusMessage": "SECRET"}, "_meta": map[string]any{}}, "SECRET"},
+		"both_status_messages":             {map[string]any{"task": map[string]any{"taskId": "t1", "status": "working", "statusMessage": "SECRET"}, "statusMessage": "ok", "_meta": map[string]any{}}, "SECRET"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := input(t, "protocols/MCP/tools/call", map[string]any{"jsonrpc": "2.0", "id": 3, "result": tt.result})
@@ -789,6 +824,54 @@ func TestWrappedMCPTaskAcknowledgement(t *testing.T) {
 			}
 			if read, _ := json.Marshal(denier.snapshots[0]); !strings.Contains(string(read), tt.reads) {
 				t.Fatalf("the policy read %s, without %q", read, tt.reads)
+			}
+		})
+	}
+}
+
+// Through the stock policy: the bridge puts a task's texts for the model, the
+// immediate response and then each statusMessage, after the text of the content
+// and before every other output, so beside _meta or an image the first of them
+// is the first output, which the stock redaction rule reads.
+func TestWrappedMCPTaskStatusMessageMeetsTheStockPolicy(t *testing.T) {
+	const secret = "token ghp_abcdef123456 here"
+	image := []any{map[string]any{"type": "image", "data": "AAAA", "mimeType": "image/png"}}
+	for name, tt := range map[string]struct {
+		result map[string]any
+		path   string
+	}{
+		"task_object_beside_meta":     {map[string]any{"task": map[string]any{"taskId": "t1", "status": "working", "statusMessage": secret}, "_meta": map[string]any{}}, "/result/task/statusMessage"},
+		"tasks_extension_beside_meta": {map[string]any{"resultType": "task", "taskId": "t1", "status": "working", "statusMessage": secret, "_meta": map[string]any{}}, "/result/statusMessage"},
+		"immediate_response":          {map[string]any{"task": map[string]any{"taskId": "t1", "status": "working"}, "_meta": map[string]any{"io.modelcontextprotocol/model-immediate-response": secret}}, "/result/_meta/io.modelcontextprotocol~1model-immediate-response"},
+		"immediate_response_first":    {map[string]any{"task": map[string]any{"taskId": "t1", "status": "working", "statusMessage": "working"}, "_meta": map[string]any{"io.modelcontextprotocol/model-immediate-response": secret}}, "/result/_meta/io.modelcontextprotocol~1model-immediate-response"},
+		"task_object_beside_an_image": {map[string]any{"task": map[string]any{"taskId": "t1", "status": "working", "statusMessage": secret}, "content": image}, "/result/task/statusMessage"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := input(t, "protocols/MCP/tools/call", map[string]any{"jsonrpc": "2.0", "id": 3, "result": tt.result})
+			in.Session.MCPCalls = map[string]string{"3": "Bash"}
+			d, err := newEngine(t, agtbridge.Options{}).Decide(context.Background(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Disposition != acs.Modify || len(d.Modifications.Redactions) != 1 || d.Modifications.Redactions[0].Path != tt.path {
+				t.Fatalf("got %s %+v, want MODIFY redacting %s", d.Disposition, d.Modifications, tt.path)
+			}
+		})
+	}
+}
+
+// The result policy can allow a task, and a member this bridge does not know
+// does not change that.
+func TestWrappedMCPTaskIsAllowedByTheStockPolicy(t *testing.T) {
+	for name, result := range map[string]map[string]any{
+		"task_object":     {"task": map[string]any{"taskId": "t1", "status": "working", "statusMessage": "searching"}, "note": "extension", "_meta": map[string]any{}},
+		"tasks_extension": {"resultType": "task", "taskId": "t1", "status": "working", "statusMessage": "searching", "note": "extension", "_meta": map[string]any{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := input(t, "protocols/MCP/tools/call", map[string]any{"jsonrpc": "2.0", "id": 3, "result": result})
+			in.Session.MCPCalls = map[string]string{"3": "Bash"}
+			if d, err := newEngine(t, agtbridge.Options{}).Decide(context.Background(), in); err != nil || d.Disposition != acs.Allow {
+				t.Fatalf("got %s %v, %v, want ALLOW", d.Disposition, d.ReasonCodes, err)
 			}
 		})
 	}

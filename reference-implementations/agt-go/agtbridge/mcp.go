@@ -25,8 +25,8 @@ const (
 // is, so AGT's tool gates govern a tool called through MCP exactly as one
 // called directly: the request as steps/toolCallRequest, with the MCP
 // tool's name and arguments, and the response as steps/toolCallResult, with
-// text outputs first for AGT compatibility and every other returned value
-// preserved after them.
+// text outputs first for AGT compatibility and the other outputs toolResult
+// reads after them.
 type projection struct {
 	req acs.Request
 	// arguments are a request's argument names, which a parameter override
@@ -35,8 +35,8 @@ type projection struct {
 	// outputs are, for a response, the JSON pointer into the MCP message of
 	// each projected output, by output index, which a redaction is moved to.
 	outputs []string
-	// task is set for a response that acknowledges a task: the tool's output
-	// arrives later.
+	// task is set for a response that acknowledges a task: the task's own
+	// result or error arrives later, in another message.
 	task bool
 	// taskOutput is set for a response to tasks/result or tasks/get and for
 	// notifications/tasks, which carry a task's output.
@@ -44,9 +44,9 @@ type projection struct {
 	wrapped    bool
 }
 
-// errMCPResultUnreadable is a wrapped MCP response whose result or error does
-// not decode.
-var errMCPResultUnreadable = errors.New("the wrapped MCP response cannot be read")
+// errMCPResultUnreadable is a wrapped MCP response the bridge cannot translate
+// for the result policy.
+var errMCPResultUnreadable = errors.New("unreadable response")
 
 // project returns the projection of req, which is req itself for anything
 // but a wrapped MCP tools/call. calls is the Guardian's record of the
@@ -156,13 +156,16 @@ func toolRequest(msg mcp.Message) (acs.ToolCallRequestPayload, error) {
 }
 
 // toolResult carries every MCP content item, the input requests, the
-// structured result, the metadata, and the error's message and data as
-// outputs. It returns each output's pointer into the message. Text stays a
-// string, so the stock AGT egress policies see the shape of a native text
-// result. Other content keeps its JSON shape. The request state stays out:
-// it is opaque to everyone but the MCP server. The projection fails on a
-// result that does not decode and on a result that checkResult refuses. It
-// reports whether the result acknowledges a task.
+// structured result, the metadata, the error's message and data, and for a
+// task beside any of these its texts for the model, each once, as outputs. It
+// returns each output's pointer into the message. Text stays a string, so the
+// stock AGT egress policies see the shape of a native text result. Other
+// content keeps its JSON shape. The request state stays out: it is opaque to
+// everyone but the MCP server. The projection fails on a result that does not
+// decode, on a result that checkResult refuses, on a task that carries its
+// output, as no policy point reads a task's output, and on a task whose
+// statusMessage is not a string. It reports whether the result acknowledges a
+// task.
 func toolResult(msg mcp.Message, tool string) (acs.ToolCallResultPayload, []string, bool, error) {
 	p := acs.ToolCallResultPayload{Tool: acs.Tool{Name: tool}, ExitStatus: exitSuccess, Outputs: []acs.ToolOutput{}}
 	var result struct {
@@ -174,26 +177,42 @@ func toolResult(msg mcp.Message, tool string) (acs.ToolCallResultPayload, []stri
 		StructuredContent json.RawMessage   `json:"structuredContent"`
 		Metadata          json.RawMessage   `json:"_meta"`
 		IsError           bool              `json:"isError"`
+		// The MCP Tasks extension of 2026-07-28 puts a task's members in the
+		// result itself: /result/result, /result/error, /result/statusMessage.
+		taskMembers
 	}
+	// MCP 2025-11-25 puts them in the task object: /result/task/result,
+	// /result/task/error, /result/task/statusMessage. Both places are checked
+	// for either version, so a server cannot hide a task's output in the other.
+	var taskObject taskMembers
 	var task bool
 	if len(msg.Result) > 0 {
 		if err := jsonv2.Unmarshal(msg.Result, &result); err != nil {
 			return acs.ToolCallResultPayload{}, nil, false, fmt.Errorf("%w: result: %w", errMCPResultUnreadable, err)
 		}
 		hasTask := len(result.Task) > 0 && result.Task[0] == '{'
+		if hasTask {
+			if err := jsonv2.Unmarshal(result.Task, &taskObject); err != nil {
+				return acs.ToolCallResultPayload{}, nil, false, fmt.Errorf("%w: task: %w", errMCPResultUnreadable, err)
+			}
+		}
 		var err error
 		if task, err = checkResult(result.ResultType, result.Content != nil, hasTask, result.InputRequests, result.RequestState); err != nil {
 			return acs.ToolCallResultPayload{}, nil, false, fmt.Errorf("%w: result: %w", errMCPResultUnreadable, err)
+		}
+		// A task's output belongs in a later message, which no policy point
+		// reads. Another output beside it must not let it pass here.
+		if task && (result.hasOutput() || taskObject.hasOutput()) {
+			return acs.ToolCallResultPayload{}, nil, false, fmt.Errorf("%w: no policy point reads the output of a task", errMCPResultUnreadable)
+		}
+		if task && !(result.statusReadable() && taskObject.statusReadable()) {
+			return acs.ToolCallResultPayload{}, nil, false, fmt.Errorf("%w: a task's statusMessage is not a string", errMCPResultUnreadable)
 		}
 	}
 	if result.IsError || len(msg.Error) > 0 {
 		p.ExitStatus = exitFailure
 	}
 	var paths []string
-	type projectedContent struct {
-		value json.RawMessage
-		path  string
-	}
 	var textOutputs, otherOutputs []projectedContent
 	for i, content := range result.Content {
 		var textContent struct {
@@ -219,9 +238,34 @@ func toolResult(msg mcp.Message, tool string) (acs.ToolCallResultPayload, []stri
 		p.Outputs = append(p.Outputs, acs.ToolOutput{Value: slices.Clone(result.StructuredContent)})
 		paths = append(paths, "/result/structuredContent")
 	}
+	var immediate json.RawMessage
+	if task {
+		immediate, result.Metadata = splitImmediateResponse(result.Metadata)
+	}
 	if len(result.Metadata) > 0 {
 		p.Outputs = append(p.Outputs, acs.ToolOutput{Value: slices.Clone(result.Metadata)})
 		paths = append(paths, "/result/_meta")
+	}
+	// A bare acknowledgement keeps no outputs, so the bridge answers it as
+	// unreadable. Beside other outputs the policy also gets the immediate
+	// response and each statusMessage, after the text of the content and
+	// before every other output. The policy does not get the task's other
+	// members or a member this bridge does not know: no rule knows what they
+	// mean, and the agent is expected not to show them to the model. They are
+	// neither refused nor removed, as MCP lets an extension use them.
+	if task && len(paths) > 0 {
+		at := len(textOutputs)
+		for _, text := range []projectedContent{
+			{immediate, "/result/_meta/io.modelcontextprotocol~1model-immediate-response"},
+			{taskObject.StatusMessage, "/result/task/statusMessage"},
+			{result.StatusMessage, "/result/statusMessage"},
+		} {
+			if len(text.value) > 0 {
+				p.Outputs = slices.Insert(p.Outputs, at, acs.ToolOutput{Value: text.value})
+				paths = slices.Insert(paths, at, text.path)
+				at++
+			}
+		}
 	}
 	if len(msg.Error) > 0 {
 		var e struct {
@@ -241,13 +285,54 @@ func toolResult(msg mcp.Message, tool string) (acs.ToolCallResultPayload, []stri
 	return p, append([]string{}, paths...), task, nil
 }
 
+// splitImmediateResponse returns the string in _meta that MCP 2025-11-25 lets a
+// server give the model while a task runs, and _meta without it. With no such
+// string it returns nil and _meta as it is.
+func splitImmediateResponse(metadata json.RawMessage) (response, rest json.RawMessage) {
+	const member = "io.modelcontextprotocol/model-immediate-response"
+	var members map[string]json.RawMessage
+	if jsonv2.Unmarshal(metadata, &members) != nil {
+		return nil, metadata
+	}
+	response = members[member]
+	if len(response) == 0 || response[0] != '"' {
+		return nil, metadata
+	}
+	delete(members, member)
+	rest, _ = jsonv2.Marshal(members, jsonv2.Deterministic(true))
+	return response, rest
+}
+
+// projectedContent is one output and its pointer into the MCP message.
+type projectedContent struct {
+	value json.RawMessage
+	path  string
+}
+
+// taskMembers are the members of a task that hold its output and the text the
+// server writes about it.
+type taskMembers struct {
+	Result        json.RawMessage `json:"result"`
+	Error         json.RawMessage `json:"error"`
+	StatusMessage json.RawMessage `json:"statusMessage"`
+}
+
+// hasOutput reports whether the task carries its output.
+func (t taskMembers) hasOutput() bool { return len(t.Result) > 0 || len(t.Error) > 0 }
+
+// statusReadable reports whether the statusMessage is absent or a string.
+func (t taskMembers) statusReadable() bool {
+	return len(t.StatusMessage) == 0 || t.StatusMessage[0] == '"'
+}
+
 // checkResult applies MCP 2026-07-28 to a result's type, and reports whether
-// the result acknowledges a task. An absent resultType means "complete",
-// which needs a content list or, for a task of MCP 2025-11-25, a task object.
-// The resultType "task" is a task of the MCP Tasks extension. Any other value
-// than "complete", "input_required" or "task" is invalid, an empty string or
-// null included. An input_required result has an inputRequests object, a
-// requestState string, or both.
+// the result acknowledges a task: a task object in the result, or the
+// resultType "task". An absent resultType means "complete", which needs a
+// content list or, for a task of MCP 2025-11-25, a task object. The
+// resultType "task" is a task of the MCP Tasks extension of 2026-07-28. Any
+// other value than "complete", "input_required" or "task" is invalid, an
+// empty string or null included. An input_required result has an
+// inputRequests object, a requestState string, or both.
 func checkResult(resultType json.RawMessage, hasContent, hasTask bool, inputRequests, requestState json.RawMessage) (bool, error) {
 	kind := "complete"
 	if len(resultType) > 0 && (resultType[0] != '"' || jsonv2.Unmarshal(resultType, &kind) != nil) {
@@ -276,5 +361,5 @@ func checkResult(resultType json.RawMessage, hasContent, hasTask bool, inputRequ
 	default:
 		return false, errors.New("the resultType is not one this bridge reads")
 	}
-	return false, nil
+	return hasTask, nil
 }

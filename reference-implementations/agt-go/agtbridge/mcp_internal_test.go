@@ -178,6 +178,70 @@ func TestProjectionAcceptsATaskResult(t *testing.T) {
 	}
 }
 
+// A task's immediate response and statusMessages follow the text of the content.
+// Each output has its own place in the MCP message and comes once. The task's
+// other members and a member this bridge does not know are no output.
+func TestProjectionPutsATaskTextAfterTheContentText(t *testing.T) {
+	response := mcpRequest(t, map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{
+		"content":       []any{map[string]any{"type": "text", "text": "text"}},
+		"note":          "unknown",
+		"requestState":  "opaque",
+		"task":          map[string]any{"taskId": "t1", "statusMessage": "in the task"},
+		"statusMessage": "in the result",
+		"_meta":         map[string]any{"io.modelcontextprotocol/model-immediate-response": "for the model", "other": 1},
+	}})
+	p, err := project(response, map[string]string{"1": "Read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result acs.ToolCallResultPayload
+	if err := jsonv2.Unmarshal(p.req.Params.Payload, &result); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for i, output := range result.Outputs {
+		got = append(got, p.outputs[i]+" "+string(output.Value))
+	}
+	want := []string{
+		`/result/content/0/text "text"`,
+		`/result/_meta/io.modelcontextprotocol~1model-immediate-response "for the model"`,
+		`/result/task/statusMessage "in the task"`,
+		`/result/statusMessage "in the result"`,
+		`/result/_meta {"other":1}`,
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("outputs %q, want %q", got, want)
+	}
+}
+
+// Only a string beside a task is an immediate response. Any other value is no
+// output of its own.
+func TestProjectionKeepsOtherMetadataWhole(t *testing.T) {
+	for name, result := range map[string]map[string]any{
+		"not_a_string": {"task": map[string]any{}, "_meta": map[string]any{"io.modelcontextprotocol/model-immediate-response": []any{"text"}}},
+		"null_meta":    {"task": map[string]any{}, "_meta": nil},
+		"no_task":      {"content": []any{}, "_meta": map[string]any{"io.modelcontextprotocol/model-immediate-response": "text"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, err := project(mcpRequest(t, map[string]any{"jsonrpc": "2.0", "id": 1, "result": result}), map[string]string{"1": "Read"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got acs.ToolCallResultPayload
+			if err := jsonv2.Unmarshal(p.req.Params.Payload, &got); err != nil {
+				t.Fatal(err)
+			}
+			want, err := jsonv2.Marshal(result["_meta"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(p.outputs, []string{"/result/_meta"}) || string(got.Outputs[0].Value) != string(want) {
+				t.Fatalf("outputs %v at %v, want only %s at /result/_meta", got.Outputs, p.outputs, want)
+			}
+		})
+	}
+}
+
 // An MCP error response has no result. Its message and data reach the policy
 // as outputs of a failed call.
 func TestProjectionKeepsAnMCPError(t *testing.T) {
