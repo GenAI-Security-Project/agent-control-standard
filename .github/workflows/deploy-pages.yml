@@ -32,9 +32,10 @@ jobs:
   viewer:
     permissions:
       contents: read
-    uses: ./.github/workflows/agbom-viewer.yml
+    # $/ is GitHub's self-repository form: this repository at the commit that is running.
+    uses: $/.github/workflows/agbom-viewer.yml
     with:
-      full-suite: ${{ github.event_name == 'pull_request' && github.base_ref == 'integration' }}
+      full-suite: ${{ github.event_name == 'pull_request' && (github.base_ref == 'integration' || github.base_ref == 'release/0.2' || github.base_ref == 'main') }}
 
   test:
     needs: viewer
@@ -43,11 +44,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      # Keep the required status red when the isolated Viewer checks fail.
-      - name: Require Viewer checks
-        if: needs.viewer.result != 'success'
-        run: exit 1
-
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,6 +61,11 @@ jobs:
 
       - name: Run the guards
         run: uv run pytest -v
+
+      # Report the guards even when the isolated Viewer checks fail.
+      - name: Require Viewer checks
+        if: ${{ !cancelled() && needs.viewer.result != 'success' }}
+        run: exit 1
 
   build:
     needs: test
@@ -143,7 +144,7 @@ jobs:
           # mkdocs.yml reads site_url from this, and MkDocs builds into _site/docs/, so
           # the value must name the docs subpath. Passing the site root makes every
           # canonical URL and every sitemap entry omit /docs/ and resolve to a 404.
-          GITHUB_PAGES_URL: ${{ steps.pages.outputs.base_url && format('{0}/docs/', steps.pages.outputs.base_url) || 'https://owaspacs.org/docs/' }}
+          GITHUB_PAGES_URL: ${{ steps.pages.outputs.base_url && format('{0}/docs/', steps.pages.outputs.base_url) || 'https://owasp-genai-acs.org/docs/' }}
         run: uv run --no-dev mkdocs build --strict -d _site/docs
 
       - name: Copy the 404 page to the site root
@@ -178,7 +179,7 @@ jobs:
           RENDER_ENABLED: ${{ vars.ROADMAP_RENDER_ENABLED }}
           COMMIT: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
-          PAGES_BASE: ${{ steps.pages.outputs.base_url || 'https://owaspacs.org' }}
+          PAGES_BASE: ${{ steps.pages.outputs.base_url || 'https://owasp-genai-acs.org' }}
         run: >-
           python3 tools/build_roadmap_data.py
           --data "$RUNNER_TEMP/roadmap-data.json"
@@ -196,7 +197,7 @@ jobs:
         # Pages setting is what binds the domain, so this records the intended name in
         # the artifact and changes nothing on its own. It goes in here, not landing/,
         # because the landing render copies only what it knows about.
-        run: printf 'owaspacs.org\n' > _site/CNAME
+        run: printf 'owasp-genai-acs.org\n' > _site/CNAME
 
       - name: Upload the artifact
         # Gated on the same branch check the deploy job enforces, rather than on

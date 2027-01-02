@@ -434,7 +434,7 @@ adapter just receives the key bytes from a file path.
 HMAC key in process memory. No explicit zeroize.
 *Posture:* Disable core dumps in production (`ulimit -c 0` /
 `fs.suid_dumpable=0`). Python doesn't expose secure-erase primitives;
-acceptable tradeoff for release 0.1.5. The same holds for the gateway's
+acceptable tradeoff for release 0.1.6. The same holds for the gateway's
 admin and approver secrets, the upstream model key and the ML-DSA-65 seed.
 
 **O7: Compromised adapter binary.**

@@ -2,7 +2,7 @@
 
 This page shows one way to turn ACS traffic into OCSF 1.9.0 events by following [`trace/ocsf-mapping.json`](https://genai-security-project.github.io/agent-control-standard/schema/v0.1.0/trace/ocsf-mapping.json), and how to query the result in a SIEM. [Trace Events](../events.md#ocsf-event-classes) states the rules. Where this page and the mapping file differ, the mapping file wins.
 
-The code is an illustration, not a package the project ships. No release 0.1.5 component emits OCSF yet.
+The code is an illustration, not a package the project ships. No release 0.1.6 component emits OCSF yet.
 
 ## Build events from an ACS exchange
 

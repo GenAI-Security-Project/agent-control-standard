@@ -1,7 +1,7 @@
 # Extending A2A
 
 !!! note "Planned for specification v0.2.0"
-    A2A wrapping is not part of specification v0.1.0. The `protocols/A2A/*` namespace is reserved, and the wrapping rules are planned for specification v0.2.0 ([Specification §15](../specification.md#15-out-of-scope-deferred), [D-008](../../../decisions/index.md#d-008-defer-the-hardest-protocol-features-past-v01)). This page and the A2A hook pages show the intended design. Nothing on them is normative yet, including the lines that say "must", and its message shapes predate the v0.1.0 envelope schemas. No release 0.1.5 component wraps A2A.
+    A2A wrapping is not part of specification v0.1.0. The `protocols/A2A/*` namespace is reserved, and the wrapping rules are planned for specification v0.2.0 ([Specification §15](../specification.md#15-out-of-scope-deferred), [D-008](../../../decisions/index.md#d-008-defer-the-hardest-protocol-features-past-v01)). This page and the A2A hook pages show the intended design. Nothing on them is normative yet, including the lines that say "must", and its message shapes predate the v0.1.0 envelope schemas. No release 0.1.6 component wraps A2A.
 
 ## A2A protocol
 [A2A](https://developers.googleblog.com/en/a2a-a-new-era-of-agent-interoperability/) is a communication protocol that enables AI agents or autonomous systems to exchange information, coordinate actions, or delegate tasks in a structured and secure way.<br><br>

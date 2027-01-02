@@ -16,7 +16,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from site_nav import (  # noqa: E402
-    ANCHOR, DOC_PATH, EXTERNAL, EXTERNAL_URL, REPO_URL, TITLE, WalkError, ancestor_labels,
+    ANCHOR, DOC_PATH, EXTERNAL, EXTERNAL_URL, REPO_URL, STATIC_PAGES, TITLE, WalkError, ancestor_labels,
     aria_current_links, docs_expanded_mismatch, docs_open_labels, landing_open_labels,
     walk_docs, walk_landing,
 )
@@ -426,6 +426,12 @@ def test_patterns_accept_the_pane_and_reject_markup_and_lookalike_hosts():
         assert not DOC_PATH.fullmatch(bad)
         assert not DOC_PATH.match(bad)
     assert REPO_URL == "https://github.com/GenAI-Security-Project/agent-control-standard"
+
+    # The one non-Markdown page the menu may name. It is exact, so it widens no pattern.
+    assert STATIC_PAGES == frozenset({"spec/inspect/agbom-viewer/index.html"})
+    for page in STATIC_PAGES:
+        assert not DOC_PATH.fullmatch(page)
+        assert not EXTERNAL.match(page)
 
 
 def test_module_imports_on_the_bare_interpreter():

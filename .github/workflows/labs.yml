@@ -3,8 +3,10 @@
 # the module checks, kit and guides, the scenario driver, the recordings, and an offline acceptance run of guides 1
 # to 7.
 #
-# Owner: Rock Lambros. macOS and Linux only (Rock, 2026-11-17), so the CLI matrix runs on those two only. The smoke job
-# builds the images itself, since the published ones may be private, exactly as lab.sh does on an attendee's machine.
+# Owner: Rock Lambros. macOS and Linux only (Rock, 2026-11-17), so the CLI matrix runs on those two only. The smoke
+# and acceptance jobs get their images exactly as lab.sh does on an attendee's machine: they pull the published images
+# when this commit's image inputs match images/pinned-inputs, and otherwise build from the checkout, so a pull request
+# that changes the lab's code always runs that code.
 name: labs
 
 on:

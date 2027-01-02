@@ -28,7 +28,7 @@ from mkdocs.exceptions import ConfigurationError
 from mkdocs.utils.yaml import yaml_load
 
 from publish_schemas import SchemaError, load_schemas, target_for
-from site_nav import ANCHOR, DOC_PATH, EXTERNAL, EXTERNAL_URL, TITLE
+from site_nav import ANCHOR, DOC_PATH, EXTERNAL, EXTERNAL_URL, STATIC_PAGES, TITLE
 
 # Tolerant of case and spacing so a formatter cannot break the build.
 PRIORITY_SCOPE_HEADING = re.compile(r"^##\s+current\s+priority\s+scope\s*$", re.IGNORECASE)
@@ -254,6 +254,9 @@ def _nav_href(value: str, entry: str) -> str:
     """Return the escaped href for a nav leaf: an allowed external URL or a docs page."""
     if EXTERNAL.match(URL_NOISE.sub("", value)):
         return _external_url(value, entry)
+    if value in STATIC_PAGES:
+        # mkdocs publishes a static index.html at its directory, so link the directory.
+        return html.escape("docs/" + posixpath.dirname(value) + "/", quote=True)
     if not DOC_PATH.fullmatch(value):
         raise _invalid(entry, value, f"is not a page path matching {DOC_PATH.pattern}")
     url = page_url(value)

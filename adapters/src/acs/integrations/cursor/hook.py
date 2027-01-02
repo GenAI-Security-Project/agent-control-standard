@@ -7,7 +7,11 @@ import sys
 from acs.integrations._bootstrap import run_hook
 
 # Gate events, which take a {"permission": ...} deny.
-PERMISSION_EVENTS = frozenset({"preToolUse", "subagentStart", "beforeShellExecution", "beforeMCPExecution"})
+PERMISSION_EVENTS = frozenset({
+    "preToolUse", "subagentStart",
+    "beforeShellExecution", "beforeMCPExecution",
+    "beforeReadFile", "beforeTabFileRead",
+})
 # Gate events where {} leaves the action to Cursor's sandbox and approval, which an explicit allow can bypass (Cursor 3.17.8, Allowlist with Sandbox, checked 2026-11-03).
 CURSOR_DECIDES_EVENTS = frozenset({"preToolUse", "beforeShellExecution", "beforeMCPExecution"})
 
@@ -19,7 +23,12 @@ def _event_name(raw: str) -> str:
 def _deny(event_name: str, reason: str) -> int:
     if event_name in PERMISSION_EVENTS:
         message = f"ACS blocked this tool call: {reason}"
-        print(json.dumps({"permission": "deny", "user_message": message, "agent_message": message}))
+        if event_name == "beforeTabFileRead":
+            print(json.dumps({"permission": "deny"}))
+        elif event_name == "beforeReadFile":
+            print(json.dumps({"permission": "deny", "user_message": message}))
+        else:
+            print(json.dumps({"permission": "deny", "user_message": message, "agent_message": message}))
         return 0
     if event_name == "beforeSubmitPrompt":
         # The documented native block, read with exit code 0 so Cursor shows the message.

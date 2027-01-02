@@ -99,7 +99,7 @@ const STEP_BY_SPAN_NAME = Object.fromEntries(
 /** Required attributes a span reported by the host audit converter cannot
  * carry, and why. Anything not named here is required of every span. */
 const CONVERTER_EXEMPT: Readonly<Record<string, string>> = {
-  "gen_ai.tool.name": "the host audit log records no tool name (issue #274)",
+  "gen_ai.tool.name": "the converter does not read the tool an audit entry names (issue #274)",
 };
 
 const SPANS = spansIn(SAMPLE_PATH);

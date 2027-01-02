@@ -33,6 +33,20 @@ updates:
     labels:
       - "dependencies"
 
+  # The Viewer suite installs Playwright and the schema validators from its lockfile.
+  - package-ecosystem: "npm"
+    directory: "/tests/agbom_viewer"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    labels:
+      - "dependencies"
+
   # Python dependencies resolved through uv.lock. The only runtime surface is
   # the documentation build and the version-sync script.
   - package-ecosystem: "uv"

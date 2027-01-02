@@ -1,6 +1,6 @@
 # Trustworthy Agents
 
-ACS is a wire contract for runtime control of AI agents. Before an agent acts, it asks a separate Guardian, which answers allow, deny, modify, ask or defer, and both sides leave an audit trail. Release 0.1.5 implements specification v0.1.0 and ships Guardians, adapters and a gateway you can run today. To see it work, start with [Run a Guardian](./topics/reference-implementations.md). To learn the model, read [Core Concepts](./topics/core_concepts.md). The rest of this page explains why the standard exists.
+ACS is a wire contract for runtime control of AI agents. Before an agent acts, it asks a separate Guardian, which answers allow, deny, modify, ask or defer, and both sides leave an audit trail. Release 0.1.6 implements specification v0.1.0 and ships Guardians, adapters and a gateway you can run today. To see it work, start with [Run a Guardian](./topics/reference-implementations.md). To learn the model, read [Core Concepts](./topics/core_concepts.md). The rest of this page explains why the standard exists.
 
 Everyone is moving with high urgency to adopt AI agents, capturing advancement in AI to transform our digital spaces.
 Agents can act, plan, write and execute just-in-time apps to achieve their goals.

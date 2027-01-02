@@ -98,17 +98,9 @@ def _all_images() -> list[tuple[str, str]]:
     return found
 
 
-def test_third_party_images_pinned_by_digest():
-    for name, image in _all_images():
-        variable, default = _image_default(image)
-        if variable in LAB_IMAGES:
-            continue
-        assert DIGEST.search(image), f"{name}: {image}"
-
-
-@pytest.mark.xfail(strict=True, reason="The two lab images get digests only after labs-images.yml first publishes. "
-                   "The follow-up commit pins them and removes this mark (issue #588).")
 def test_every_image_pinned_by_digest():
+    # Every image is held to a digest, the lab's own included. The two lab images carry the digests the
+    # acs-lab-2026-12-08 build of labs-images.yml pushed (issue #588), and images/pinned-inputs records what they hold.
     for name, image in _all_images():
         _, default = _image_default(image)
         assert DIGEST.search(default), f"{name}: {image}"
@@ -117,16 +109,18 @@ def test_every_image_pinned_by_digest():
 def test_lab_images_name_ghcr_and_keep_a_build():
     # Rock 2026-11-17: pull from ghcr first, build locally when the pull fails. lab.sh swaps the name through the
     # variable, since docker can't tag a local build with a digest reference.
-    seen = set()
+    seen: dict[str, set[str]] = {}
     for name, service in _services().items():
         variable, default = _image_default(service.get("image", ""))
         if variable is None:
             continue
         assert variable in LAB_IMAGES, f"{name}: {service['image']}"
-        assert default.startswith(LAB_IMAGES[variable]), f"{name}: {default}"
+        assert re.fullmatch(re.escape(LAB_IMAGES[variable]) + r"@sha256:[0-9a-f]{64}", default), f"{name}: {default}"
         assert "build" in service, f"{name} needs a build section for the local fallback"
-        seen.add(variable)
-    assert seen == set(LAB_IMAGES)
+        seen.setdefault(variable, set()).add(default)
+    assert set(seen) == set(LAB_IMAGES)
+    # One digest per image, so a re-pin that misses one of the services fails here.
+    assert all(len(defaults) == 1 for defaults in seen.values()), seen
 
 
 def test_finbot_builds_pinned_commit_with_pinned_bases():
@@ -912,3 +906,18 @@ def test_viewer_pins_the_guardian_key_fingerprint():
     env = _env(_services()["acs-viewer"])
     assert env["ACS_GUARDIAN_KEY_FINGERPRINT"] == "${LAB_GUARDIAN_FINGERPRINT:-}"
     assert env["ACS_GUARDIAN_KEYS"] == "/lab/state/keys/guardian-keys.json"
+
+
+def test_pinned_inputs_record_a_hash_the_script_can_compare():
+    # lab.sh pulls the published images only when images/inputs-hash.sh prints images/pinned-inputs, so both must
+    # be one git object id. A checkout whose hash differs builds its own images, which the next test covers in lab.sh.
+    pinned = (BUNDLE / "images/pinned-inputs").read_text(encoding="utf-8").strip()
+    assert re.fullmatch(r"[0-9a-f]{40}", pinned), pinned
+    printed = subprocess.run(["sh", str(BUNDLE / "images/inputs-hash.sh")], capture_output=True, text=True, check=True)
+    assert re.fullmatch(r"[0-9a-f]{40}\n", printed.stdout), printed.stdout
+
+
+def test_lab_sh_pulls_only_when_the_inputs_match():
+    lab = (BUNDLE / "lab.sh").read_text(encoding="utf-8")
+    assert "if image_inputs_match && compose --profile cli pull; then" in lab
+    assert "if image_inputs_match && { images_present || compose --profile cli pull; }; then" in lab

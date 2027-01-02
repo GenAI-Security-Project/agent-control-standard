@@ -29,7 +29,7 @@ A hook may carry a `tools` list. A tool outside that list is not governed, and `
 |---|---|
 | A decision arrives | It is honoured. The posture never touches it |
 | The Guardian answers with a JSON-RPC error, signed or not, or refuses a schema-invalid envelope | An honoured `deny`, whatever the posture |
-| A host with an HMAC key gets an error for its `handshake/hello` | Every failure in that session blocks, whatever the posture, because no verified ServerHello declared one |
+| A host with an HMAC key gets an error for its `handshake/hello`, or the ServerHello fails verification | Every failure in that session blocks, whatever the posture, because no verified ServerHello declared one |
 | A timeout, a transport failure, an HTTP error with no JSON-RPC body, or a signed `-32603` | The negotiated posture applies. `proceed` proceeds and writes an audit entry. `deny` blocks. Each case writes its own kind of audit entry |
 | The posture says proceed and the audit entry cannot be written | A block |
 | An `ask` or `defer` whose timeout has passed | Its own timeout default |
@@ -41,6 +41,8 @@ A hook may carry a `tools` list. A tool outside that list is not governed, and `
 ## The audit log
 
 The shim tells `createAuditSink` where to write. Both shims default to `.acs/audit.jsonl` and read `ACS_AUDIT_LOG` to override it. One line is written per fail-open proceed, per posture-driven block, per posture-driven deny the host could not carry out (`unenforced`: the Claude Code shim's exit 2 at `PostToolUse` still delivers the output, #568), and per ungoverned skip. The entry keeps the host's raw session id. The envelope carries a UUID derived from it by `toSessionUuid`, because the ACS schema requires a UUID, so the two logs cannot be joined on that field.
+
+A proceed, a block and an unenforced deny also name the call in the host's own terms, so a reader can pair the line with the host's record of that call (#568): `tool` comes from the hookmap's `tool_name` path and `call_id` from its `call_id` path. `tool` is null when the payload has no string at that path. `call_id` is null when the hookmap declares no such path, or when the payload has no non-empty string there.
 
 ## Files
 

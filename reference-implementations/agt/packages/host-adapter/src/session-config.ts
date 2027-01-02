@@ -19,8 +19,39 @@
  * assertions.
  */
 
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+  closeSync,
+  constants as fsConstants,
+  fchmodSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
+
+const CREATE_TEMP_FLAGS = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL;
+
+const randomTempSuffix = (): string => randomBytes(8).toString("hex");
+
+function createPrivateTempFile(prefix: string, suffix: () => string): { path: string; fd: number } {
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const candidate = `${prefix}${suffix()}`;
+    try {
+      const fd = openSync(candidate, CREATE_TEMP_FLAGS, 0o600);
+      return { path: candidate, fd };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST" && attempt < 15) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error(`could not create exclusive temporary file for ${prefix}`);
+}
 
 /** The two fields of the Guardian's answer this host actually reads, which is
  * what makes this the stored config rather than a claim about the wire message.
@@ -125,6 +156,9 @@ export type CreateFileSessionConfigStoreOptions = {
   dir: string;
   /** The host's session identifier. Untrusted: validated here, once. */
   sessionId: string;
+  /** The random tail of a temporary file's name. Tests fix it to force a name
+   * collision; production leaves it unset and gets 8 random bytes in hex. */
+  randomSuffix?: () => string;
 };
 
 /**
@@ -148,6 +182,7 @@ export type CreateFileSessionConfigStoreOptions = {
 export function createFileSessionConfigStore({
   dir,
   sessionId,
+  randomSuffix = randomTempSuffix,
 }: CreateFileSessionConfigStoreOptions): SessionConfigStore {
   const path = sessionConfigPath(dir, sessionId);
 
@@ -163,16 +198,31 @@ export function createFileSessionConfigStore({
     },
 
     set(config: SessionConfig): void {
-      mkdirSync(dir, { recursive: true });
-      const temp = `${path}.tmp-${process.pid}`;
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const payload = `${JSON.stringify(config)}\n`;
+      const created = createPrivateTempFile(`${path}.tmp-${process.pid}-`, randomSuffix);
+      let fd: number | undefined = created.fd;
       try {
-        writeFileSync(temp, `${JSON.stringify(config)}\n`);
-        renameSync(temp, path);
+        if (process.platform !== "win32") {
+          fchmodSync(fd, 0o600);
+        }
+        writeFileSync(fd, payload);
+        const toClose = fd;
+        fd = undefined;
+        closeSync(toClose);
+        renameSync(created.path, path);
       } catch (error) {
+        if (fd !== undefined) {
+          try {
+            closeSync(fd);
+          } catch {
+            // Ignore close failures while unwinding a write failure.
+          }
+        }
         try {
-          unlinkSync(temp);
+          unlinkSync(created.path);
         } catch {
-          // The temp file may not exist; nothing to clean up.
+          // The temp file may already be gone; nothing to clean up.
         }
         throw error;
       }

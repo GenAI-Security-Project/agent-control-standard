@@ -1,8 +1,8 @@
 const modelEvidence = typeof agbomModelEvidence === 'undefined'
   ? (await import('../../../docs/spec/inspect/agbom-viewer/model-evidence.js')).default
   : agbomModelEvidence;
-export const { aibomDocumentLink, aibomReferenceKey, draftInventoryIndices, inspectModelIdentity,
-  modelEntries, parseBomLink, resolveReference, sameBomReference } = modelEvidence;
+export const { aibomDocumentLink, aibomReferenceKey, cdxComponentKind, draftInventoryIndices, inspectModelIdentity,
+  modelEntries, parseBomLink, referenceTargetsAibom, resolveReference, sameBomReference } = modelEvidence;
 
 const items = (value) => Array.isArray(value) ? value : [];
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);

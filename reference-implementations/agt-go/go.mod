@@ -1,6 +1,6 @@
 module github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/go-viper/mapstructure/v2 v2.5.0
@@ -10,7 +10,7 @@ require (
 	github.com/knadh/koanf/v2 v2.4.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.44.0
 )

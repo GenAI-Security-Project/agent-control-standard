@@ -22,7 +22,7 @@ Both methods follow the standard ACS request envelope and are written into the S
 
 `agbom/changed` is part of the **ACS-Inspect-Dynamic** profile extension. Deployments that claim only **ACS-Inspect** emit a single snapshot and do not track mid-session mutations.
 
-No reference implementation in release 0.1.5 sends or evaluates `agbom/snapshot` or `agbom/changed` yet. The [ACS overview](../../acs.md#inspectable) shows a complete snapshot exchange built from the schemas.
+No reference implementation in release 0.1.6 sends or evaluates `agbom/snapshot` or `agbom/changed` yet. The [ACS overview](../../acs.md#inspectable) shows a complete snapshot exchange built from the schemas.
 
 ## Canonical schema
 

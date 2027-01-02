@@ -44,6 +44,15 @@ def test_mkdocs_config_disables_theme_fonts():
     assert re.search(r"^\s*font:\s*false\s*$", (REPO / "mkdocs.yml").read_text(encoding="utf-8"), re.M)
 
 
+def read_checksums(path):
+    checksums = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            digest, filename = line.split()
+            checksums[filename.lstrip("*")] = digest
+    return checksums
+
+
 def test_agbom_viewer_source_matches_public_package():
     """Keep local inventories and other extra files out of the published viewer."""
     viewer_path = Path("docs/spec/inspect/agbom-viewer")
@@ -85,9 +94,13 @@ def test_agbom_viewer_source_matches_public_package():
         [f"Unexpected viewer path: {(viewer_path / name).as_posix()}" for name in sorted(unexpected)]
         + [f"Missing viewer file: {(viewer_path / name).as_posix()}" for name in sorted(missing)]
     )
-    digest, filename = (viewer / "assets/CHECKSUMS.txt").read_text(encoding="utf-8").split()
-    assert filename == "InterVariable.woff2"
-    assert hashlib.sha256((viewer / "assets" / filename).read_bytes()).hexdigest() == digest
+    assets = viewer / "assets"
+    checksums = read_checksums(assets / "CHECKSUMS.txt")
+    landing_checksums = read_checksums(REPO / "landing/assets/fonts/CHECKSUMS.txt")
+    assert checksums["InterVariable.woff2"] == landing_checksums["InterVariable.woff2"]
+    for filename, digest in checksums.items():
+        assert f"assets/{filename}" in allowed
+        assert hashlib.sha256((assets / filename).read_bytes()).hexdigest() == digest
 
 
 def test_built_site_loads_nothing_from_google(built_site):

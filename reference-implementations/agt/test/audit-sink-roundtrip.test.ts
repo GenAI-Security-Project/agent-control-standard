@@ -172,6 +172,8 @@ void _inspectorAcceptsWhatTheAdapterWrites;
 
 describe("the audit log write and the Inspector's read agree on every field", () => {
   for (const outcome of ["proceeded", "blocked"] as const) {
+    // The blocked entry also names the call (#568). The proceeded one is a
+    // line without those two fields, as a log written before #568 has it.
     it(`round-trips a ${outcome} entry`, async () => {
       const path = join(scratch(), "audit.jsonl");
       createAuditSink({ path, now: () => new Date("2026-08-10T12:00:00.000Z") }).write({
@@ -182,6 +184,7 @@ describe("the audit log write and the Inspector's read agree on every field", ()
         posture_source: "negotiated",
         outcome,
         failure: { kind: "timeout", message: "no response within 5000ms" },
+        ...(outcome === "blocked" ? { tool: "Read", call_id: "toolu_01" } : {}),
       });
 
       // toEqual, not toMatchObject: an extra field on either side is drift,
@@ -196,6 +199,7 @@ describe("the audit log write and the Inspector's read agree on every field", ()
         posture_source: "negotiated",
         outcome,
         failure: { kind: "timeout", message: "no response within 5000ms" },
+        ...(outcome === "blocked" ? { tool: "Read", call_id: "toolu_01" } : {}),
       });
     });
   }
