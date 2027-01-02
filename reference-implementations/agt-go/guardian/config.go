@@ -110,8 +110,8 @@ type Config struct {
 	// DefaultMaxEngineCalls.
 	MaxEngineCalls int
 	// MaxPolicyStateBytes bounds PolicyDecision.State, and separately the
-	// ids and tools of a session's open MCP calls; a step past either bound
-	// is answered DENY. Zero means DefaultMaxPolicyStateBytes.
+	// ids and tools of a session's open MCP calls, with 32 bytes more for
+	// each call; a step past either bound is answered DENY. Zero means DefaultMaxPolicyStateBytes.
 	MaxPolicyStateBytes int
 	// Now is the Guardian's clock; nil means time.Now.
 	Now func() time.Time

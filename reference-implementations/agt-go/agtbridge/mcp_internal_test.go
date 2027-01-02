@@ -126,6 +126,8 @@ func TestProjectionRefusesAnUndecodableResponse(t *testing.T) {
 		"is_error_not_bool":     {"content": []any{}, "isError": "true"},
 		"content_missing":       {"structuredContent": map[string]any{"a": 1}},
 		"content_null":          {"content": nil},
+		"task_not_an_object":    {"task": "t1"},
+		"task_null":             {"task": nil},
 		"type_empty":            {"resultType": "", "content": []any{}},
 		"type_null":             {"resultType": nil, "content": []any{}},
 		"type_not_a_string":     {"resultType": 1, "content": []any{}},
@@ -142,6 +144,110 @@ func TestProjectionRefusesAnUndecodableResponse(t *testing.T) {
 				t.Fatalf("got %v, projected as %s", err, p.req.Params.Payload)
 			}
 		})
+	}
+}
+
+// A task-augmented result of MCP 2025-11-25 carries a task object in place of
+// content, and one of the MCP Tasks extension has the resultType "task".
+// Either is accepted with no outputs. A content list beside a task that is
+// not an object is read as before.
+func TestProjectionAcceptsATaskResult(t *testing.T) {
+	for name, tt := range map[string]struct {
+		result  map[string]any
+		outputs int
+	}{
+		"task":                         {map[string]any{"task": map[string]any{"taskId": "t1", "status": "working"}}, 0},
+		"content_beside_a_null_task":   {map[string]any{"content": []any{map[string]any{"type": "text", "text": "a"}}, "task": nil}, 1},
+		"content_beside_a_string_task": {map[string]any{"content": []any{map[string]any{"type": "text", "text": "a"}}, "task": "t1"}, 1},
+		"extension_task":               {map[string]any{"resultType": "task", "taskId": "t1", "status": "working"}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			response := mcpRequest(t, map[string]any{"jsonrpc": "2.0", "id": 1, "result": tt.result})
+			p, err := project(response, map[string]string{"1": "Read"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result acs.ToolCallResultPayload
+			if err := jsonv2.Unmarshal(p.req.Params.Payload, &result); err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Outputs) != tt.outputs {
+				t.Fatalf("outputs %v, want %d", result.Outputs, tt.outputs)
+			}
+		})
+	}
+}
+
+// A task's immediate response and statusMessages follow the text of the content.
+// Each output has its own place in the MCP message and comes once. The task's
+// other members and a member this bridge does not know are no output.
+func TestProjectionPutsATaskTextAfterTheContentText(t *testing.T) {
+	response := mcpRequest(t, map[string]any{"jsonrpc": "2.0", "id": 1, "result": map[string]any{
+		"content":       []any{map[string]any{"type": "text", "text": "text"}},
+		"note":          "unknown",
+		"requestState":  "opaque",
+		"task":          map[string]any{"taskId": "t1", "statusMessage": "in the task"},
+		"statusMessage": "in the result",
+		"_meta":         map[string]any{"io.modelcontextprotocol/model-immediate-response": "for the model", "other": 1},
+	}})
+	p, err := project(response, map[string]string{"1": "Read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result acs.ToolCallResultPayload
+	if err := jsonv2.Unmarshal(p.req.Params.Payload, &result); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for i, output := range result.Outputs {
+		got = append(got, p.outputs[i]+" "+string(output.Value))
+	}
+	want := []string{
+		`/result/content/0/text "text"`,
+		`/result/_meta/io.modelcontextprotocol~1model-immediate-response "for the model"`,
+		`/result/task/statusMessage "in the task"`,
+		`/result/statusMessage "in the result"`,
+		`/result/_meta {"other":1}`,
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("outputs %q, want %q", got, want)
+	}
+}
+
+// Only a string beside a task is an immediate response. Any other value is no
+// output of its own.
+func TestProjectionKeepsOtherMetadataWhole(t *testing.T) {
+	for name, result := range map[string]map[string]any{
+		"not_a_string": {"task": map[string]any{}, "_meta": map[string]any{"io.modelcontextprotocol/model-immediate-response": []any{"text"}}},
+		"null_meta":    {"task": map[string]any{}, "_meta": nil},
+		"no_task":      {"content": []any{}, "_meta": map[string]any{"io.modelcontextprotocol/model-immediate-response": "text"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, err := project(mcpRequest(t, map[string]any{"jsonrpc": "2.0", "id": 1, "result": result}), map[string]string{"1": "Read"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got acs.ToolCallResultPayload
+			if err := jsonv2.Unmarshal(p.req.Params.Payload, &got); err != nil {
+				t.Fatal(err)
+			}
+			want, err := jsonv2.Marshal(result["_meta"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(p.outputs, []string{"/result/_meta"}) || string(got.Outputs[0].Value) != string(want) {
+				t.Fatalf("outputs %v at %v, want only %s at /result/_meta", got.Outputs, p.outputs, want)
+			}
+		})
+	}
+}
+
+// The resultType of an empty result is compared as a string, whatever its JSON
+// spelling.
+func TestProjectionReadsAnEscapedResultType(t *testing.T) {
+	req := acs.Request{Method: "protocols/MCP/tasks/cancel", Params: acs.Params{Payload: json.RawMessage(`{"jsonrpc":"2.0","id":4,"result":{"resultType":"com\u0070lete"}}`)}}
+	if p, err := project(req, nil); err != nil || p.taskMessage {
+		t.Fatalf("task message %v, %v, want an empty acknowledgement", p.taskMessage, err)
 	}
 }
 

@@ -3,12 +3,14 @@ package guardian_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/acs"
 	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/guardian"
 	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/guardian/guardiantest"
+	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/internal/chain"
 )
 
 func memoryLimits() guardian.MemoryStoreLimits {
@@ -23,6 +25,29 @@ func TestReserveAndAppendAtomicity(t *testing.T) {
 		}
 		return store
 	})
+}
+
+// A store may check each entry's entry_hash before it keeps it, so the
+// contract hands it entries sealed as the Guardian seals them.
+func TestTheStoreContractHoldsForAStoreThatChecksEntryHashes(t *testing.T) {
+	guardiantest.TestSessionContextStore(t, func(t *testing.T) guardian.SessionContextStore {
+		store, err := guardian.NewMemorySessionContextStore(memoryLimits())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hashCheckingStore{store}
+	})
+}
+
+type hashCheckingStore struct {
+	*guardian.MemorySessionContextStore
+}
+
+func (s hashCheckingStore) Append(ctx context.Context, sessionID string, a guardian.Append) error {
+	if hash, err := chain.EntryHash(a.Entry); err != nil || hash != a.Entry.EntryHash {
+		return fmt.Errorf("entry %s carries entry_hash %s, its content gives %s (%v)", a.Entry.EntryID, a.Entry.EntryHash, hash, err)
+	}
+	return s.MemorySessionContextStore.Append(ctx, sessionID, a)
 }
 
 // A full store refuses a new session rather than drop a live one, and gives

@@ -221,7 +221,7 @@ func (g *Guardian) step(ctx context.Context, in *call, req acs.Request) (r reply
 	mcpCall, err := wrappedToolCall(req)
 	if pre == nil && err != nil {
 		g.failure(ctx, req.Method, in.SessionID, in.RequestID, "wrapped tools/call", err)
-		d := denial(disposition.ReasonEvaluationFailed, "the wrapped tools/call cannot be read")
+		d := denial(disposition.ReasonEvaluationFailed, "the wrapped tools/call cannot be read: "+err.Error())
 		pre = &d
 	}
 	if pre == nil && mcpCall != nil {
@@ -231,9 +231,9 @@ func (g *Guardian) step(ctx context.Context, in *call, req acs.Request) (r reply
 			d := denial(disposition.ReasonMCPCallNotOpen, "no tools/call with this MCP id is open, so this result belongs to no call the Guardian let through")
 			pre = &d
 		case !mcpCall.Response && open:
-			d := denial(disposition.ReasonMCPCallPending, "another tools/call with this MCP id is still awaiting its response, so their results could not be told apart")
+			d := denial(disposition.ReasonMCPCallPending, "another tools/call with this MCP id is still awaiting the final decision on its response, so their results could not be told apart")
 			pre = &d
-		case !mcpCall.Response && mcpCallsBytes(sess.MCPCalls)+len(mcpCall.ID)+len(mcpCall.Tool) > g.cfg.MaxPolicyStateBytes:
+		case !mcpCall.Response && mcpCallsBytes(sess.MCPCalls)+mcpCallBytes(mcpCall.ID, mcpCall.Tool) > g.cfg.MaxPolicyStateBytes:
 			d := denial(disposition.ReasonPolicyStateTooLarge, "the session's open MCP calls outgrew what this Guardian keeps")
 			pre = &d
 		}
@@ -714,8 +714,8 @@ func (g *Guardian) conclude(ctx context.Context, in *call, req acs.Request, pd P
 		}
 		switch {
 		case mcpCall.Response:
-			// A response ends its call whatever the decision on it.
-			if _, open := calls[mcpCall.ID]; open {
+			// After an ASK or a DEFER the Observed Agent may send the response again.
+			if _, open := calls[mcpCall.ID]; open && d.Disposition != acs.Ask && d.Disposition != acs.Defer {
 				delete(calls, mcpCall.ID)
 				c.MCPCalls = calls
 			}
@@ -750,7 +750,7 @@ func wrappedToolCall(req acs.Request) (*mcp.ToolCall, error) {
 		return nil, nil
 	}
 	call, err := mcp.ReadToolCall(req.Params.Payload)
-	if err != nil || call.ID == "" {
+	if err != nil {
 		return nil, err
 	}
 	return &call, nil
@@ -762,6 +762,9 @@ func wrappedToolCall(req acs.Request) (*mcp.ToolCall, error) {
 // three members unchanged. A replacement must itself read as a tools/call
 // request with the same id and tool.
 func changesMCPCall(m *acs.Modifications, call mcp.ToolCall) bool {
+	if m == nil {
+		return false
+	}
 	if m.ModifiedContent != nil {
 		replaced, err := mcp.ReadToolCall(json.RawMessage(*m.ModifiedContent))
 		return err != nil || replaced.Response || replaced.ID != call.ID || replaced.Tool != call.Tool
@@ -781,10 +784,20 @@ func changesMCPCall(m *acs.Modifications, call mcp.ToolCall) bool {
 func mcpCallsBytes(calls map[string]string) int {
 	n := 0
 	for id, tool := range calls {
-		n += len(id) + len(tool)
+		n += mcpCallBytes(id, tool)
 	}
 	return n
 }
+
+// mcpCallOverhead is what an open call counts beside its id and tool name, so
+// that many short calls cannot take far more memory than they count. HTTP/2
+// header compression counts an entry of its table the same way: the lengths of
+// its name and value, and 32 bytes for an estimated overhead (RFC 7541, section
+// 4.1). In Go the two string headers of an entry take 32 bytes on a 64-bit
+// platform.
+const mcpCallOverhead = 32
+
+func mcpCallBytes(id, tool string) int { return len(id) + len(tool) + mcpCallOverhead }
 
 var errEngineSaturated = errors.New("every engine call place is taken")
 

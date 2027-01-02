@@ -18,19 +18,35 @@ Declared in [`policy_engine.go`](../guardian/policy_engine.go).
   - the SessionContext after this step's ContextEntry was appended, as its own copy, which
     the engine must not change;
   - `SessionContext.MCPCalls`: the tool of each open wrapped `tools/call`, by canonical
-    MCP id. An MCP response names only the id, so the engine finds the tool here. The
-    Guardian opens a call when its final decision lets the request through. It closes the
-    call when `Conclude` of the response's step succeeds, whatever the decision on the
-    response. A response whose step does not reach `Conclude`, or whose `Conclude` fails,
-    leaves the call open: one the MCP reader refuses as malformed, or one the store does
-    not record.
+    MCP id. An MCP response names only the id, so the engine finds the tool here. Two MCP
+    connections in one ACS session must not have the same id open at once; give each its own
+    ACS session when they choose ids independently.
+    - The Guardian opens a call when its final decision lets the request through.
+    - A response closes its call when `Conclude` of its step succeeds and the final
+      decision is ALLOW, MODIFY or DENY.
+    - An ASK or a DEFER leaves the call open, so the Observed Agent can send the
+      response again. If it never does, the call stays open until the session ends,
+      and a `tools/call` under its MCP id is DENY `mcp_call_pending`, although MCP
+      2026-07-28 lets a client reuse the id once the response has arrived.
+    - A `notifications/cancelled` leaves the call open. Its response can still arrive, and
+      a `tools/call` that reused the id would have that response judged under its own
+      tool. MCP asks a server not to answer a cancelled request, so the call usually
+      stays open until the session ends.
+    - The record never drops an open call to make room. Once it is full, each `tools/call`
+      that does not fit is DENY `policy_state_too_large`, until a response closes a call.
+      When a session leaves many calls without a response, a higher `MaxPolicyStateBytes`
+      only delays that DENY, and a new session starts with an empty record.
+    - A response whose step does not reach `Conclude`, or whose `Conclude` fails,
+      leaves the call open: one the MCP reader refuses as malformed, or one the store
+      does not record.
 - **The Guardian answers before `Decide`**
   - DENY `mcp_call_pending` to a `tools/call` under an MCP id whose call is still open;
   - DENY `mcp_call_not_open` to an MCP response whose id has no open call. An ASK or a DEFER on
-    a wrapped `tools/call` opens no call, so the response to a call an approver later lets
+    a wrapped `tools/call` request opens no call, so the response to a call an approver later lets
     through is DENY `mcp_call_not_open`;
   - DENY `policy_state_too_large` to a `tools/call` that grows the record past
-    `MaxPolicyStateBytes`.
+    `MaxPolicyStateBytes`. Each open call counts the bytes of its id and tool name, and 32
+    more for the overhead of an entry, as HTTP/2 counts its header table (RFC 7541 §4.1).
 - **Timing**
   - `Decide` runs under the negotiated decision timeout.
   - `ctx` ends when that timeout or the Guardian's shutdown grace expires. The Guardian
