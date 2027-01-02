@@ -30,11 +30,18 @@ const ToolsCall = "tools/call"
 // TasksResult (MCP 2025-11-25) and TasksGet (the MCP Tasks extension) are the
 // MCP methods whose responses carry the output of a tool that ran as a task.
 // NotificationsTasks (the MCP Tasks extension) is the notification in which a
-// server pushes the same task, its output included.
+// server pushes the same task, its output included. In MCP 2025-11-25 the
+// responses to TasksGet, TasksList and TasksCancel, and NotificationsTasksStatus,
+// carry a task without its output, but it can have a statusMessage. The MCP
+// Tasks extension answers TasksCancel and TasksUpdate with an empty result.
 const (
-	TasksResult        = "tasks/result"
-	TasksGet           = "tasks/get"
-	NotificationsTasks = "notifications/tasks"
+	TasksResult              = "tasks/result"
+	TasksGet                 = "tasks/get"
+	TasksList                = "tasks/list"
+	TasksCancel              = "tasks/cancel"
+	TasksUpdate              = "tasks/update"
+	NotificationsTasks       = "notifications/tasks"
+	NotificationsTasksStatus = "notifications/tasks/status"
 )
 
 // methodName is the form every MCP method name takes: slash-separated

@@ -38,10 +38,12 @@ type projection struct {
 	// task is set for a response that acknowledges a task: the task's own
 	// result or error arrives later, in another message.
 	task bool
-	// taskOutput is set for a response to tasks/result or tasks/get and for
-	// notifications/tasks, which carry a task's output.
-	taskOutput bool
-	wrapped    bool
+	// taskMessage is set for a message that can carry a task or its output
+	// outside a tools/call: a response to tasks/result, tasks/get, tasks/list
+	// or, unless its result is empty, tasks/cancel and tasks/update,
+	// notifications/tasks and notifications/tasks/status.
+	taskMessage bool
+	wrapped     bool
 }
 
 // errMCPResultUnreadable is a wrapped MCP response the bridge cannot translate
@@ -54,15 +56,23 @@ var errMCPResultUnreadable = errors.New("unreadable response")
 // is an error.
 func project(req acs.Request, calls map[string]string) (projection, error) {
 	protocol, _, m, ok := method.SplitWrapped(req.Method)
-	ok = ok && strings.EqualFold(protocol, mcp.Protocol)
-	if ok && (m == mcp.TasksResult || m == mcp.TasksGet || m == mcp.NotificationsTasks) {
+	if !ok || !strings.EqualFold(protocol, mcp.Protocol) {
+		return projection{req: req}, nil
+	}
+	switch m {
+	case mcp.ToolsCall:
+	case mcp.NotificationsTasks, mcp.NotificationsTasksStatus:
+		return projection{req: req, taskMessage: true}, nil
+	case mcp.TasksResult, mcp.TasksGet, mcp.TasksList, mcp.TasksCancel, mcp.TasksUpdate:
 		msg, err := mcp.Read(m, req.Params.Payload)
 		if err != nil {
 			return projection{}, err
 		}
-		return projection{req: req, taskOutput: msg.IsResponse() || m == mcp.NotificationsTasks}, nil
-	}
-	if !ok || m != mcp.ToolsCall {
+		// The MCP Tasks extension acknowledges tasks/cancel and tasks/update
+		// with an empty result.
+		acknowledged := (m == mcp.TasksCancel || m == mcp.TasksUpdate) && emptyResult(msg.Result)
+		return projection{req: req, taskMessage: msg.IsResponse() && !acknowledged}, nil
+	default:
 		return projection{req: req}, nil
 	}
 	msg, err := mcp.Read(m, req.Params.Payload)
@@ -324,6 +334,27 @@ func (t taskMembers) hasOutput() bool { return len(t.Result) > 0 || len(t.Error)
 // statusReadable reports whether the statusMessage is absent or a string.
 func (t taskMembers) statusReadable() bool {
 	return len(t.StatusMessage) == 0 || t.StatusMessage[0] == '"'
+}
+
+// emptyResult reports whether an MCP result has no member but the resultType
+// "complete" and _meta, in which MCP 2026-07-28 asks a server to name itself in
+// every result. A _meta with an immediate response, which is text for the
+// model, is not empty.
+func emptyResult(result json.RawMessage) bool {
+	var members map[string]json.RawMessage
+	if jsonv2.Unmarshal(result, &members) != nil {
+		return false
+	}
+	kind := "complete"
+	if resultType, ok := members["resultType"]; ok && jsonv2.Unmarshal(resultType, &kind) != nil {
+		return false
+	}
+	if immediate, _ := splitImmediateResponse(members["_meta"]); immediate != nil {
+		return false
+	}
+	delete(members, "resultType")
+	delete(members, "_meta")
+	return len(members) == 0 && kind == "complete"
 }
 
 // checkResult applies MCP 2026-07-28 to a result's type, and reports whether

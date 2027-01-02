@@ -30,8 +30,8 @@ import (
 	"github.com/GenAI-Security-Project/agent-control-standard/reference-implementations/agt-go/guardian"
 )
 
-// reasonMCPResultUnreadable is the reason code of a wrapped MCP response
-// denied because its result or error does not decode.
+// reasonMCPResultUnreadable is the reason code of a wrapped MCP message denied
+// because the result policy cannot check it.
 const reasonMCPResultUnreadable = "mcp_result_unreadable"
 
 // DefaultAskTimeout is the ask_details.timeout_seconds of an Ask when
@@ -152,10 +152,10 @@ func (e *Engine) Decide(ctx context.Context, in guardian.PolicyInput) (guardian.
 	if err != nil {
 		return guardian.PolicyDecision{}, err
 	}
-	if p.task && len(p.outputs) == 0 || p.taskOutput {
-		// No policy point reads a task's output, which arrives in
-		// tasks/result, tasks/get or notifications/tasks.
-		return e.unreadable("no policy point reads the output of a task"), nil
+	if p.task && len(p.outputs) == 0 || p.taskMessage {
+		// No policy point reads a bare acknowledgement of a task, or a task and
+		// its output in a message of their own.
+		return e.unreadable("no policy point reads this message about a task"), nil
 	}
 	req := p.req
 	point, ok := e.mapping.point(req.Method)

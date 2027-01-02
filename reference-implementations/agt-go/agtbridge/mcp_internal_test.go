@@ -242,6 +242,15 @@ func TestProjectionKeepsOtherMetadataWhole(t *testing.T) {
 	}
 }
 
+// The resultType of an empty result is compared as a string, whatever its JSON
+// spelling.
+func TestProjectionReadsAnEscapedResultType(t *testing.T) {
+	req := acs.Request{Method: "protocols/MCP/tasks/cancel", Params: acs.Params{Payload: json.RawMessage(`{"jsonrpc":"2.0","id":4,"result":{"resultType":"com\u0070lete"}}`)}}
+	if p, err := project(req, nil); err != nil || p.taskMessage {
+		t.Fatalf("task message %v, %v, want an empty acknowledgement", p.taskMessage, err)
+	}
+}
+
 // An MCP error response has no result. Its message and data reach the policy
 // as outputs of a failed call.
 func TestProjectionKeepsAnMCPError(t *testing.T) {

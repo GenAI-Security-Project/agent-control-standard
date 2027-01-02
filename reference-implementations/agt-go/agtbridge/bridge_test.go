@@ -877,19 +877,25 @@ func TestWrappedMCPTaskIsAllowedByTheStockPolicy(t *testing.T) {
 	}
 }
 
-// While a result policy is set, a response to tasks/result or tasks/get, and
-// notifications/tasks, which carry a task's output, are DENY
-// mcp_result_unreadable; without one they are allowed. The requests carry no
-// output and are allowed.
+// While a result policy is set, a response to tasks/result, tasks/get,
+// tasks/list, tasks/cancel or tasks/update, notifications/tasks and
+// notifications/tasks/status, which can carry a task or its output, are DENY
+// mcp_result_unreadable; without one they are allowed. The requests carry
+// neither and are allowed.
 func TestWrappedMCPTaskOutput(t *testing.T) {
 	output := []any{map[string]any{"type": "text", "text": "token ghp_abcdef123456 here"}}
-	for _, m := range []string{"tasks/result", "tasks/get"} {
+	// The task of tasks/list, tasks/cancel and notifications/tasks/status has
+	// no output, but its statusMessage is text of the server.
+	status := map[string]any{"taskId": "t1", "status": "cancelled", "statusMessage": "token ghp_abcdef123456 here"}
+	for m, result := range map[string]map[string]any{
+		"tasks/result": {"content": output},
+		// The Tasks extension returns the task, its output in result.
+		"tasks/get":    {"taskId": "t1", "status": "completed", "result": map[string]any{"content": output}},
+		"tasks/list":   {"tasks": []any{status}},
+		"tasks/cancel": status,
+		"tasks/update": status,
+	} {
 		t.Run(m, func(t *testing.T) {
-			result := map[string]any{"content": output}
-			if m == "tasks/get" {
-				// The Tasks extension returns the task, its output in result.
-				result = map[string]any{"taskId": "t1", "status": "completed", "result": result}
-			}
 			in := input(t, "protocols/MCP/"+m, map[string]any{"jsonrpc": "2.0", "id": 4, "result": result})
 			assertTaskDecision(t, in)
 			request := input(t, "protocols/MCP/"+m, map[string]any{"jsonrpc": "2.0", "id": 4, "method": m, "params": map[string]any{"taskId": "t1"}})
@@ -902,6 +908,41 @@ func TestWrappedMCPTaskOutput(t *testing.T) {
 		assertTaskDecision(t, input(t, "protocols/MCP/notifications/tasks", map[string]any{"jsonrpc": "2.0", "method": "notifications/tasks", "params": map[string]any{
 			"taskId": "t1", "status": "completed", "result": map[string]any{"content": output},
 		}}))
+	})
+	// The Tasks extension answers tasks/cancel and tasks/update with an empty
+	// result, which has nothing for a policy to read. Any other member, an
+	// immediate response in _meta, or an error does.
+	for name, tt := range map[string]struct {
+		response map[string]any
+		want     acs.Disposition
+	}{
+		"empty":    {map[string]any{"result": map[string]any{}}, acs.Allow},
+		"complete": {map[string]any{"result": map[string]any{"resultType": "complete"}}, acs.Allow},
+		"server_info": {map[string]any{"result": map[string]any{"resultType": "complete", "_meta": map[string]any{
+			"io.modelcontextprotocol/serverInfo": map[string]any{"name": "files", "version": "1.0.0"},
+		}}}, acs.Allow},
+		"immediate_response": {map[string]any{"result": map[string]any{"resultType": "complete", "_meta": map[string]any{
+			"io.modelcontextprotocol/serverInfo":               map[string]any{"name": "files", "version": "1.0.0"},
+			"io.modelcontextprotocol/model-immediate-response": "SECRET",
+		}}}, acs.Deny},
+		"status_message": {map[string]any{"result": map[string]any{"resultType": "complete", "statusMessage": "SECRET"}}, acs.Deny},
+		"null_type":      {map[string]any{"result": map[string]any{"resultType": nil}}, acs.Deny},
+		"other_type":     {map[string]any{"result": map[string]any{"resultType": "SECRET"}}, acs.Deny},
+		"other_member":   {map[string]any{"result": map[string]any{"resultType": "complete", "note": "SECRET"}}, acs.Deny},
+		"error":          {map[string]any{"error": map[string]any{"code": -32602, "message": "SECRET"}}, acs.Deny},
+	} {
+		for _, m := range []string{"tasks/cancel", "tasks/update"} {
+			t.Run(m+"_"+name, func(t *testing.T) {
+				tt.response["jsonrpc"], tt.response["id"] = "2.0", 4
+				d, err := newEngine(t, agtbridge.Options{}).Decide(context.Background(), input(t, "protocols/MCP/"+m, tt.response))
+				if err != nil || d.Disposition != tt.want || (tt.want == acs.Deny) != slices.Contains(d.ReasonCodes, "mcp_result_unreadable") {
+					t.Fatalf("got %s %v, %v, want %s", d.Disposition, d.ReasonCodes, err, tt.want)
+				}
+			})
+		}
+	}
+	t.Run("notifications/tasks/status", func(t *testing.T) {
+		assertTaskDecision(t, input(t, "protocols/MCP/notifications/tasks/status", map[string]any{"jsonrpc": "2.0", "method": "notifications/tasks/status", "params": status}))
 	})
 }
 
